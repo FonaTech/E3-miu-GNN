@@ -74,8 +74,10 @@ documentation is not included in this local snapshot.
 
 ## Data, checkpoints, and output files
 
-This snapshot contains `datasets/neo_tiny_l1_l2_l3.h5`, model checkpoints, and
-results under `models/`. Their presence does not grant redistribution rights
+The Advanced-Release snapshot omits the mixed Neo Tiny HDF5 file. The
+[dataset inventory](datasets/README.md) records its source counts and checksum.
+This snapshot retains model checkpoints and results under `models/`.
+Their presence does not grant redistribution rights
 or place them under the root software license. Raw source archives, HDF5
 corpora, checkpoints, VASP outputs, POTCAR files, and other external material
 require their own applicable rights and notices. No new permission for those

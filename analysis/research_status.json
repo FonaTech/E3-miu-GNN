@@ -1,5 +1,5 @@
 {
-  "project_root": "/Users/Fona/Desktop/For Morikawa Lab/miu3-GNN",
+  "project_root": ".",
   "generated_at": "2026-07-24T22:51:25.085098+00:00",
   "health": "green",
   "research_spine": {
@@ -48,7 +48,7 @@
   "placeholder_count": 0,
   "errors": [],
   "warnings": [],
-  "spine_file": "/Users/Fona/Desktop/For Morikawa Lab/miu3-GNN/workflow/research_spine.md",
+  "spine_file": "workflow/research_spine.md",
   "spine_markdown": {
     "objective": "Build non-OMat24 stress coverage for Neo Tiny-Large and connect strain response explicitly to L2 electric and L3 spin physics.",
     "active_claim_id": "C03",
@@ -56,9 +56,9 @@
     "next_action": "Run only the bounded constraint-lambda/cutoff/k-point pilot after those prerequisites are documented; do not launch the 1,080-job campaign.",
     "stop_rule": "Keep w_magnetoelastic=0 and make no L3 differential-stress accuracy claim until same-geometry, same-method spin pairs pass DFT convergence and grouped holdout gates."
   },
-  "planning_artifact_path": "/Users/Fona/Desktop/For Morikawa Lab/miu3-GNN/workflow/integrated_research_plan.md",
+  "planning_artifact_path": "workflow/integrated_research_plan.md",
   "planning_artifact": {
-    "path": "/Users/Fona/Desktop/For Morikawa Lab/miu3-GNN/workflow/integrated_research_plan.md",
+    "path": "workflow/integrated_research_plan.md",
     "valid": true,
     "errors": [],
     "warnings": [],

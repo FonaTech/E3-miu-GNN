@@ -70,9 +70,10 @@ def _model_outputs(model: torch.nn.Module, recommended_mode: str) -> Dict[str, A
     cfg = getattr(model, "cfg", None)
     mixed = isinstance(model, backend.MixedGranularityE3GNN)
     potential = [
-        "energy", "forces", "stress", "stress_l1", "stress_l2",
-        "stress_l3", "stress_dispersion", "dipole", "polarizability",
-        "bec", "piezoelectric",
+        "energy", "forces", "stress", "stress_sheet", "stress_wire",
+        "stiffness_sheet", "binding_energy_areal", "static_polarizability_reduced",
+        "stress_l1", "stress_l2", "stress_l3", "stress_dispersion",
+        "dipole", "polarizability", "bec", "piezoelectric",
     ]
     if mixed:
         potential.extend(
@@ -87,6 +88,11 @@ def _model_outputs(model: torch.nn.Module, recommended_mode: str) -> Dict[str, A
                 "magnetic_moments",
                 "effective_field",
                 "magnetoelastic_stress",
+                "optical_prior_egap",
+                "optical_prior_metal",
+                "rpa_spectrum",
+                "bse_spectrum",
+                "shg_spectrum",
             ]
         )
     recommended = ["energy", "forces"]

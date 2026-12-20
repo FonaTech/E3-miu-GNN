@@ -1,7 +1,7 @@
-# Mixed-Granularity-Aware E(3)-Equivariant Graph Neural Network for Coupled Atomic, Electrostatic, and Spin Information
+# Unified Single-Backbone O(3)-Equivariant Graph Neural Network for Coupled 0D–3D Mechanics, Electrostatics, Magnetism, Optical Response, Electronic Bands, and Electron-Phonon Coupling
 
 **Yufeng Zhan (Fona)**  
-Implementation-aligned manuscript, July 2026
+Implementation-aligned manuscript, December 2026 (Socket-v6 Unified Kernel Edition)
 
 > **Software attribution:** Yufeng Zhan and Guohua Hu. The accompanying
 > original project software and documentation use the
@@ -9,596 +9,185 @@ Implementation-aligned manuscript, July 2026
 > Qualifying non-commercial research and sharing are permitted; commercial use
 > requires prior written authorization. See the [licensing statement](#code-data-and-licensing-statement).
 
-This manuscript documents the atomic, domain, and spin layers implemented in
-`E3_miu_GNN.py`, together with FiLM coupling, wavefunction-aligned electronic
-Hamiltonian supervision, the two Neo HDF5 layouts, and verified training
-behavior.
+This manuscript documents the unified single-backbone, declarative Socket-v6 architecture implemented in `E3_miu_GNN.py` (87,856-line runtime kernel paired with the 19,403-line standalone regression suite `tests/test_kernel_regression.py`), spanning 0D–3D conservative mechanics, dimension-complete electrostatics and dispersion, time-reversal-aware spin Hamiltonians, elastic stability, causally constrained linear and nonlinear optical response, equivariant real-space electronic band Hamiltonians, exact-autodiff supercell phonons and electron-phonon coupling, multi-source empirical-Bayes calibration, and dual-backend execution across PyTorch and Apple Silicon MLX Metal GPUs.
+
+---
 
 ## Abstract
 
-Machine-learning interatomic potentials usually compress an atomistic system
-into a local geometric representation and learn a scalar potential energy.
-This construction is efficient, but local geometry alone is not an adequate
-state description for systems in which charge redistribution, long-range
-electrostatics, induced polarization, dispersion, or spin order changes the
-energy landscape. We present an implementation of a mixed-granularity
-E(3)-equivariant graph neural network, E(3)-mu-GNN, that separates these
-mechanisms into three coupled levels. Layer 1 is a parity-aware O(3) atomic
-network with scalar, polar, axial, and symmetric-traceless tensor channels.
-Layer 2 predicts electronic response parameters and drives differentiable
-charge equilibration, Ewald/PME electrostatics, Thole-damped polarization, and
-molecular DFT-D4. Layer 3 parameterizes a time-reversal-even spin Hamiltonian
-containing Heisenberg exchange, single-ion anisotropy, and an optional
-Dzyaloshinskii-Moriya term. Charge, electrostatic potential, and spin
-invariants feed back into Layer 1 through bounded feature-wise linear
-modulation. A separate real-symmetric electronic Hamiltonian head supports a
-wavefunction alignment loss (WALoss) that resolves diagonal orbital-energy
-error from off-diagonal reference-state mixing without diagonalizing the
-prediction. All energy components are assembled before differentiating forces,
-Born effective charges, and effective spin fields, preserving their relation to
-a common Hamiltonian. Two mask-aware HDF5 layouts permit partially labelled,
-multi-source supervision and self-contained OMat24/response compositions
-without inventing absent targets or mixing incompatible energy references. The
-current Neo tiers contain no paired WALoss matrices, so no orbital-accuracy
-result is claimed. Deterministic tests verify E(3)/O(3)
-transformation behavior, time reversal, charge conservation, differentiability,
-and conservative forces. Short data benchmarks establish functional behavior,
-while also showing that converged multi-domain and magnetic accuracy remains a
-separate scientific validation problem.
+Machine-learning interatomic potentials (MLIPs) typically compress atomistic environments into local geometric descriptors that predict a scalar potential energy. While effective for neutral short-range bulk trajectories, local scalar architectures cannot consistently represent global charge conservation, low-dimensional slab electrostatics, vacuum-invariant 2D mechanics, causal linear and nonlinear optical susceptibilities, time-reversal-constrained magnetism, real-space electronic Hamiltonians, or coupled electron-phonon scattering. We present the unified Socket-v6 architecture of `E(3)-mu-GNN`, in which **one shared parity-aware O(3)-equivariant backbone** (`UniversalL1Potential`, `BackboneState`, and `EquivariantEdgeReadout`) drives **11 declarative physics sockets** across three ordered execution stages over 0D molecules, 1D wires, 2D sheets, and 3D crystals (`PeriodicGeometry`). Stage 1 assembles one conservative total-energy ledger (`_hamiltonian_energy`) combining an intensive charge-conditioned ($`Q/N`$) short-range PES, Helmert-projected 0D–3D charge equilibration (open Gaussian, 1D wire Ewald, 2D Yeh–Berkowitz `ew3dc`, and 3D Ewald/PME), symmetric-solve Thole induced polarization, molecular and periodic DFT-D4 dispersion, and a time-reversal-even spin Hamiltonian with exchange-odd Dzyaloshinskii–Moriya interaction, feeding back into atomic interactions through bounded parity-safe FiLM coupling. Stage 2 dispatches mechanically positive-definite Mandel elasticity (anchored via internal-ion Schur-complement and Krylov Hessian-vector products), static electronic and ionic polarizabilities, a unified causal optical kernel (`UniversalOpticalKernel`: retarded continuum threshold oscillators with exact Kramers–Kronig closure and complex upper-half-plane broadening, all-electron Thomas–Reiche–Kuhn $`L_8`$ oscillator budget, paired bare-IPA to Dyson local-field RPA screening, excitonic BSE congruence, and parity-odd SHG enforcing exact centrosymmetric cancellation, static Kleinman symmetry, exchange-odd bond polarizability, and orthogonal $\mathrm{SO}(3)$ 5-sector decomposition), and a two-centre real-space electronic band Hamiltonian (`BandHamiltonianSocket`) supporting Kubo–Greenwood, Aversa–Sipe, and complex Liouville optical baselines. Stage 3 couples conservative supercell harmonic phonons (`ExactADSupercellEngine`, `CoupledForceConstants`) with Bloch orbital Pulay derivatives and metal-gated polar Fröhlich electron-phonon coupling (`ElectronPhononSocket`). To generalize reliably across heterogeneous electronic-structure archives without data leakage, the training contract incorporates hierarchical empirical-Bayes multi-reference energy offset alignment with unseen-element transfer (`"__default_shift__"`), Response metal/insulator class balancing with single-class safeguards, and strictly training-split Youden-$`J`$ threshold calibration. A native Apple Silicon `MLXEngine` mirrors every physics path via a custom PyTorch autograd bridge with TF32 disabled (`MLX_ENABLE_TF32=0`). Deterministic Float64 checks verify O(3) equivariance ($`0`$–$`4.4\times 10^{-16}`$), time reversal ($`0`$), charge conservation ($`0`$), charged $`2\times 2`$ supercell extensivity ($`0`$), 2D sheet-stress finite differences ($`6.1\times 10^{-12}\;\mathrm{N/m}`$), centrosymmetric SHG vanishing ($`2.7\times 10^{-24}`$), static Kleinman symmetry ($`8.5\times 10^{-22}`$), static-optical closure ($`3.5\times 10^{-18}`$), and PyTorch–MLX parity ($`5.5\times 10^{-16}`$–$`3.7\times 10^{-12}`$ in FP64; $`2.5\times 10^{-7}`$–$`2.3\times 10^{-3}`$ on FP32 Metal GPU). Structural verification is reported strictly apart from ongoing large-scale empirical training benchmarks and explicit dataset scope limits.
 
-## 1. Scientific background for the research
+---
 
-### 1.1 From electronic structure to an atomistic potential
+## 1. Scientific Background and Motivation
 
-The many-electron problem is reduced in Kohn-Sham density-functional theory
-(DFT) to auxiliary one-electron equations [2,3]:
+### 1.1 From Electronic Structure to Coupled Atomistic Observables
+
+In Kohn–Sham density-functional theory (DFT) [2, 3], the interacting many-electron problem maps to effective single-particle equations,
 
 ```math
-\left[-\frac{\hbar^2}{2m_e}\nabla^2 + V_{\mathrm{eff}}(\mathbf r)\right]
-\phi_i(\mathbf r)=\epsilon_i\phi_i(\mathbf r),
+\left[-\frac{\hbar^2}{2m_e}\nabla^2 + V_{\mathrm{eff}}(\mathbf{r})\right]
+\phi_i(\mathbf{r}) = \epsilon_i \phi_i(\mathbf{r}),
 \qquad
-n(\mathbf r)=\sum_i\left|\phi_i(\mathbf r)\right|^2,
+n(\mathbf{r}) = \sum_i |\phi_i(\mathbf{r})|^2,
 ```
 
-where
+with quasiparticle band gaps shifted by the exchange-correlation derivative discontinuity $`E_g^{\mathrm{QP}} = E_g^{\mathrm{KS}} + \Delta_{\mathrm{xc}}`$ and localized correlated manifolds often augmented by $`\mathrm{DFT}+U`$. While DFT and many-body perturbation theory ($`GW`$/BSE/DFPT) supply ground-truth energies, forces, stresses, susceptibilities, bands, and electron-phonon matrix elements, their cubic-to-quartic scaling restricts dynamical sampling and high-throughput screening across chemical space.
 
-```math
-V_{\mathrm{eff}}(\mathbf r)
-=V_{\mathrm n}(\mathbf r)+V_{\mathrm H}(\mathbf r)
-+V_{\mathrm{xc}}(\mathbf r),
-\qquad
-V_{\mathrm{xc}}(\mathbf r)
-=\frac{\delta E_{\mathrm{xc}}[n]}{\delta n(\mathbf r)}.
-```
+### 1.2 Why Local Scalar Potentials Are Structurally Incomplete
 
-The exchange-correlation approximation controls a major part of the accuracy
-and cost trade-off. One expression of its limitation is the difference between
-the Kohn-Sham and quasiparticle gap,
+Short-range equivariant MLIPs [4, 5] decompose energy locally as $`E_{\mathrm{local}} = \sum_i \varepsilon_i(\mathcal{N}_i^{r_c})`$. Beyond neutral short-range bulk trajectories, six physical regimes break this assumption:
 
-```math
-E_g^{\mathrm{QP}}=I-A=E_g^{\mathrm{KS}}+\Delta_{\mathrm{xc}}.
-```
+1. **Global charge transfer and dimensional electrostatics**: Net charge $`Q_{\mathrm{tot}}`$, polar surfaces, 1D wires, and 2D slabs obey long-range $`1/r`$ kernels whose boundary conditions depend explicitly on periodic rank $`d \in \{0, 1, 2, 3\}`$ [6–8, 16].
+2. **Vacuum-invariant 2D mechanics and elasticity**: Normalizing 2D sheet stresses, elastic stiffnesses, or polarizabilities by 3D supercell volume $`V = A L_z`$ introduces an unphysical $`1/L_z`$ dilution artifact.
+3. **Causal linear and nonlinear spectroscopy**: Dielectric spectra (IPA, RPA, BSE) and second-harmonic generation ($`\chi^{(2)}`$) must satisfy Kramers–Kronig analyticity, sub-gap transparency in insulators, Dyson local-field screening, the all-electron Thomas–Reiche–Kuhn (TRK) f-sum bound, spatial inversion cancellation in centrosymmetric crystals, and exact static Kleinman symmetry [17–19].
+4. **Time-reversal and parity separation in spin systems**: Spins, magnetic moments, and Dzyaloshinskii–Moriya vectors are time-reversal-odd axial vectors ($`\det(\mathbf{Q})\mathbf{Q}`$); mixing them into parity-even scalar gates breaks physical symmetries [15].
+5. **Microscopic electronic bands and electron-phonon scattering**: Real-space orbital blocks $`H(\mathbf{R}), S(\mathbf{R})`$, non-orthogonal Pulay overlap derivatives, and metal-screened polar Fröhlich coupling [20] require consistent equivariant bond operators and conservative harmonic force constants.
+6. **Heterogeneous multi-source corpora**: Combining distinct DFT codes (`MPtrj`, `OMat24`, `JARVIS-DFT`, `C2DB`, `QPOD`, `QM7-X`, `SCFNN`, `DeepSPIN`) introduces incompatible elemental energy zeros, sparse target masks, mixed charge states, and severe metal/insulator class imbalance.
 
-Strongly localized states are often treated with an additional on-site
-correction,
+The central design question addressed by `E(3)-mu-GNN` is therefore:
 
-```math
-E_{\mathrm{DFT}+U}
-=E_{\mathrm{DFT}}
-+\frac{U_{\mathrm{eff}}}{2}\sum_\sigma
-\mathrm{Tr}\!\left[\mathbf n_\sigma
-\left(\mathbf I-\mathbf n_\sigma\right)\right],
-\qquad U_{\mathrm{eff}}=U-J.
-```
+> *Can a single O(3)-equivariant atomistic backbone serve declarative, symmetry-exact, energy- and causality-consistent physics sockets across 0D–3D mechanics, electrostatics, magnetism, optics, electronic bands, and electron-phonon coupling, while executing identically on PyTorch and Apple Silicon Metal GPUs?*
 
-These equations provide physical background but are not embedded as an explicit
-DFT or DFT+U solver in E(3)-mu-GNN. The implemented model instead learns an
-effective atomistic Hamiltonian from labelled calculations while enforcing
-geometric and physical structure in its representation and solver layers.
+---
 
-### 1.2 Why a local scalar model is insufficient
+## 2. Unified Single-Backbone & Declarative Socket-v6 Architecture
 
-An ML interatomic potential approximates the Born-Oppenheimer potential energy
-surface $`E(\mathbf R)`$ and evaluates forces by differentiation. A strictly
-local decomposition,
+Earlier prototypes paired a ground-state network (`BackupGroundModel`) with a separate response stack. The current kernel eliminates that duplication entirely: **`UniversalL1Potential` computes one shared `BackboneState`**, augmented by `EquivariantEdgeReadout` (parity-split last-layer bond features) and a lightweight bottleneck `EquivariantAdapter`, which serves all **11 declarative `PhysicsSocket` modules** registered in `SocketRegistry` and ordered by the pure-metadata DAG scheduler `_SocketPlan`.
 
-```math
-E_{\mathrm{local}}(\mathbf R)=\sum_i \varepsilon_i
-\left(\mathcal N_i^{r_c}\right),
-```
+![Four atomic environments enter a shared backbone that supplies energy, response and electron-phonon calculations.](assets/proposal/socket-v6-unified-backbone.png)
 
-is effective when interactions outside the cutoff $`r_c`$ are screened or can be
-absorbed into local environments. It becomes incomplete when the state depends
-on a global charge constraint, reciprocal-space electrostatics, collective
-polarization, or spin order. Treating all such effects as an unconstrained
-correction to one scalar network also obscures which symmetry and conservation
-law each quantity must satisfy.
-
-The central research question is therefore:
-
-> Can local atomic geometry, domain-scale electric response, and subatomic spin
-> information be represented at their natural physical granularities while
-> remaining differentiable parts of one energy model?
-
-## 2. Purpose, scientific significance, and originality
-
-The objective is a unified atomistic model with three explicit representation
-levels:
-
-1. a local E(3)/O(3)-equivariant atomic potential;
-2. an electric domain layer with constrained and long-range solvers; and
-3. a time-reversal-aware spin Hamiltonian.
-
-The implementation makes five concrete contributions.
-
-**Symmetry-resolved local features.** Polar and axial vectors are kept
-separate under inversion, and higher-order geometry is represented through
-fixed real symmetric-traceless bases. This is required to distinguish a
-displacement from a magnetic axial vector.
-
-**Physical solvers inside autograd.** QEq, PME, induced polarization, and D4
-are energy-producing sublayers rather than post-processing corrections.
-Forces therefore include their positional derivatives.
-
-**Interpretable spin energy.** Exchange, anisotropy, and DMI parameters are
-predicted from geometric features and assembled into a Hamiltonian that is
-exactly even under simultaneous spin reversal.
-
-**Physics-aligned electronic supervision.** An optional fixed-subspace
-Hamiltonian head is compared in the reference eigenspace. WALoss separately
-normalizes orbital-energy and orbital-coupling residuals, so matrix size does
-not silently change their balance and no gradient crosses a predicted
-eigendecomposition.
-
-**Feedback instead of independent addition.** Layer-2 and Layer-3 invariants
-condition subsequent atomic messages through FiLM. Electronic state can thus
-alter the learned short-range representation before the final energy is
-formed.
-
-![Implemented system overview](assets/proposal/system-overview-core.png)
-
-*Figure 1. Implemented E(3)-GNN system with three physical layers and their
-electronic coupling network.*
-
-## 3. Research method and implemented architecture
-
-### 3.1 Inputs, graph, and transformation contract
-
-For each structure $`g`$, the model receives atomic numbers $`z_i`$, Cartesian
-positions $`\mathbf R_i`$, cell $`\mathbf A_g`$, periodic flags, total charge
-$`Q_g`$, external field $`\boldsymbol{\mathcal E}_g`$, and optional unit spin
-vectors $`\mathbf S_i`$. Directed edges connect neighbors inside a cutoff,
-
-```math
-\mathbf r_{ij}=\mathbf R_j+\mathbf t_{ij}-\mathbf R_i,
-\qquad
-r_{ij}=\|\mathbf r_{ij}\|,
-\qquad
-\widehat{\mathbf r}_{ij}=\frac{\mathbf r_{ij}}{r_{ij}},
-```
-
-where $`\mathbf t_{ij}`$ is the periodic image shift. Translation invariance
-follows from relative positions. The learned energy is invariant under O(3),
-while vector and tensor outputs transform in their corresponding
-representations.
+**One backbone across dimensions.** The planes show how the same atomic sites contribute to scalar, polar vector, axial vector and tensor channels. The gold loop carries a bounded update from the charge and spin calculations back to the shared features. The response stage supplies both electronic band states and the static response needed for polar electron-phonon coupling.
 
 ```mermaid
 flowchart TB
-    I[Structure and physical state] --> N[Exact cutoff neighbor graph]
-    N --> A[Atomic scalar, polar, axial, L2 and optional L3 features]
-    A --> R[Response parameters]
-    R --> E[Electric-domain solvers]
-    R --> W[Electronic Hamiltonian head]
-    W --> WA[WALoss, training only]
-    A --> M[Spin Hamiltonian]
-    E --> F[FiLM condition]
-    M --> F
-    F --> A
-    A --> H[Total Hamiltonian]
-    E --> H
-    M --> H
-    H --> D[Autograd observables]
+    IN["0D-3D Atomistic Batch\n(Z, R, cell, pbc, Q, E_ext, S)"] --> PG["PeriodicGeometry\nRank d in {0,1,2,3}, P_par, P_perp, M_d"]
+    IN --> QN["Intensive Charge Input\nQ / N -> charge_head"]
+    PG --> BB["UniversalL1Potential\nShared O(3) Backbone (s, v, a, t2, [t3])\n+ EquivariantEdgeReadout"]
+    QN --> BB
+
+    BB --> S1["Stage 1: Conservative Energy Ledger\npes_core | electrostatics_qeq | polarization_deq | d4_dispersion | spin_hamiltonian"]
+    S1 -.->|"Bounded TR-Even FiLM Feedback"| BB
+    BB --> S2["Stage 2: Mechanical, Optical & Band Sockets\nelastic_mechanics | static_em | linear_optics_rpa | exciton_bse | nonlinear_shg | band_hamiltonian"]
+    S1 --> S3["Stage 3: Coupled Lattice Dynamics\nepc_socket + ExactADSupercellEngine + CoupledForceConstants"]
+    S2 --> S3
 ```
 
-![Three physical granularities](assets/proposal/mixed-granularity-core.png)
+### 2.1 `PeriodicGeometry` and Canonical Dimensional Measures
 
-*Figure 2. Atomic, domain, spin, and cross-granularity feedback components.*
+From the periodicity flags `pbc` and non-degenerate lattice vectors, `PeriodicGeometry` classifies each structure into rank $`d \in \{0, 1, 2, 3\}`$ (`molecule`, `wire`, `sheet`, `crystal`), constructs the periodic projector $`\mathbf{P}_{\parallel}`$ and perpendicular projector $`\mathbf{P}_{\perp} = \mathbf{I} - \mathbf{P}_{\parallel}`$, and assigns the canonical conjugate measure $`M_d \in \{1, L, A, V\}`$. Every stress tensor and extensive susceptibility is projected through `PeriodicGeometry` once, guaranteeing exact invariance to vacuum padding $`L_z`$ in 2D monolayers and 1D wires.
 
-### 3.2 Layer 1: parity-aware atomic E(3)-GNN
+### 2.2 Intensive Charge Conditioning ($`Q/N`$)
 
-The equivariant message-passing layer is expressed as a tensor-product expansion,
+Whenever a training archive contains charged structures ($`|Q_{\mathrm{tot}}| > 10^{-6}`$), `ModelConfig.condition_charge` auto-enables `UniversalL1Potential.charge_head`, adding a zero-initialized projection of the intensive per-atom charge density $`\bar{q}_g = Q_g / N_g`$ into the initial scalar node state. For neutral inputs ($`Q_g = 0`$), the perturbation vanishes identically; under $`K`$-fold supercell replication ($`N \to KN, Q \to KQ`$), $`\bar{q}_g`$ is strictly invariant, guaranteeing exact size extensivity $`E(K\text{-cell}, KQ) = K\,E(1\text{-cell}, Q)`$.
 
-```math
-\mathbf m_{ij}^{L_{\mathrm{out}}}
-=\sum_{L_{\mathrm{in}},L_{\mathrm{edge}}}
-W_{L_{\mathrm{in}},L_{\mathrm{edge}}\rightarrow L_{\mathrm{out}}}
-(r_{ij})
-\left[
-\mathbf h_j^{L_{\mathrm{in}}}\otimes
-\mathbf Y^{L_{\mathrm{edge}}}(\widehat{\mathbf r}_{ij})
-\right]_{L_{\mathrm{out}}}.
-```
+---
 
-The implementation realizes the selected products directly in a real
-Cartesian basis. Node state contains
+## 3. Stage 1: Conservative Energy Ledger and Long-Range Coupling
 
-```math
-\mathbf{h}_i=\bigl(
-\mathbf{s}_i,\mathbf{v}_i,\mathbf{a}_i,
-\mathbf{T}_i^{(2)},\mathbf{T}_i^{(3)}
-\bigr).
-```
-
-with scalar $`\mathbf s_i`$, polar vector $`\mathbf v_i`$, axial vector
-$`\mathbf a_i`$, five-component symmetric-traceless $`L=2`$ tensor
-$`\mathbf T_i^{(2)}`$, and optional seven-component symmetric-traceless $`L=3`$
-tensor $`\mathbf T_i^{(3)}`$. Examples of explicit parity-preserving channels
-are
-
-```math
-\mathbf v_j\cdot\widehat{\mathbf r}_{ij}\rightarrow 0e,
-\quad
-\mathbf v_j\times\widehat{\mathbf r}_{ij}\rightarrow 1e,
-\quad
-\mathbf a_j\times\widehat{\mathbf r}_{ij}\rightarrow 1o,
-\quad
-\mathrm{ST}\!\left(
-\mathbf v_j\otimes\widehat{\mathbf r}_{ij}
-\right)\rightarrow 2e.
-```
-
-Radial filters use fixed Gaussian, trainable Gaussian, or Bessel bases and a
-cosine cutoff. Aggregation is a mean over incoming edges; update gates depend
-only on parity-even invariants such as $`\|\mathbf v\|^2`$,
-$`\|\mathbf a\|^2`$, and tensor norms.
-
-The short-range energy is
-
-```math
-E_{\mathrm{short}}
-=\sum_i\left[E_{z_i}^{\mathrm{ref}}
-+f_E(\mathbf s_i)\right].
-```
-
-The reference atomic energies are obtained from a regularized least-squares
-fit over the active training set. The Hessian and dynamical matrix remain
-derivatives of the same scalar surface,
-
-```math
-H_{i\alpha,j\beta}
-=\frac{\partial^2 E_{\mathrm{tot}}}
-{\partial R_{i\alpha}\partial R_{j\beta}},
-\qquad
-D_{\alpha\beta}^{ab}(\mathbf q)
-=\frac{1}{\sqrt{m_a m_b}}
-\sum_{\mathbf T}H_{0a\alpha,\mathbf T b\beta}
-e^{i\mathbf q\cdot\mathbf T}.
-```
-
-These Hessian and dynamical-matrix expressions state the
-automatic-differentiation interface. The current
-validation suite tests first-derivative force consistency; it does not report a
-converged phonon benchmark.
-
-### 3.3 Field-response parameterization
-
-Under the Born-Oppenheimer approximation, a static electric field is treated as
-a perturbation
-$`\widehat V_{\mathrm{ext}}=-\widehat{\boldsymbol\mu}\cdot\boldsymbol{\mathcal E}`$.
-Retaining second order gives
-
-```math
-E(\mathbf R,\boldsymbol{\mathcal E})
-=E_{\mathrm{PES}}(\mathbf R)
--\boldsymbol\mu^{(0)}(\mathbf R)\cdot\boldsymbol{\mathcal E}
--\frac{1}{2}\boldsymbol{\mathcal E}^{\mathsf T}
-\boldsymbol\alpha(\mathbf R)\boldsymbol{\mathcal E}
-+\mathcal O(\|\boldsymbol{\mathcal E}\|^3).
-```
-
-The response network reads scalar, polar, and $`L=2`$ features. It predicts raw
-charges, permanent atomic dipoles, electronegativities, positive hardnesses,
-C6 scaling, and atomic polarizabilities. The latter are decomposed into an
-isotropic and symmetric-traceless part,
-
-```math
-\boldsymbol\alpha_i
-=\mathrm{softplus}(a_i)\mathbf I
-+\sum_{k=1}^{5}c_{ik}\mathbf B_k^{(2)},
-\qquad
-\boldsymbol\alpha=\sum_i\boldsymbol\alpha_i.
-```
-
-The total dipole combines permanent, charge-displacement, and induced terms,
-
-```math
-\boldsymbol\mu
-=\sum_i\boldsymbol\mu_i^{\mathrm{perm}}
-+\sum_i q_i(\mathbf R_i-\mathbf R_c)
-+\sum_i\mathbf p_i^{\mathrm{ind}}.
-```
-
-For non-periodic structures $`\mathbf R_c`$ is the geometric center. Periodic
-relative positions use the minimum-image finite-cell convention recorded in
-the data metadata.
-
-Here $`\boldsymbol\mu^{(0)}`$ contains the permanent and charge-displacement
-terms. The reported finite-field dipole is
-$`-\partial E/\partial\boldsymbol{\mathcal E}
-=\boldsymbol\mu^{(0)}+\boldsymbol\alpha\boldsymbol{\mathcal E}`$ (including the
-configured unit factor), so the induced contribution is not counted again in
-the linear energy term.
-
-### 3.4 Layer 2: charge and long-range domain physics
-
-The total energy separates local and domain contributions,
-
-```math
-E_{\mathrm{tot}}=E_{\mathrm{short}}+E_{\mathrm{domain}}+E_{\mathrm{spin}}.
-```
-
-#### Differentiable charge equilibration
-
-For one graph, QEq minimizes
-
-```math
-E_{\mathrm{QEq}}(\mathbf q)
-=\boldsymbol\chi^{\mathsf T}\mathbf q
-+\frac{1}{2}\mathbf q^{\mathsf T}
-\left[\mathrm{diag}(\boldsymbol\eta)+\mathbf K\right]\mathbf q
-+\boldsymbol\phi_{\mathrm{ext}}^{\mathsf T}\mathbf q,
-\qquad
-\mathbf 1^{\mathsf T}\mathbf q=Q.
-```
-
-The direct non-periodic kernel is softened at short range,
-
-```math
-K_{ij}=\frac{k_e}{\sqrt{r_{ij}^2+\sigma^2}},\qquad i\ne j.
-```
-
-Periodic graphs obtain $`\mathbf K`$ from an Ewald calculator. The reciprocal
-contribution has the familiar form
-
-```math
-E_{\mathrm{rec}}
-=\frac{1}{2\Omega}\sum_{\mathbf k\ne 0}
-\frac{4\pi k_e}{\|\mathbf k\|^2}
-e^{-\|\mathbf k\|^2/(4\alpha_E^2)}
-\left|S(\mathbf k)\right|^2.
-```
-
-Rather than solve an indefinite KKT system, the implementation eliminates the
-constraint. Let $`\mathbf B`$ be an analytic Helmert basis satisfying
-$`\mathbf 1^{\mathsf T}\mathbf B=0`$ and
-$`\mathbf B^{\mathsf T}\mathbf B=\mathbf I`$. With
-$`\mathbf q=\mathbf q_0+\mathbf B\mathbf z`$ and
-$`\mathbf 1^{\mathsf T}\mathbf q_0=Q`$,
-
-```math
-\left(\mathbf B^{\mathsf T}\mathbf H\mathbf B\right)\mathbf z
-=-\mathbf B^{\mathsf T}\left(\mathbf H\mathbf q_0+\mathbf b\right),
-\qquad
-\mathbf H=\mathrm{diag}(\boldsymbol\eta)+\mathbf K.
-```
-
-A differentiable stability shift makes the reduced Hessian positive definite;
-Cholesky and triangular solves then work on CPU, CUDA, and Apple MPS. The model
-reports stationarity, charge, and stability residuals.
-
-#### Self-consistent induced polarization
-
-The induced-dipole interaction uses Thole damping [9]. Define
-
-```math
-u_{ij}=\frac{r_{ij}}{(\alpha_i\alpha_j)^{1/6}},
-\quad
-f_3=1-e^{-a u_{ij}^3},
-\quad
-f_5=1-(1+a u_{ij}^3)e^{-a u_{ij}^3},
-```
-
-and
-
-```math
-\mathbf T_{ij}
-=\frac{k_e}{r_{ij}^3}
-\left(3f_5\widehat{\mathbf r}_{ij}
-\widehat{\mathbf r}_{ij}^{\mathsf T}-f_3\mathbf I\right).
-```
-
-The fixed point $`\mathbf p=\mathbf A(\mathbf E_{\mathrm{drv}}+\mathbf T\mathbf p)`$
-is linear. The implementation solves its symmetric transformed system exactly,
-
-```math
-\left(\mathbf I-\mathbf A^{1/2}\mathbf T\mathbf A^{1/2}\right)\mathbf x
-=\mathbf A^{1/2}\mathbf E_{\mathrm{drv}},
-\qquad
-\mathbf p=\mathbf A^{1/2}\mathbf x,
-```
-
-with a reported positive-definiteness shift. This is the implemented
-deep-equilibrium response: it avoids retaining a long unrolled iteration graph
-while preserving the equilibrium derivative.
-
-#### Molecular DFT-D4
-
-For non-periodic structures, the D4 sublayer delegates the charge-dependent
-dispersion energy and atomic C6 coefficients to `tad-dftd4` [10]. Its
-two-body damping form is schematically
-
-```math
-E_{\mathrm{D4}}^{(2)}
-=-\frac{1}{2}\sum_{A\ne B}\sum_{n\in\{6,8\}}
-s_n\frac{C_n^{AB}}
-{R_{AB}^{n}+\left(a_1R_0^{AB}+a_2\right)^n}.
-```
-
-The current backend is molecular. Periodic structures receive no D4 energy,
-and the GUI disables the switch for a dataset containing periodic structures.
-
-### 3.5 Auxiliary electronic Hamiltonian head
-
-The optional `WavefunctionHamiltonianHead` pools shared Response scalar
-features graph by graph and predicts the $`K(K+1)/2`$ independent coefficients
-of a fixed $`K\times K`$ real-symmetric matrix. A fixed symmetric basis expands
-those coefficients into $`\widehat H_g`$, so Hermiticity is structural rather
-than an approximate loss constraint.
-
-This matrix represents a user-declared aligned orbital or Wannier subspace. It
-is neither the total interatomic energy nor the Layer-3 classical-spin
-Hamiltonian. It therefore does not enter $`E_{\mathrm{tot}}`$ and is never
-reinterpreted as $`J_{ij}`$, $`D_i`$, or DMI. Its gradients can still improve
-the shared Response representation when compatible labels activate WALoss.
-
-### 3.6 Layer 3: time-reversal-aware spin Hamiltonian
-
-A spin is an axial vector: under an orthogonal spatial transform $`\mathbf Q`$,
-
-```math
-\mathbf S_i\mapsto \det(\mathbf Q)\mathbf Q\mathbf S_i,
-```
-
-while time reversal maps $`\mathbf S_i\mapsto-\mathbf S_i`$. The implemented
-spin energy is
-
-```math
-E_{\mathrm{spin}}
-=-\sum_{i\lt j}J_{ij}\,\mathbf{S}_i\cdot\mathbf{S}_j
-+\sum_i\mathbf{S}_i^{\mathsf{T}}\mathbf{D}_i\mathbf{S}_i
-+\sum_{i\lt j}\mathbf{D}_{ij}^{\mathrm{DMI}}\cdot
-\bigl(\mathbf{S}_i\times\mathbf{S}_j\bigr).
-```
-
-$`J_{ij}`$ is a scalar pair readout. $`\mathbf D_i`$ is symmetric and explicitly
-made traceless. $`\mathbf D_{ij}^{\mathrm{DMI}}`$ is an axial vector assembled
-from axial features and cross products of polar channels. Every spin-energy
-term is even under simultaneous spin reversal. The predicted magnetic
-moment is
-
-```math
-\mathbf m_i=\mathrm{softplus}(f_m(\mathbf s_i))\mathbf S_i,
-```
-
-and the effective field is the energy derivative
-
-```math
-\mathbf H_i^{\mathrm{eff}}
-=-\frac{\partial E_{\mathrm{spin}}}{\partial\mathbf S_i}.
-```
-
-### 3.7 Cross-granularity FiLM coupling
-
-The first domain/spin pass produces a four-component condition at every atom,
-
-```math
-\mathbf c_i=\left[
-\tanh(q_i),
-\tanh(\phi_i/10),
-\|\mathbf S_i\|^2,
-\underset{j\in\mathcal N(i)}{\mathrm{mean}}
-(\mathbf S_i\cdot\mathbf S_j)
-\right].
-```
-
-Each atomic interaction block maps $`\mathbf c_i`$ to scalar scale, scalar bias,
-and tensor scale. The actual bounded modulation is
-
-```math
-\mathbf s_i\leftarrow
-\left[1+0.25\tanh\boldsymbol\gamma_i^{(s)}\right]\odot\mathbf s_i
-+\boldsymbol\beta_i^{(s)},
-```
-
-```math
-\mathbf X_i^{(L)}\leftarrow
-\left[1+0.25\tanh\boldsymbol\gamma_i^{(L)}\right]
-\odot\mathbf X_i^{(L)},
-\quad
-\mathbf X^{(L)}\in
-\{\mathbf v,\mathbf a,\mathbf T^{(2)},\mathbf T^{(3)}\}.
-```
-
-The coupled forward pass recomputes atomic, response, QEq, and spin quantities
-for a bounded number of outer iterations. It stops early when the graph-wise
-mean charge change is below the coupling tolerance.
-
-```mermaid
-sequenceDiagram
-    participant L1 as Atomic layer
-    participant R as Response heads
-    participant L2 as QEq / polarization
-    participant L3 as Spin Hamiltonian
-    participant F as FiLM generator
-    L1->>R: scalar, polar, axial, tensor features
-    R->>L2: chi, hardness, alpha, permanent dipoles
-    R->>L3: geometry-conditioned features
-    L2-->>F: charge and electrostatic potential
-    L3-->>F: spin invariants
-    F-->>L1: bounded scale and bias
-    L1->>L1: refine local representation
-```
-
-### 3.8 Energy assembly and derivative observables
-
-The complete implemented Hamiltonian is
+All Stage-1 energies assemble inside exactly one function, `_hamiltonian_energy`:
 
 ```math
 E_{\mathrm{tot}}
-=E_{\mathrm{short}}+E_{\mathrm{QEq}}+E_{\mathrm{PME}}
-+E_{\mathrm{D4}}+E_{\mathrm{spin}}+E_{\mathrm{resp}}.
+= E_{\mathrm{PES}}
++ E_{\mathrm{QEq,local}}
++ E_{\mathrm{Coulomb/Ewald}}
++ E_{\mathrm{D4}}
++ E_{\mathrm{spin}}
++ E_{\mathrm{resp}},
 ```
 
-The dipole-field term is not double-counted: when QEq is active, the charge
-coupling to the field is already contained in the QEq linear potential.
-Observables are differentiated after assembling this total energy:
+from which forces $`\mathbf{F}_i = -\partial E_{\mathrm{tot}}/\partial \mathbf{R}_i`$, dimensional stresses $`\boldsymbol{\sigma}^{(d)} = (c_d/M_d)\mathbf{P}_{\parallel}\,\mathrm{sym}(\partial E_{\mathrm{tot}}/\partial \boldsymbol{\varepsilon})\mathbf{P}_{\parallel}`$, Born effective charges $`Z^*_{i,\alpha\beta} = \partial \mu_\alpha/\partial R_{i\beta}`$, piezoelectric tensors, and effective spin fields $`\mathbf{H}_i^{\mathrm{eff}} = -\partial E_{\mathrm{spin}}/\partial \mathbf{S}_i`$ follow by exact automatic differentiation.
+
+### 3.1 Dimension-Complete Differentiable QEq (`ElectrostaticsQEqSocket`)
+
+QEq minimizes the quadratic electrostatic functional $`E_{\mathrm{QEq}}(\mathbf{q}) = \boldsymbol{\chi}^{\mathsf{T}}\mathbf{q} + \frac{1}{2}\mathbf{q}^{\mathsf{T}}[\mathrm{diag}(\boldsymbol{\eta}) + \mathbf{K}^{(d)}]\mathbf{q} + \boldsymbol{\phi}_{\mathrm{ext}}^{\mathsf{T}}\mathbf{q}`$ subject to $`\mathbf{1}^{\mathsf{T}}\mathbf{q} = Q_{\mathrm{tot}}`$ [6]. Eliminating the constraint with an analytic orthonormal **Helmert neutral basis** $`\mathbf{B}`$ ($`\mathbf{1}^{\mathsf{T}}\mathbf{B}=\mathbf{0}, \mathbf{B}^{\mathsf{T}}\mathbf{B}=\mathbf{I}`$) converts the indefinite KKT system into an unconstrained positive-definite Cholesky solve,
 
 ```math
-\mathbf F_i=-\frac{\partial E_{\mathrm{tot}}}{\partial\mathbf R_i},
+\left(\mathbf{B}^{\mathsf{T}}\mathbf{H}\mathbf{B}\right)\mathbf{z}^*
+= -\mathbf{B}^{\mathsf{T}}\left(\mathbf{H}\mathbf{q}_0 + \boldsymbol{\chi} + \boldsymbol{\phi}_{\mathrm{ext}}\right),
 \qquad
-\boldsymbol\sigma=\frac{1}{V}\mathrm{sym}
-\frac{\partial E_{\mathrm{tot}}}{\partial\boldsymbol\varepsilon},
-\qquad
-Z^{*}_{i,\alpha\beta}
-=\frac{\partial\mu_\alpha}{\partial R_{i\beta}},
-\qquad
-\mathbf H_i^{\mathrm{eff}}
-=-\frac{\partial E_{\mathrm{spin}}}{\partial\mathbf S_i}.
+\mathbf{q}^* = \mathbf{q}_0 + \mathbf{B}\mathbf{z}^*.
 ```
 
-## 4. Data generation and training strategy
+The Coulomb operator $`\mathbf{K}^{(d)}`$ adapts automatically to lattice rank: softened open Gaussian Green's function (0D), 1D wire Ewald (`_wire_ewald`), 3D Ewald with exact **Yeh–Berkowitz 2D slab dipole correction** (`qeq_ew3dc=True`) [16], and 3D differentiable Gaussian Ewald/PME [7, 8].
 
-### 4.1 Mixed-label HDF5 representations
+### 3.2 Thole Induced Polarization, Periodic DFT-D4, Spin Hamiltonian, and FiLM Coupling
 
-Neo uses two self-contained HDF5 layouts. In canonical `e3mu-hdf5-v1`, atomic
-arrays are concatenated and indexed by `structures/atom_ptr`; `labels/` stores
-dense or packed physical tensors, `masks/` states which rows are valid, and
-`metadata/` stores source, method, group-safe split, and provenance. The mask,
-not a placeholder value, determines whether a target contributes to training.
+- **Self-consistent Thole polarization (`polarization_deq`)**: Solves the Thole-damped dipole equilibrium $`(\mathbf{I} - \mathbf{A}^{1/2}\mathbf{T}\mathbf{A}^{1/2})\mathbf{x} = \mathbf{A}^{1/2}\mathbf{E}_{\mathrm{drv}}`$ directly [9], preserving exact equilibrium derivatives without unrolling inner iterations.
+- **Molecular and periodic DFT-D4 (`d4_dispersion`)**: Evaluates charge-dependent dispersion using the same QEq equilibrium charges $`q_i^*`$ across both non-periodic (`tad-dftd4` [10]) and periodic lattice sums (`_periodic_d4_energy`, `d4_periodic_mode="auto"`).
+- **Time-reversal-even spin Hamiltonian (`spin_hamiltonian`)**: Assembles Heisenberg exchange $`J_{ij}`$, traceless single-ion anisotropy $`\mathbf{D}_i`$, and exchange-odd axial DMI $`\mathbf{D}_{ij}^{\mathrm{DMI}} = -\mathbf{D}_{ji}^{\mathrm{DMI}}`$ (`dmi_exchange_odd=True`) [15]:
 
-Composite `e3mu-composite-hdf5-v1` retains those four root groups for an
-embedded complete Standard or Large response payload. It additionally stores a
-deterministic OMat24 foundation under `sources/omat24/packed/`, its selected
-source shard and row under `selection/`, and OMat24 atomic-reference statistics
-under `atomic_reference/`. Positions, cells, energies, forces, and stress retain
-their source float64 values; an external Parquet tree is not required at
-training time.
-
-```mermaid
-flowchart LR
-    U[Upstream datasets] --> C[Source-specific conversion]
-    C --> V[Units and finite-value validation]
-    V --> G[Physical parent grouping]
-    G --> S[Fixed train / val / test split]
-    S --> M[Label masks and energy-domain policy]
-    M --> H[e3mu-hdf5-v1]
-    H --> T[Tiny, Small, Standard, Large]
-    T --> X[e3mu-composite-hdf5-v1]
-    O[Packed OMat24 foundation] --> X
-    X --> P[SE, Plus, Max]
+```math
+E_{\mathrm{spin}}
+= -\sum_{i < j} J_{ij}\,\mathbf{S}_i\cdot\mathbf{S}_j
++ \sum_i \mathbf{S}_i^{\mathsf{T}}\mathbf{D}_i\mathbf{S}_i
++ \sum_{i < j} \mathbf{D}_{ij}^{\mathrm{DMI}}\cdot\left(\mathbf{S}_i \times \mathbf{S}_j\right).
 ```
 
-The complete seven-tier materialized inventory is:
+- **Bounded parity-safe FiLM feedback & label-aware gating**: Charge, potential, and time-reversal-even spin invariants $`\mathbf{c}_i = [\tanh q_i, \tanh(\phi_i/10), \|\mathbf{S}_i\|^2, \mathrm{mean}_j(\mathbf{S}_i\cdot\mathbf{S}_j)]`$ modulate scalar channels affinely and geometric tensor channels strictly multiplicatively (`1 + 0.25 tanh gamma`) [11], gated per graph by mechanism activity masks $`a_g^{(m)}`$ during training.
+
+![The atomic representation supplies charge and spin calculations. Bounded feedback returns to the shared features, while forces, force constants and effective fields follow from one energy.](assets/proposal/mixed-granularity-charge-spin-film.png)
+
+**Coupled contributions to a single energy.** Atomic, electrostatic/dispersion, and spin mechanisms share one conservative energy ledger and interact through bounded time-reversal-even FiLM updates prior to force, force-constant, and effective-field differentiation.
+
+---
+
+## 4. Stage 2 & 3: Elasticity, Causal Optics, Electronic Bands, and EPC
+
+### 4.1 Mechanically Stable Elasticity & Internal-Ion Relaxation (`ElasticMechanicsSocket`)
+
+`ElasticMechanicsSocket` constructs the full $`L=0+L=2+L=4`$ symmetric elastic tensor (`ElasticTensorKernel`) and enforces strict positive-definiteness of the 2D/3D Mandel matrix ($`\mathbf{C}_{\mathrm{Mandel}} \succ 0`$) via a smooth softplus eigenvalue projection. Periodically during training (`w_elastic_consistency`), the fast elastic head is anchored to exact conservative strain second derivatives of $`E_{\mathrm{tot}}`$, accounting for **internal-ion relaxation** via the Schur complement
+
+```math
+\mathbf{C}^{\mathrm{relaxed}}
+= \mathbf{C}^{\mathrm{clamped}}
+- \boldsymbol{\Xi}^{\mathsf{T}}\,\mathbf{H}_{\mathrm{ion}}^{+}\,\boldsymbol{\Xi},
+```
+
+evaluated directly for small cells or via matrix-free Krylov conjugate-gradient Hessian-vector products (`elastic_ion_mode="auto"`).
+
+### 4.2 Unified Causal Optical and Nonlinear Response (`UniversalOpticalKernel`)
+
+`UniversalOpticalKernel` (`_version = 12`; detailed in [OPTICAL_RESPONSE.md](OPTICAL_RESPONSE.md)) unifies `static_em`, `linear_optics_rpa`, `exciton_bse`, and `nonlinear_shg` under one `UnifiedElectronicPrior` (ordered fundamental/direct/quasiparticle/exciton gap ladder, dual SOC/no-SOC axes, and Drude metal gate) and one log-progressive `ScaleInvariantPoleBank`:
+
+1. **Retarded continuum threshold & UHP broadening (`_retarded_threshold`, `_causal_interband_kernel`)**: Averaging $`\sqrt{z^2 - t}`$ on the retarded branch ($`\mathrm{Im}\,z > 0`$) over $`t \in [E_{\mathrm{lo}}^2, E_{\mathrm{hi}}^2]`$ gives the exact cancellation-free algebraic form $`\frac{2}{3}(a + b - ab/(a+b))`$ with $`a = \sqrt{z^2 - E_{\mathrm{lo}}^2}`$, $`b = \sqrt{z^2 - E_{\mathrm{hi}}^2}`$, and $`z = \omega + i\eta_{\mathrm{obs}}`$. Insulators exhibit exact sub-gap transparency ($`\mathrm{Im}\,K(\omega) \equiv 0`$ for $`\eta_{\mathrm{obs}} = 0`$), exact Kramers–Kronig dispersion, and analytic complex instrument broadening without altering DC limits.
+2. **Positive Gram residues & all-electron TRK f-sum budget (`_oscillator_factor`)**: `UniversalRank2Residue` builds positive semidefinite residues $`\mathbf{R}_p = A_{\mathrm{global}}\sum_i \mathbf{F}_{ip}\mathbf{F}_{ip}^{\mathsf{T}} \succeq 0`$. With `optical_sum_budget=True`, all amplitudes scale smoothly by $`f(\mathbf{M}) = C_{\mathrm{TRK}}/(C_{\mathrm{TRK}}^8 + \mathrm{Tr}(\mathbf{M}^8))^{1/8}`$ where $`C_{\mathrm{TRK}} = N_e e^2\hbar^2 / m_e`$ ($`N_e = \sum Z_i - Q_{\mathrm{tot}}`$), bounding directional oscillator strength smoothly without degenerate eigenvector derivatives.
+3. **Paired bare-IPA to Dyson local-field screening (`_ipa_material_screen`)**: Eliminating microscopic Hartree local fields transforms bare cell susceptibility $`\mathbf{A}(z)`$ via a positive-semidefinite kernel $`\mathbf{D} \succeq 0`$ (and optional mode-resolved charge vertices $`\mathbf{L}, \mathbf{M}`$) according to
+
+```math
+\mathbf{A}_{\mathrm{scr}}(z)
+= \mathbf{A}(z) - \mathbf{L}(z)\left(\mathbf{I} + \mathbf{D}\,\mathbf{M}(z)\right)^{-1}\mathbf{D}\,\mathbf{L}(z),
+```
+
+preserving reciprocity, passivity, leading $`1/z^2`$ moment, supercell scaling, and the static Loewner inequality $`\mathbf{A}_{\mathrm{scr}}(0) \preceq \mathbf{A}(0)`$.
+4. **Tail-subtracted sub-gap absorption penalty (`_subgap_interband_absorption_loss`)**: Detached trapezoidal quadrature penalizes only positive excess absorption above the observed finite-$`\eta`$ reference tail below $`E_{\mathrm{edge}}`$.
+5. **BSE excitons & parity-odd SHG (`ExcitonBSESocket`, `UniversalRank3Residue`)**: BSE reweights positive Gram residues through bounded transverse congruence transforms below $`E_g^{\mathrm{QP}}`$ with explicit rigid-scissors frames. SHG evaluates retarded three-propagator weights at $`(-2z, z, z)`$ (`_shg_frequency_products`, optional $`E^{\pm 2}`$ virtual moments) over parity-odd `STF3`, mixed vector-quadrupole, and exchange-odd chemical-shell bond polarizability (`_shg_bond_response`) channels. Every centrosymmetric crystal cancels identically to machine zero, static mixed channels vanish identically at $`\omega \to 0`$ (exact Kleinman symmetry [19]), and `_shg_sector_basis` enables rotationally invariant 5-sector $\mathrm{SO}(3)$ loss decomposition (`shg_irrep_loss`).
+6. **Static-optical & ionic closure**: At $`\omega \to 0`$, $`\mathrm{Re}\,\boldsymbol{\chi}^{\mathrm{RPA,red}}(0) \equiv \boldsymbol{\alpha}_{\infty}^{\mathrm{red}}`$, while `IonicPolarizabilityHead` adds the positive-semidefinite lattice contribution $`\mathbf{L}\mathbf{L}^{\mathsf{T}}`$ to obtain relaxed polarizability.
+
+![A shared electronic prior feeds screened spectra, bound excitons and a symmetry test for second-harmonic generation.](assets/proposal/optical-dyson-bse-shg-pipeline.png)
+
+**Optical response pathways.** The independent-particle approximation (IPA) and the random phase approximation (RPA) give the bare and screened spectra on identical axes. In this simulated example, screening shifts the main peak to higher energy. Bound electron-hole pairs produce the narrow peaks below the continuum edge in the Bethe-Salpeter equation (BSE) spectrum. In the lower right structure, inversion symmetry cancels the electric-dipole contribution to the second harmonic.
+
+![Causal continuum threshold kernel, Dyson local-field screening, TRK budget, and sub-gap excess window](assets/generated/optical-causal-kernel-and-dyson.png)
+
+![Retarded SHG dispersion, exact inversion selection, and Janus C3v SO(3) 5-sector decomposition](assets/generated/shg-bond-and-sectors.png)
+
+### 4.3 Electronic Band Hamiltonian, First-Principles Optics, Phonons, and EPC
+
+Full derivations are documented in [QUANTUM_BAND_AND_EPC.md](QUANTUM_BAND_AND_EPC.md):
+
+- **`BandHamiltonianSocket`**: Predicts equivariant two-centre real-space blocks $`H_{ij}(\mathbf{R}) = H_{ji}^{\dagger}(-\mathbf{R})`$ and $`S_{ij}(\mathbf{R}) = S_{ji}^{\dagger}(-\mathbf{R})`$ with optional $`2\times 2`$ spinor SOC, orthogonal Wannier mode, PAO radial tapering (`.restrict_operator`), Bloch diagonalization, and gap distillation into `UnifiedElectronicPrior`. (The earlier fixed-dimension real-symmetric `WavefunctionHamiltonianHead` / `WALoss` remains available via `legacy_wf_head=True`.)
+- **First-principles optical baselines**: `BandOpticalBaselineSolver` constructs gauge-covariant velocity operators in the Bloch eigenframe for Kubo–Greenwood linear conductivity [17] and Aversa–Sipe length-gauge SHG [18], paired with `FrozenOpticalTransitions`, `ElectronHoleTransitions`, and complex Liouville local-field/exchange screening (`CollectiveOpticalResidues`).
+- **Exact-AD Supercell Phonons & Polar Fröhlich EPC**: `ExactADSupercellEngine` computes image-resolved short-range Hessian-vector products (`dynamical_matvec`), thick-restart block Lanczos signed phonon modes, and two-JVP Bloch orbital displacement derivatives preserving non-orthogonal Pulay overlap terms; `CoupledForceConstants` evaluates full total-energy Hessians with constrained QEq response and non-analytic $\Gamma$-point LO–TO splitting; `ElectronPhononSocket` adds dimension-aware polar Fröhlich coupling [20] gated smoothly by $`(1 - p_{\mathrm{metal}})`$; and `QuantumWindowEngine` executes memory-bounded k/q/eV inference identically on PyTorch and MLX.
+
+---
+
+## 5. Multi-Source 0D–3D Data Contract & Dual-Backend Engine
+
+### 5.1 Multi-Schema Ingestion and Neo Seven-Tier Inventory
+
+`DatasetAdapter` unifies canonical `e3mu-hdf5-v1`, composite `e3mu-composite-hdf5-v1` (embedding Standard or Large Neo response corpora alongside packed float64 OMat24 foundation shards), `Mixed2DArchive` (0D–3D mechanics, elasticity, and complex frequency-resolved optics), extXYZ, ASE `.traj`, and Parquet. Explicit target masks drive `SocketRouter` (`AUTO_ACTIVE` / `OPTIONAL_COMPAT` / `UNAVAILABLE`) so missing labels are never treated as physical zeros.
 
 | Tier | Schema | Embedded Neo response | OMat24 foundation | Total structures | Total atoms | On-disk size |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -610,291 +199,118 @@ The complete seven-tier materialized inventory is:
 | Plus | composite | Large: 613,267 | 25,206,004 | 25,819,271 | 488,227,614 | 38.237181 GiB |
 | Max | composite | Large: 613,267 | 100,670,282 | 101,283,549 | 1,899,323,661 | 128.559024 GiB |
 
-Tiny and Small are deterministic nested subsets of Standard. Large follows a
-separate trajectory-rich policy. SE combines the complete Standard response
-corpus with an exact `1/180` Max OMat24 selection; Plus and Max embed complete
-Large. Max contains 100,670,282 unique OMat24 configurations after 154,252
-duplicate configuration IDs are removed.
+![Neo dataset tiers](assets/generated/dataset-tiers.png)
 
-Mask-derived response coverage is not inferred from file size:
+### 5.2 Multi-Source Reference Alignment, Class Balancing, and Zero-Leakage Calibration
 
-| Target family | Tiny | Small | Standard | Large |
+Detailed in [MULTISOURCE_AND_CALIBRATION.md](MULTISOURCE_AND_CALIBRATION.md):
+
+- **Hierarchical empirical-Bayes energy reference alignment (`fit_energy_reference_offsets=True`)**: Fits ridge-regularized per-source atomic energy offsets around each source's global per-atom mean shift and stores `"__default_shift__"` for unseen species, reducing out-of-distribution reference error on unseen elements from $`1.13\;\mathrm{eV/atom}`$ (unaligned) and $`0.39\;\mathrm{eV/atom}`$ (OLS without fallback) down to $`0.0013\;\mathrm{eV/atom}`$ while leaving conservative forces and stresses untouched.
+- **Balanced metal/insulator training & single-class circuit breaker**: Balances metallic vs insulating populations during `response`/`joint` epochs across both primary and IPA gap axes (`gap_classes`, `ipa_gap_classes`), automatically disarming `w_zero_gap` via `_training_gap_counts` if a dataset contains only one class.
+- **Zero-leakage threshold calibration**: Fits the optimal Youden-$`J`$ threshold $`\tau^*`$ strictly on training-split predictions (`gap_threshold_mode="calibrated"`) and freezes it into the checkpoint prior to held-out validation.
+- **Smooth bounded auxiliary losses**: Replaces the legacy $`|y|\le 150\;\mathrm{meV/\AA}^2`$ binding discontinuity with smooth $`\mathrm{asinh}(x/50)`$, retains 2D ionic polarizability gradients via $`\mathrm{asinh}(x/5.0)`$, decouples `stratify_force_weights`, and ranks checkpoints by the weight-independent normalized score $`S_{\mathrm{val}} = |\mathcal{T}_{\mathrm{active}}|^{-1}\sum_t \mathrm{MAE}_t / s_t`$.
+
+![Multi-source offset alignment, intensive charge conditioning, and smooth auxiliary scaling](assets/generated/multisource-alignment-and-charge.png)
+
+![2D vacuum-padding invariance, Mandel PSD guard, and zero-leakage train-calibrated threshold](assets/generated/dimensional-mechanics-and-calibration.png)
+
+### 5.3 Apple Silicon Native `MLXEngine` Dual Backend
+
+The `MLXEngine` backend ([MLX_BACKEND_AND_PARITY.md](MLX_BACKEND_AND_PARITY.md)) mirrors every physics path on Apple Silicon unified memory: FP32 executes on Metal GPU with custom kernels (`_mlx_ordered_take`), fused vmapped inference on $`\ge 64\;\mathrm{GB}`$ Macs, and `MLX_ENABLE_TF32=0` precision guarding on M5+ NAX GPUs, while FP64 executes on the native MLX CPU stream. `_MLXBridgeFunction` returns exact per-job vector-Jacobian products to PyTorch optimizers while emitting `None` for unreachable heads to prevent spurious `AdamW` weight decay.
+
+---
+
+## 6. Deterministic Verification, Cross-Backend Parity, and Baselines
+
+### 6.1 Float64 Deterministic Invariants and PyTorch–MLX Parity
+
+The release kernel produced the [reported measurements](assets/generated/figure_provenance.json) on an Apple M5 Max with `MLX_ENABLE_TF32=0`. Each figure tolerance refers to the corresponding numerical diagnostic.
+
+| Verification Check (Float64, `seed = 7`) | Maximum Measured Error | Acceptance Threshold |
+| --- | ---: | ---: |
+| O(3) Rotation: energy / polarizability | `0` / `4.44e-16` | `1e-10` / `1e-08` |
+| O(3) Rotation: force / dipole | `8.67e-19` / `2.17e-19` | `1e-08` |
+| Parity Reflection: energy / force / dipole / polarizability | `0` (exact) | `1e-08` |
+| Time Reversal: spin energy & effective field | `0` (exact) | `1e-10` |
+| QEq charge conservation / stationarity residual | `0` / `1.17e-13` | `1e-10` / `1e-08` |
+| Conservative force FD / 2D sheet stress FD | `1.31e-11` / `6.13e-12` N/m | `1e-05` / `1e-06` |
+| 2×2 supercell extensivity ($`Q \neq 0`$) | `0` (and `1.11e-16` eV across $`Q\in[-2,3]`$) | `1e-10` |
+| Centrosymmetric SHG inversion cancellation | `2.69e-24` (1T vs 2H: `3.3e-18` vs `5.3e-03`) | `1e-12` |
+| SHG static Kleinman ($`\omega \to 0`$) / SO(3) Parseval | `8.47e-22` / `8.67e-19` | `1e-12` |
+| Static-optical $`\omega \to 0`$ interband closure | `3.47e-18` | `1e-11` |
+| 2D vacuum sweep ($`L_z\in[12,32]\;\mathrm{\AA}`$) spread ($`\alpha^{\mathrm{2D}}, C_{11}^{\mathrm{2D}}`$) | `0` (exact) | `1e-12` |
+
+| PyTorch vs Apple MLX Suite (`MLX_ENABLE_TF32=0`) | FP64 Forward | FP64 VJP Grad | FP32 Metal Fwd | FP32 Metal Grad |
 | --- | ---: | ---: | ---: | ---: |
-| Energy and forces | 1,912 | 8,131 | 22,761 | 505,736 |
-| Cauchy stress | 2,024 | 8,243 | 22,873 | 505,848 |
-| Field and total charge | 3,768 | 8,472 | 23,553 | 107,431 |
-| Dipole | 3,145 | 7,810 | 22,891 | 106,769 |
-| Charges and atomic dipoles | 2,011 | 4,844 | 18,130 | 101,993 |
-| Molecular/atomic polarizability and C6 | 302 | 406 | 4,060 | 43,430 |
-| Born effective charge | 623 | 662 | 662 | 662 |
-| Clamped-ion piezoelectric tensor | 112 | 112 | 112 | 112 |
-| Spins and magnetic moments | 1,074 | 4,320 | 12,100 | 73,029 |
-| Effective spin field | 100 | 100 | 100 | 100 |
-| Stress + spins | 974 | 4,220 | 12,000 | 72,929 |
-| Paired magnetoelastic stress | 0 | 0 | 0 | 0 |
-| Paired WALoss matrices | 0 | 0 | 0 | 0 |
+| Base PES (2D sheet) | `2.45e-15` | `8.86e-16` | `9.40e-07` | `4.88e-07` |
+| Joint QEq + Spin + FiLM | `4.52e-15` | `3.72e-12` | `2.51e-06` | `2.34e-03` |
+| Charge-Conditioned PES ($`Q \neq 0`$) | `2.24e-14` | `5.45e-16` | `1.03e-05` | `2.51e-07` |
+| Optics RPA + SHG + TRK | `7.78e-13` | `2.26e-15` | `3.68e-04` | `1.63e-06` |
 
-Composite response rows inherit exactly the Standard or Large coverage shown
-above; OMat24 foundation rows add only compatible energy, force, and stress.
-The seven current files contain no `orbital_hamiltonian` or
-`orbital_eigenvectors` arrays and omit the optional `wavefunction_dim`
-attribute. WALoss is therefore an implemented data-contract extension, not a
-label claimed for the current Neo release.
+Two single-precision (FP32) measurements exceed the common reference line of `1e-4` in the figure. The relative errors reach `2.34e-03` for the joint charge and spin gradient with FiLM and `3.68e-04` for the optical forward pass. The regression suite evaluates each observable against the tolerance defined for that calculation.
 
-Direct $`J`$, $`D_i`$, and DMI aggregate labels are absent from the portable tiers;
-their masks remain false. This is not interpreted as a zero physical value.
-The repository includes the Tiny tier, while the larger canonical and
-Composite tiers and their release metadata are distributed through the
-[project dataset on Hugging Face](https://huggingface.co/datasets/FonaTech/E3-miu-GNN).
+The [companion suite](../tests/test_kernel_regression.py) also tests strain consistency, optical selection rules and static optical closure. The [reproducibility guide](REPRODUCIBILITY.md) gives the complete commands.
 
-![Dataset tiers](assets/generated/dataset-tiers.png)
+![Deterministic Float64 physics validation and PyTorch vs MLX parity](assets/generated/physics-self-tests.png)
 
-### 4.2 Source and energy-domain policy
+### 6.2 Short Functional Baselines and Memory Behavior
 
-Neo aggregates MPtrj, JARVIS-DFT, QM7-X, SO3LR families, SCFNN, DeepSPIN NiO,
-and locally supplied BEC calculations. These sources do not share one absolute
-electronic-structure reference. The mixed corpus therefore activates the
-shared energy/force loss only for compatible MPtrj records and retains other
-sources for response- or spin-specific labels. Related trajectory frames,
-conformers, field variants, or magnetic blocks share one group and cannot cross
-split boundaries.
+Short held-out functional smoke tests establish end-to-end gradient flow without claiming converged production accuracy:
 
-### 4.3 Mask-aware objective
-
-For target $`t`$, mask $`m_{t,k}`$, prediction $`\widehat{\mathbf{y}}_{t,k}`$, and
-reference $`\mathbf{y}_{t,k}`$, the training objective is
-
-```math
-\mathcal L
-=\sum_{t\in\mathcal T}w_t
-\frac{\sum_k m_{t,k}
-\left\|\widehat{\mathbf y}_{t,k}-\mathbf y_{t,k}\right\|_2^2}
-{\sum_k m_{t,k}\,d_t},
-```
-
-where $`d_t`$ is the number of components per labelled item. The implemented
-target set includes energy, forces, conservative Cauchy stress, dipole, molecular and atomic
-polarizability, charges, atomic dipoles, C6, BEC, magnetic moments, effective
-spin fields, and available $`J/D_i`$/DMI targets. Energy loss is evaluated per
-atom so large cells do not dominate solely by size. Stress uses only fully
-periodic nonsingular cells and the six independent symmetric components.
-
-Checkpoint selection and Auto Research use a weight-independent normalized
-score,
-
-```math
-S_{\mathrm{val}}
-=\frac{1}{|\mathcal T_{\mathrm{active}}|}
-\sum_{t\in\mathcal T_{\mathrm{active}}}
-\frac{\mathrm{MAE}_t}{s_t},
-```
-
-with fixed characteristic scales $`s_t`$. A candidate cannot improve its ranking
-merely by reducing its own loss weight.
-
-### 4.4 Wavefunction-aligned Hamiltonian supervision
-
-Uniform raw-matrix MSE does not distinguish perturbations that shift reference
-orbital energies from those that mix reference states. This distinction is
-especially important near a small gap because first-order state mixing contains
-the inverse energy denominator
-
-```math
-c_{j\leftarrow i}\simeq
-\frac{\langle u_j^*|\Delta H|u_i^*\rangle}
-{\epsilon_i^*-\epsilon_j^*}.
-```
-
-For each active graph $`g`$, WALoss transforms prediction and reference with the
-columns of the supplied reference eigenvector matrix $`U_g^*`$:
-
-```math
-\widetilde H_g=(U_g^*)^\dagger\widehat H_gU_g^*,
-\qquad
-\widetilde H_g^*=(U_g^*)^\dagger H_g^*U_g^*
-=\mathrm{diag}(\epsilon_{g,1}^*,\ldots,\epsilon_{g,K}^*).
-```
-
-Its two independently normalized terms are
-
-```math
-\mathcal L_{\mathrm{diag}}
-=\frac{\sum_gm_g\sum_i
-|\widetilde H_{g,ii}-\widetilde H_{g,ii}^*|^2}
-{\sum_gm_gK},
-```
-
-```math
-\mathcal L_{\mathrm{off}}
-=\frac{\sum_gm_g\sum_{i\lt j}
-|\widetilde H_{g,ij}-\widetilde H_{g,ij}^*|^2}
-{\sum_gm_gK(K-1)/2},
-\qquad
-\mathcal L_{\mathrm{WA}}
-=\lambda_{\mathrm d}\mathcal L_{\mathrm{diag}}
-+\lambda_{\mathrm o}\mathcal L_{\mathrm{off}}.
-```
-
-The strict upper triangle prevents symmetric double counting; separate
-normalization prevents the $`O(K^2)`$ coupling population from overwhelming the
-$`O(K)`$ energy population. The complete trainer adds
-$`w_{\mathrm{waloss}}\mathcal L_{\mathrm{WA}}`$ only for paired active masks in
-Response or Joint training. It never diagonalizes $`\widehat H_g`$, so gradients
-do not traverse an eigensolver.
-
-Reference ingestion verifies finite values, symmetry, orthonormality, and that
-$`U_g^*`$ diagonalizes $`H_g^*`$ within a scale-aware tolerance. These numerical
-checks do not create a physical gauge. All rows in a training domain must share
-one ordered orbital/Wannier subspace, phase or degenerate-subspace convention,
-spin and k-point convention, energy zero, and electronic-structure method. The
-current Neo tiers have zero paired WALoss records, so this manuscript reports
-implementation and deterministic loss tests but no WALoss production-accuracy
-result.
-
-### 4.5 Optimization modes
-
-The trainer supports a ground-state base stage, a response stage, and joint
-fine-tuning. The full-chain workflow can freeze the ground branch during
-response warmup, assign separate branch learning rates, ramp response weights,
-and progressively reduce the joint learning rate. On Apple MPS, batches are
-packed by edge count because force, stress, and BEC supervision require higher-order
-autograd graphs whose memory cost follows edges more closely than structure
-count.
-
-Auto Research locks the user-selected architecture. Dataset masks and
-periodicity remove meaningless loss and solver dimensions before search. A
-random exploration phase is followed by a lightweight Gaussian-process
-surrogate; the winning searched values are applied to the GUI only after an
-explicit user action.
-
-## 5. Validation and results
-
-### 5.1 Deterministic physical tests
-
-The float64 self-test compares transformed predictions and finite-difference
-derivatives. With the documented seed 7, the current maximum errors are:
-
-| Check | Maximum error |
-| --- | ---: |
-| Rotation: energy | 0 |
-| Rotation: force | $`3.47\times10^{-18}`$ |
-| Rotation: dipole | $`2.61\times10^{-15}`$ |
-| Rotation: polarizability | $`2.22\times10^{-16}`$ |
-| Reflection: energy/force/dipole/polarizability | 0 |
-| Time reversal: spin energy/effective field | 0 |
-| Charge conservation | 0 e |
-| QEq stationarity residual | $`9.39\times10^{-12}`$ |
-| Conservative-force finite difference | $`8.15\times10^{-12}`$ eV/A |
-
-![Physics validation](assets/generated/physics-self-tests.png)
-
-The repository regression suite additionally checks MPS-specific QEq solves,
-differentiable PME and D4 references, DEQ gradients, Layer-3 supervised
-gradients, checkpoint safety, HDF5 invariants, dataset-aware GUI state, and
-magnetic VASP mapping. WALoss-focused tests cover diagonal/off-diagonal
-normalization, common-basis invariance, differentiability without a predicted
-eigensolver, paired-mask validation, checkpoint warm starts, and its separation
-from the classical-spin Hamiltonian.
-
-### 5.2 Small held-out benchmarks
-
-These experiments are deliberately short functional baselines.
-
-| Dataset and split | Training scope | Held-out result |
+| Dataset and Split | Short Smoke Scope | Held-Out Smoke Result |
 | --- | --- | --- |
-| QM7-X, 8 test molecules | 12 epochs; energy, dipole, polarizability, charge, atomic polarizability | energy 1.907 eV/system; dipole 0.1313 eA/component; polarizability 0.7217 A3/component; charge 0.0949 e/atom; atomic polarizability 0.3089 A3/component |
-| BEC, 4 validation cells / 768 atoms | 2 epochs | BEC MAE 0.2156 e/component |
-| SCFNN, 4 validation cells / 768 atoms | 20 epochs | dipole MAE 2.435 eA/component versus zero baseline 2.972 eA/component |
+| QM7-X (8 test molecules) | 12 epochs; energy, dipole, $`\alpha`$, charge, atomic $`\alpha`$ | energy `1.907 eV/sys`; dipole `0.1313 eÅ`; $`\alpha`$ `0.7217 Å³`; charge `0.0949 e`; atomic $`\alpha`$ `0.3089 Å³` |
+| BEC (4 val cells / 768 atoms) | 2 epochs | BEC MAE `0.2156 e/component` |
+| SCFNN (4 val cells / 768 atoms) | 20 epochs | dipole MAE `2.435 eÅ` vs zero baseline `2.972 eÅ` |
 
-The QM7-X force and C6 heads had zero loss weight and are not reported as
-trained accuracy. The QEq model required a mean test stability shift of
-14.39 eV in that short run, indicating that its learned raw hardness was not
-yet physically calibrated.
-
-### 5.3 Memory behavior
-
-A five-epoch Apple MPS run with energy, force, dipole, and polarizability
-losses increased process RSS by 16.3 MiB from epoch 1 to epoch 5. Active MPS
-tensors remained near 30.8 MiB after cleanup, and no sustained-growth warning
-was triggered.
+During a 5-epoch Apple MPS audit with energy, force, dipole, and polarizability losses, process RSS increased by `16.3 MiB` from epoch 1 to epoch 5 while active MPS tensors stayed near `30.8 MiB`, with no memory-growth warning triggered.
 
 ![Memory profile](assets/generated/memory-profile.png)
 
-## 6. Discussion and limitations
+---
 
-The tests establish structural validity: the selected representation channels
-transform correctly, charges obey the graph constraint, spin energy respects
-time reversal, and force/BEC/spin derivatives remain connected to the model
-energy. They do not establish uniform predictive accuracy over all 94 supported
-elements or every source domain.
+## 7. Discussion and Explicit Scientific Boundaries
 
-Several boundaries are material when interpreting results:
+The deterministic checks establish exact structural validity across all 11 sockets and both execution backends. Equally important are the explicit empirical boundaries of the current release:
 
-- The current D4 backend is molecular and is not a periodic dispersion model.
-- Direct $`J`$, $`D_i`$, and DMI labels are not present in the portable Neo tiers;
-  the Layer-3 Hamiltonian is functionally and symmetry validated but does not
-  yet have a paper-grade cross-material calibration result.
-- WALoss and its real-symmetric auxiliary head are implemented, but the current
-  Neo tiers contain no aligned Hamiltonian/eigenvector pairs. No orbital-energy
-  or orbital-coupling accuracy is claimed. The fixed-$`K`$ head is not a
-  variable-band, k-resolved, real-space-wavefunction, or strong-correlation
-  solver.
-- Absolute energies from different electronic-structure methods remain
-  separately masked instead of being forced into a common zero.
-- Born effective charge tensors are retained as published; the dataset reports
-  acoustic-sum residuals but does not silently project labels.
-- Hessians are available through automatic differentiation of the energy, but
-  this work does not present a converged phonon-spectrum benchmark.
-- Current accuracy tables are small smoke benchmarks and must not be described
-  as production potential performance.
+- **Pretrained weights**: Large-scale multi-source pretraining across full 0D–3D and 2D optical corpora is ongoing; short smoke numbers must not be interpreted as converged production accuracy over all 96 supported elements.
+- **Electronic band & EPC archives**: `BandHamiltonianSocket`, `BandOpticalBaselineSolver`, `CollectiveOpticalResidues`, `ExactADSupercellEngine`, and `ElectronPhononSocket` are verified structurally and algebraically, but portable Neo tiers (`Tiny`–`Max`) do not yet bundle aligned real-space $`H(\mathbf{R}), S(\mathbf{R})`$ or $`g_{mn\nu}(\mathbf{k}, \mathbf{q})`$ supervision datasets.
+- **Direct spin-parameter labels**: Portable Neo tiers contain spins, magnetic moments, and effective spin fields, while direct $`J_{ij}`$, $`D_i`$, and DMI masks remain false until paired magnetic-parameter benchmarks are attached.
+- **Born effective charges**: Published BEC tensors are retained without silent acoustic-sum modification; residual sum-rule penalties remain explicit opt-in diagnostics (`w_bec_sum_rule`).
 
-## 7. Conclusion
+---
 
-E(3)-mu-GNN is an energy-based, mixed-granularity atomistic model. Its atomic
-layer provides explicit O(3)
-parity channels; its domain layer turns predicted electronic parameters into
-constrained electrostatic, polarization, and dispersion energies; its spin
-layer supplies a time-reversal-consistent magnetic Hamiltonian; and FiLM
-allows domain and spin state to refine local messages. Optional WALoss adds a
-reference-eigenspace electronic objective without conflating that auxiliary
-matrix with total or spin energy. A mask-aware two-schema dataset contract and
-derivative-based validation keep the physical meaning of each target visible.
-The implementation is therefore a complete research platform
-for controlled L1-L3 experiments, while its short benchmarks and unresolved
-data redistribution item set clear limits on current accuracy and release
-claims.
+## 8. Conclusion
 
-## Code, data, and licensing statement
+The Socket-v6 `E(3)-mu-GNN` architecture unifies conservative 0D–3D potential energy surfaces, dimension-complete electrostatics and periodic dispersion, time-reversal-consistent magnetism, mechanically stable elasticity, causally constrained linear and nonlinear optics, equivariant real-space electronic Hamiltonians, and exact-autodiff phonons/EPC atop **one shared O(3)-equivariant backbone**. Coupled with a leakage-free multi-source calibration contract and a bit-consistent PyTorch / Apple Silicon MLX Metal GPU dual engine, it establishes a rigorous, auditable research platform for coupled multi-physics atomistic modeling.
 
-The implementation is in `E3_miu_GNN.py` and is offered under the
-[E3-miu-GNN Research and Non-Commercial License v1.0](../LICENSE), with
-software attribution to Yufeng Zhan and Guohua Hu. Qualifying non-commercial
-research and sharing are permitted; commercial use requires prior written
-authorization. This is source-available software, not GPL or OSI open source.
-Earlier valid MIT grants are not revoked. See [NOTICE.md](../NOTICE.md) for
-scope and dependency compatibility. Neo dataset binaries are not covered by
-the software license.
-MPtrj, JARVIS-DFT, QM7-X, SO3LR, SCFNN, and DeepSPIN retain their respective
-upstream terms. The binaries are hosted in the project Hugging Face dataset;
-the standalone redistribution terms of the supplied BEC archive remain under
-review. Large-scale pretraining is in progress, and validated pretrained
-checkpoints are planned for a later project release. Exact source declarations
-and transformations are in `Datasets/Neo/SOURCES_AND_PROCESSING.md`.
+---
+
+## Code, Data, and Licensing Statement
+
+The implementation resides in `E3_miu_GNN.py` and is offered under the [E3-miu-GNN Research and Non-Commercial License v1.0](../LICENSE), with software attribution to **Yufeng Zhan and Guohua Hu**. Qualifying non-commercial research and sharing are permitted; commercial use requires prior written authorization. Earlier valid MIT grants are not revoked; see [NOTICE.md](../NOTICE.md) for scope and dependency compatibility. Dataset binaries hosted on the [project Hugging Face repository](https://huggingface.co/datasets/FonaTech/E3-miu-GNN) retain their upstream terms (`MPtrj`, `OMat24`, `JARVIS-DFT`, `QM7-X`, `C2DB`, `QPOD`, `SO3LR`, `SCFNN`, `DeepSPIN`); standalone redistribution rights of the locally supplied BEC archive remain under review.
+
+---
 
 ## References
 
 1. Y. Zhan and G. Hu, *E(3)-mu-GNN*, source-available research software repository (2026), <https://github.com/FonaTech/E3-miu-GNN>.
-2. P. Hohenberg and W. Kohn, "Inhomogeneous Electron Gas," *Physical Review* **136**, B864-B871 (1964), <https://doi.org/10.1103/PhysRev.136.B864>.
-3. W. Kohn and L. J. Sham, "Self-Consistent Equations Including Exchange and Correlation Effects," *Physical Review* **140**, A1133-A1138 (1965), <https://doi.org/10.1103/PhysRev.140.A1133>.
+2. P. Hohenberg and W. Kohn, "Inhomogeneous Electron Gas," *Physical Review* **136**, B864–B871 (1964), <https://doi.org/10.1103/PhysRev.136.B864>.
+3. W. Kohn and L. J. Sham, "Self-Consistent Equations Including Exchange and Correlation Effects," *Physical Review* **140**, A1133–A1138 (1965), <https://doi.org/10.1103/PhysRev.140.A1133>.
 4. I. Batatia et al., "MACE: Higher Order Equivariant Message Passing Neural Networks for Fast and Accurate Force Fields," *NeurIPS* (2022), <https://doi.org/10.48550/arXiv.2206.07697>.
 5. S. Batzner et al., "E(3)-equivariant graph neural networks for data-efficient and accurate interatomic potentials," *Nature Communications* **13**, 2453 (2022), <https://doi.org/10.1038/s41467-022-29939-5>.
-6. A. K. Rappe and W. A. Goddard III, "Charge equilibration for molecular dynamics simulations," *The Journal of Physical Chemistry* **95**, 3358-3363 (1991), <https://doi.org/10.1021/j100161a070>.
+6. A. K. Rappe and W. A. Goddard III, "Charge equilibration for molecular dynamics simulations," *The Journal of Physical Chemistry* **95**, 3358–3363 (1991), <https://doi.org/10.1021/j100161a070>.
 7. T. Darden, D. York, and L. Pedersen, "Particle mesh Ewald: An N log(N) method for Ewald sums in large systems," *The Journal of Chemical Physics* **98**, 10089 (1993), <https://doi.org/10.1063/1.464397>.
 8. U. Essmann et al., "A smooth particle mesh Ewald method," *The Journal of Chemical Physics* **103**, 8577 (1995), <https://doi.org/10.1063/1.470117>.
-9. B. T. Thole, "Molecular polarizabilities calculated with a modified dipole interaction," *Chemical Physics* **59**, 341-350 (1981), <https://doi.org/10.1016/0301-0104(81)85176-2>.
+9. B. T. Thole, "Molecular polarizabilities calculated with a modified dipole interaction," *Chemical Physics* **59**, 341–350 (1981), <https://doi.org/10.1016/0301-0104(81)85176-2>.
 10. E. Caldeweyher et al., "A generally applicable atomic-charge dependent London dispersion correction," *The Journal of Chemical Physics* **150**, 154122 (2019), <https://doi.org/10.1063/1.5090222>.
 11. E. Perez et al., "FiLM: Visual Reasoning with a General Conditioning Layer," *AAAI* (2018), <https://doi.org/10.48550/arXiv.1709.07871>.
-12. B. Deng et al., "CHGNet as a pretrained universal neural network potential for charge-informed atomistic modelling," *Nature Machine Intelligence* **5**, 1031-1041 (2023), <https://doi.org/10.1038/s42256-023-00716-3>.
+12. B. Deng et al., "CHGNet as a pretrained universal neural network potential for charge-informed atomistic modelling," *Nature Machine Intelligence* **5**, 1031–1041 (2023), <https://doi.org/10.1038/s42256-023-00716-3>.
 13. J. Hoja et al., "QM7-X, a comprehensive dataset of quantum-mechanical properties spanning the chemical space of small organic molecules," *Scientific Data* **8**, 43 (2021), <https://doi.org/10.1038/s41597-021-00812-2>.
 14. A. Gao and R. C. Remsing, "Self-consistent determination of long-range electrostatics in neural network potentials," *Nature Communications* **13**, 1572 (2022), <https://doi.org/10.1038/s41467-022-29243-2>.
 15. T. Yang et al., "Screening Spin Lattice Interaction Using Deep Learning Approach," arXiv (2023), <https://doi.org/10.48550/arXiv.2304.09606>.
+16. I.-C. Yeh and M. L. Berkowitz, "Ewald summation for systems with slab geometry," *The Journal of Chemical Physics* **111**, 3155–3162 (1999), <https://doi.org/10.1063/1.479595>.
+17. R. Kubo, "Statistical-Mechanical Theory of Irreversible Processes. I," *Journal of the Physical Society of Japan* **12**, 570–586 (1957), <https://doi.org/10.1143/JPSJ.12.570>.
+18. C. Aversa and J. E. Sipe, "Nonlinear optical susceptibilities of semiconductors: Results with a length-gauge analysis," *Physical Review B* **52**, 14636–14645 (1995), <https://doi.org/10.1103/PhysRevB.52.14636>.
+19. D. A. Kleinman, "Nonlinear Dielectric Polarization in Optical Media," *Physical Review* **126**, 1977–1979 (1962), <https://doi.org/10.1103/PhysRev.126.1977>.
+20. C. Verdi and F. Giustino, "Fröhlich Electron-Phonon Vertex from First Principles," *Physical Review Letters* **115**, 176401 (2015), <https://doi.org/10.1103/PhysRevLett.115.176401>.

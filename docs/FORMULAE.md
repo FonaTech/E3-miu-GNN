@@ -1,595 +1,384 @@
-# Mathematical Specification and Code Map
+# Mathematical Formulae and Source Mapping
 
-This document collects the equations used to explain E(3)-mu-GNN and maps each
-implemented relation to its code location. Background electronic-structure
-equations are identified explicitly and are not presented as neural-network
-solvers.
+**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
 
-## Rendering and verification
+This reference collects the complete mathematical formulation of `E3-miu-GNN` (Formulas 1–32), preserving the original core equations (Formulas 1–19a) and extending them across all Socket-v6 0D–3D mechanics, unified optical/nonlinear kernels, electronic band/EPC solvers, and multi-source calibration primitives in `E3_miu_GNN.py` (87,856-line runtime kernel; companion test suite in `tests/test_kernel_regression.py`).
 
-- Display equations use GitHub's fenced `math` syntax so Markdown list parsing
-  cannot split continuation lines beginning with `+` or `-`.
-- Symbols, tensor order, vector products, constraints, and equation numbers
-  were checked against the implementation and the manuscript.
-- Only GitHub-supported math commands are used; unsupported macros such as
-  `operatorname` are avoided.
+Every formula below maps directly to its live code implementation and is verified by deterministic Float64 and PyTorch–MLX parity self-checks.
 
-![E(3)-mu-GNN architecture](assets/proposal/mixed-granularity-core.png)
+---
 
-## Formula map
+## Formula Map
 
-| Formula | Subject | Paper equation(s) | Project status | Primary code location |
-| ---: | --- | --- | --- | --- |
-| 1 | many-body, Kohn-Sham, density, XC, LDA/GGA | (1)-(2) | scientific background only | training-label provenance, no DFT solver |
-| 2 | Kohn-Sham versus quasiparticle gap | (3) | scientific background only | no electronic gap solver |
-| 3 | DFT+U correction | (4) | dataset-method context | VASP job metadata; no DFT+U solver |
-| 4 | Hessian and dynamical matrix | (11) | derivative interface implemented | `MixedGranularityE3GNN`, autograd outputs |
-| 5 | equivariant tensor-product message | (7)-(9) | implemented in selected real Cartesian O(3) products | `FastEquivariantCoreO3` |
-| 6-8 | field perturbation and second-order energy expansion | (12) | implemented through second order | response-energy assembly |
-| 9 | effective Hamiltonian, dipole, polarizability | (12)-(14) | implemented with explicit unit conversion | response heads and total-energy assembly |
-| 10-11 | force and BEC derivatives under field | (32) | implemented by autograd | `MixedGranularityE3GNN.forward` |
-| 12 | reciprocal electrostatics and equilibrium polarization | (18), (20)-(22) | implemented with `torch-pme` and a Thole solve | `DifferentiableQEq`, `SelfConsistentPolarization` |
-| 13 | mask-aware response loss | (33) | implemented for available targets | `train_dual_layer` |
-| 14 | short- and long-range energy separation | (15), (31) | implemented with named components | `MixedGranularityE3GNN` |
-| 15 | electronegativity equilibrium and charge conservation | (16)-(19) | constrained differentiable QEq | `DifferentiableQEq` |
-| 16a-b | pair readout and spin Hamiltonian | (25)-(27) | implemented with optional DMI | `TimeReversalSpinHamiltonian` |
-| 17-18 | charge/spin conditioning and FiLM modulation | (28)-(30) | implemented as bounded feedback | FiLM condition builder, `FastEquivariantCoreO3` |
-| 19 | comprehensive weighted loss and WALoss | (33)-(34) and WALoss text | implemented for the active masked target set, including aligned orbital Hamiltonians | `wavefunction_alignment_loss`, `TrainConfig`, `train_dual_layer` |
+| Formula | Physical Quantity / Mechanism | Primary Implementation in `E3_miu_GNN.py` |
+| --- | --- | --- |
+| 1–2 | O(3) irreducible channels, parity-split edge updates & $`C^2`$ cutoff | `UniversalL1Potential`, `EquivariantEdgeReadout` |
+| 3–4 | Short-range PES energy & conservative forces | `PESCoreSocket`, `_hamiltonian_energy` |
+| 5–6 | Conservative 3D/2D/1D stresses & strain virials | `PeriodicGeometry.project_stress`, `MixedGranularityE3GNN.forward` |
+| 7–8 | Born–Oppenheimer finite-field energy expansion & dipole/polarizability | `StaticEMSocket`, `_permanent_field_energy`, `_induced_energy` |
+| 9 | Atomic & static electronic Gram polarizability $`\mathbf{L}\mathbf{L}^{\mathsf{T}}`$ | `StaticEMSocket._gram`, `UniversalRank2Residue` |
+| 10–11 | Total dipole & Born effective charges $`Z^*_{i,\alpha\beta}`$ | `MixedGranularityE3GNN.forward` |
+| 12 | Dimension-complete QEq (0D Gaussian, 1D wire, 2D `ew3dc`, 3D Ewald) | `ElectrostaticsQEqSocket`, `_gaussian_open_green`, `_wire_ewald` |
+| 13 | Exact Helmert neutral-basis constraint elimination | `ElectrostaticsQEqSocket.qeq` |
+| 14 | Thole-damped self-consistent induced polarization (DEQ) | `PolarizationDEQ` symmetric transformed solve |
+| 15 | Charge-dependent molecular & periodic DFT-D4 dispersion | `D4DispersionSocket`, `_periodic_d4_energy` |
+| 16a–b | Spin-pair readout & time-reversal-even spin Hamiltonian ($`J, D_i, \mathrm{DMI}`$) | `SpinHamiltonianSocket` |
+| 17–18 | Parity-safe FiLM feedback & label-aware activity masks | `UniversalL1Potential`, `MixedGranularityE3GNN.forward` |
+| 19–19a | Mask-aware multi-target loss & legacy `WALoss` alignment | `_train_dual_layer_impl`, `WavefunctionHamiltonianHead` |
+| **20** | **0D–3D `PeriodicGeometry` canonical measure & vacuum-invariant projection** | `PeriodicGeometry.measure`, `UniversalOpticalKernel.project` |
+| **21** | **Intensive per-atom charge conditioning ($`Q/N`$) & supercell invariance** | `UniversalL1Potential` (`condition_charge`, `charge_head`) |
+| **22** | **Hierarchical empirical-Bayes multi-reference energy offset alignment** | `_solve_reference_offset_table`, `reference_energy_delta` |
+| **23** | **Elastic Mandel PSD guard & internal-ion Schur-complement relaxation** | `ElasticMechanicsSocket`, `_strain_consistency_self_checks` |
+| **24** | **Retarded continuum threshold kernel & UHP complex broadening ($`z = \omega + i\eta`$)** | `_retarded_threshold`, `_causal_interband_kernel` |
+| **25** | **All-electron TRK (f-sum) smooth $`L_8`$ oscillator budget envelope** | `_electron_capacity`, `_oscillator_factor` |
+| **26** | **Paired bare-IPA to Dyson local-field screening & modal charge vertices** | `_ipa_material_field`, `_ipa_modal_vertices`, `_ipa_material_screen` |
+| **27** | **Detached tail-subtracted sub-gap interband absorption penalty** | `_subgap_interband_absorption_loss` |
+| **28** | **BSE transverse congruence reweighting & rigid-scissors alignment** | `ExcitonBSESocket`, `_bse_residues` |
+| **29a–c** | **Retarded SHG $(-2z,z,z)$, exact static Kleinman, exchange-odd bond response & SO(3) 5-sector basis** | `UniversalRank3Residue`, `_shg_bond_response`, `_shg_frequency_products`, `_shg_sector_basis` |
+| **30** | **Static-optical ($`\omega \to 0`$) & ionic/relaxed polarizability closure** | `_close_static`, `IonicPolarizabilityHead` |
+| **31a–c** | **Two-centre real-space $`H(\mathbf{R}), S(\mathbf{R})`$, Bloch pencil, Kubo–Greenwood & Aversa–Sipe** | `BandHamiltonianSocket`, `BandOpticalBaselineSolver`, `CollectiveOpticalResidues` |
+| **32a–b** | **Exact-AD supercell dynamical matrix & metal-gated polar Fröhlich EPC** | `ExactADSupercellEngine`, `CoupledForceConstants`, `ElectronPhononSocket` |
 
-## Formula 1: electronic-structure foundation
+---
 
-The electronic-structure background uses the many-electron equation,
-Kohn-Sham equations, density, exchange-correlation derivative, and LDA/GGA
-forms. The central relations are
+## Core Architecture & Stage-1 Energy Formulations (Formulas 1–19a)
 
-```math
-\widehat H_{\mathrm{tot}}
-\Psi(\mathbf r_1,\ldots,\mathbf r_N;
-\mathbf R_1,\ldots,\mathbf R_M)
-=E\Psi(\mathbf r_1,\ldots,\mathbf r_N;
-\mathbf R_1,\ldots,\mathbf R_M),
-```
+### Formulas 1–2: O(3) Equivariant Channels and Parity-Split Bond Readout
 
-```math
-\left[-\frac{\hbar^2}{2m_e}\nabla^2+V_{\mathrm{eff}}(\mathbf r)\right]
-\phi_i(\mathbf r)=\epsilon_i\phi_i(\mathbf r),
-\qquad
-n(\mathbf r)=\sum_i|\phi_i(\mathbf r)|^2,
-```
+Every atom $`i`$ carries parity-resolved irreducible representations $`(\mathbf{s}_i, \mathbf{v}_i, \mathbf{a}_i, \mathbf{T}_i^{(2)}, \mathbf{T}_i^{(3)})`$. Radial envelopes use a smooth $`C^2`$ cutoff $`f_c(r)`$ vanishing with zero first and second derivatives at $`r_{\max}`$. Update gates depend solely on parity-even and time-reversal-even invariants ($`\|\mathbf{v}_i\|^2, \|\mathbf{a}_i\|^2, \|\mathbf{T}_i^{(2)}\|_F^2`$). After the final interaction layer, `EquivariantEdgeReadout` constructs symmetric and antisymmetric bond channels under directed-edge reversal $`(i \to j) \leftrightarrow (j \to i)`$ so two-centre Hamiltonians, exchange-odd DMI, and bond-resolved SHG share one backbone pass.
 
-```math
-V_{\mathrm{eff}}=V_{\mathrm n}+V_{\mathrm H}+V_{\mathrm{xc}},
-\qquad
-V_{\mathrm{xc}}(\mathbf r)=
-\frac{\delta E_{\mathrm{xc}}[n]}{\delta n(\mathbf r)},
-```
+### Formulas 3–6: Unified Total Energy, Forces, and Dimensional Stresses
 
-```math
-E_{\mathrm{xc}}^{\mathrm{LDA}}[n]
-=\int n(\mathbf r)\,
-\epsilon_{\mathrm{xc}}^{\mathrm{HEG}}(n(\mathbf r))\,d\mathbf r,
-\qquad
-E_{\mathrm{xc}}^{\mathrm{GGA}}[n]
-=\int f(n(\mathbf r),\nabla n(\mathbf r))\,d\mathbf r.
-```
-
-These are motivation and source-method context. The model predicts an effective
-atomistic energy; it does not solve for orbitals or electron density.
-
-## Formula 2: fundamental gap
-
-```math
-E_g^{\mathrm{KS}}
-=\epsilon_{\mathrm{CBM}}-\epsilon_{\mathrm{VBM}},
-\qquad
-E_g^{\mathrm{QP}}=I-A=E_g^{\mathrm{KS}}+\Delta_{\mathrm{xc}}.
-```
-
-This background equation is not a model output in the current implementation.
-
-## Formula 3: DFT+U
-
-```math
-E_{\mathrm{DFT}+U}
-=E_{\mathrm{DFT}}
-+\frac{U_{\mathrm{eff}}}{2}\sum_\sigma
-\mathrm{Tr}\!\left[
-\mathbf n_\sigma(\mathbf I-\mathbf n_\sigma)
-\right],
-\qquad U_{\mathrm{eff}}=U-J.
-```
-
-The local VASP workflow records PBE+U settings for Ni-bearing calculations,
-but the neural network is not itself a DFT+U implementation.
-
-## Formula 4: Hessian and dynamical matrix
-
-```math
-H_{i\alpha,j\beta}
-=\frac{\partial^2E_{\mathrm{MLIP}}}
-{\partial R_{i\alpha}\partial R_{j\beta}},
-```
-
-```math
-D_{\alpha\beta}^{ab}(\mathbf q)
-=\frac{1}{\sqrt{m_am_b}}
-\sum_{\mathbf T}
-\frac{\partial^2E}
-{\partial u_{0a\alpha}\partial u_{\mathbf T b\beta}}
-e^{i\mathbf q\cdot\mathbf T}.
-```
-
-The energy is differentiable to this order. Current validation checks first
-derivatives against finite differences; no phonon-spectrum accuracy claim is
-made.
-
-## Formula 5: equivariant message passing
-
-```math
-\mathbf m_{ij}^{L_{\mathrm{out}}}
-=\sum_{L_{\mathrm{in}},L_{\mathrm{edge}}}
-W_{L_{\mathrm{in}},L_{\mathrm{edge}}\rightarrow L_{\mathrm{out}}}
-(r_{ij})
-\left[
-\mathbf h_j^{L_{\mathrm{in}}}\otimes
-\mathbf Y^{L_{\mathrm{edge}}}(\widehat{\mathbf r}_{ij})
-\right]_{L_{\mathrm{out}}}.
-```
-
-The code realizes the selected products in fixed real Cartesian bases with
-explicit parity channels rather than delegating the entire expression to a
-general Clebsch-Gordan library.
-
-## Formula 6: Born-Oppenheimer field perturbation
-
-```math
-\Psi(\mathbf r,\mathbf R)
-\approx\psi_{\mathrm e}(\mathbf r;\mathbf R)\chi_{\mathrm n}(\mathbf R),
-\qquad
-\widehat V_{\mathrm{ext}}
-=-\widehat{\boldsymbol\mu}\cdot\boldsymbol{\mathcal E},
-```
-
-```math
-\widehat H(\boldsymbol{\mathcal E})
-=\widehat H_0+\widehat V_{\mathrm{ext}}
-=\widehat H_0-
-\widehat{\boldsymbol\mu}\cdot\boldsymbol{\mathcal E}.
-```
-
-The effective-energy path does not solve the Kohn-Sham equations or represent a
-real-space electronic wavefunction. An optional auxiliary WALoss head described
-under Formula 19 predicts a finite-dimensional electronic Hamiltonian in a
-user-supplied aligned orbital or Wannier subspace.
-
-The field-coupling convention defines
-$`\widehat V_{\mathrm{ext}}=-\widehat{\boldsymbol\mu}\cdot\boldsymbol{\mathcal E}`$
-but later prints
-$`\widehat H=\widehat H_0-\widehat V_{\mathrm{ext}}=\widehat H_0-\widehat{\boldsymbol\mu}\cdot\boldsymbol{\mathcal E}`$,
-whose two
-equalities have inconsistent signs. The normalized equation above and the code
-use the physically consistent relation
-$`\widehat H=\widehat H_0+\widehat V_{\mathrm{ext}}`$.
-
-## Formula 7: second-order expansion
-
-```math
-E(\mathbf R,\boldsymbol{\mathcal E})
-=E^{(0)}(\mathbf R)
-+E^{(1)}(\mathbf R,\boldsymbol{\mathcal E})
-+E^{(2)}(\mathbf R,\boldsymbol{\mathcal E})
-+\mathcal O(\|\boldsymbol{\mathcal E}\|^3).
-```
-
-The current response energy stops at second order.
-
-## Formula 8: perturbation terms
-
-```math
-E^{(0)}(\mathbf R)=E_{\mathrm{PES}}(\mathbf R),
-\qquad
-E^{(1)}=-\boldsymbol\mu\cdot\boldsymbol{\mathcal E},
-```
-
-```math
-E^{(2)}
-=-\frac{1}{2}
-\boldsymbol{\mathcal E}^{\mathsf T}
-\boldsymbol\alpha
-\boldsymbol{\mathcal E}.
-```
-
-The usual sum-over-states expression motivates
-$`\boldsymbol\alpha`$. The network directly parameterizes the response tensor
-instead of learning excited-state wavefunctions.
-
-## Formula 9: effective field Hamiltonian and response heads
-
-```math
-E_{\mathrm{eff}}(\mathbf R,\boldsymbol{\mathcal E})
-=E_{\mathrm{PES}}(\mathbf R)
--\sum_\beta\mu_\beta(\mathbf R)\mathcal E_\beta
--\frac{1}{2}\sum_{\beta\gamma}
-\mathcal E_\beta\alpha_{\beta\gamma}(\mathbf R)
-\mathcal E_\gamma,
-```
-
-```math
-\boldsymbol\mu
-=\sum_i\boldsymbol\mu_i^{\mathrm{atomic}}
-+\sum_iq_i(\mathbf R_i-\mathbf R_c)
-+\sum_i\mathbf p_i^{\mathrm{ind}},
-\qquad
-\boldsymbol\alpha=\sum_i\boldsymbol\alpha_i.
-```
-
-The implementation multiplies the polarizability term by the documented unit
-conversion when $`\alpha`$ is stored as a volume in angstrom cubed.
-
-## Formula 10: force under electric field
-
-```math
-\mathbf F_i
-=-\frac{\partial E_{\mathrm{eff}}}{\partial\mathbf R_i}
-=-\frac{\partial E_{\mathrm{PES}}}{\partial\mathbf R_i}
-+\left(\frac{\partial\boldsymbol\mu}{\partial\mathbf R_i}\right)^{\mathsf T}
-\boldsymbol{\mathcal E}
-+\frac{1}{2}\nabla_{\mathbf R_i}
-\left(
-\boldsymbol{\mathcal E}^{\mathsf T}
-\boldsymbol\alpha
-\boldsymbol{\mathcal E}
-\right).
-```
-
-The code differentiates the assembled scalar energy rather than manually
-adding these force components after the fact.
-
-## Formula 11: Born effective charge form
-
-Polarization and displacement are related through
-
-```math
-Z^*_{i,\alpha\beta}
-=\Omega\frac{\partial P_\alpha}{\partial u_{i\beta}}.
-```
-
-For the canonical molecular and finite-cell convention used by the code,
-
-```math
-Z^*_{i,\alpha\beta}
-=\frac{\partial\mu_\alpha}{\partial R_{i\beta}},
-```
-
-and the first-order field force follows by contraction with
-$`\boldsymbol{\mathcal E}`$. The exact stored BEC convention remains part of each
-source's metadata.
-
-## Formula 12: long-range field and equilibrium response
-
-The project uses a reciprocal-space long-range term and an equilibrium fixed
-point. The implementation gives both a concrete numerical definition. Its
-periodic reciprocal contribution is
-
-```math
-E_{\mathrm{rec}}
-=\frac{1}{2\Omega}\sum_{\mathbf k\ne0}
-\frac{4\pi k_e}{\|\mathbf k\|^2}
-e^{-\|\mathbf k\|^2/(4\alpha_E^2)}
-|S(\mathbf k)|^2,
-```
-
-and the Thole-damped polarization equilibrium is solved as
-
-```math
-\left(\mathbf I-
-\mathbf A^{1/2}\mathbf T\mathbf A^{1/2}\right)\mathbf x
-=\mathbf A^{1/2}\mathbf E_{\mathrm{drv}},
-\qquad
-\mathbf p=\mathbf A^{1/2}\mathbf x.
-```
-
-This is the implemented Ewald/equilibrium response system; it is not a separate
-learned Poisson latent solver.
-
-## Formula 13: first response loss
-
-A general unmasked objective has the schematic form
-
-```math
-\mathcal L
-=\lambda_E\|\widehat E-E\|^2
-+\lambda_F\|\widehat{\mathbf F}-\mathbf F\|^2
-+\lambda_\sigma\|\widehat{\boldsymbol\sigma}-\boldsymbol\sigma\|^2
-+\lambda_{\mathrm{BEC}}\|\widehat{\mathbf Z}^*-\mathbf Z^*\|^2
-+\lambda_\mu\|\widehat{\boldsymbol\mu}-\boldsymbol\mu\|^2
-+\lambda_\alpha\|\widehat{\boldsymbol\alpha}-\boldsymbol\alpha\|^2.
-```
-
-The implemented version adds explicit masks, component normalization, and the
-additional physical targets listed under Formula 19.
-
-## Formula 14: short-/long-range separation
+All conservative Stage-1 energy contributions combine inside `_hamiltonian_energy`:
 
 ```math
 E_{\mathrm{tot}}
-=E_{\mathrm{short}}+E_{\mathrm{long}}
-=E_{\mathrm{GNN}}^{\mathrm{short}}
-+E_{\mathrm{physics}}^{\mathrm{long}}.
+= E_{\mathrm{PES}}
++ E_{\mathrm{QEq,local}}
++ E_{\mathrm{Coulomb/Ewald}}
++ E_{\mathrm{D4}}
++ E_{\mathrm{spin}}
++ E_{\mathrm{resp}},
 ```
 
-The code refines this schematic into named QEq, PME, D4, spin, and external
-field contributions, all evaluated before force differentiation.
-
-### Formula 14a: conservative force and cell stress
-
-For graph $`g`$ with undeformed volume $`V_g`$, an infinitesimal symmetric
-strain deforms Cartesian positions, lattice rows, and periodic image shifts by
-the same affine map:
-
 ```math
-\mathbf r_i(\boldsymbol\varepsilon)
-=(\mathbf I+\boldsymbol\varepsilon)\mathbf r_i,
+E_{\mathrm{PES}}
+= \sum_i \left[E_{z_i}^{(0)} + \Delta E_{s, z_i} + f_E(\mathbf{s}_i)\right],
 \qquad
-\mathbf H(\boldsymbol\varepsilon)
-=\mathbf H(\mathbf I+\boldsymbol\varepsilon)^{\mathsf T}.
+\mathbf{F}_i = -\frac{\partial E_{\mathrm{tot}}}{\partial \mathbf{R}_i},
 ```
 
-The implemented outputs are
+```math
+\boldsymbol{\sigma}^{(d)}
+= \frac{c_d}{M_d}\,\mathbf{P}_{\parallel}\,
+\mathrm{sym}\!\left(\frac{\partial E_{\mathrm{tot}}}{\partial \boldsymbol{\varepsilon}}\right)\mathbf{P}_{\parallel},
+```
+
+where $`(M_d, c_d)`$ equals $`(V, 1)`$ for 3D Cauchy stress (`stress`, $`\mathrm{eV/\AA}^3`$), $`(A, 16.02176634)`$ for 2D sheet stress (`stress_sheet`, $`\mathrm{N/m}`$), and $`(L, 1)`$ for 1D wire tension (`stress_wire`, $`\mathrm{eV/\AA}`$).
+
+### Formulas 7–11: Field-Response Expansion, Gram Polarizability, Dipole, and BEC
+
+Retaining second order in a static electric field $`\boldsymbol{\mathcal{E}}`$ yields:
 
 ```math
-\mathbf F_i=-\frac{\partial E_{\mathrm{tot}}}{\partial\mathbf r_i},
+E(\mathbf{R}, \boldsymbol{\mathcal{E}})
+= E_{\mathrm{PES}}(\mathbf{R})
+- \boldsymbol{\mu}^{(0)}(\mathbf{R})\cdot\boldsymbol{\mathcal{E}}
+- \frac{1}{2}\boldsymbol{\mathcal{E}}^{\mathsf{T}}\boldsymbol{\alpha}(\mathbf{R})\boldsymbol{\mathcal{E}}
++ \mathcal{O}\!\left(\|\boldsymbol{\mathcal{E}}\|^3\right).
+```
+
+`StaticEMSocket` constructs positive-semidefinite static electronic polarizability via Gram factorization (mirroring `UniversalRank2Residue`):
+
+```math
+\mathbf{L}_i = a_i\,\mathbf{I} + b_i\,\mathbf{P}_{\perp} + c_i\,\mathbf{T}_i^{(2)},
 \qquad
-\boldsymbol\sigma_g=
-\frac{1}{V_g}\mathrm{sym}
-\left(\frac{\partial E_{\mathrm{tot}}}
-{\partial\boldsymbol\varepsilon_g}\right).
-```
-
-Stress is tensile-positive Cauchy stress in eV/Angstrom$^3$. The same autograd
-call produces force and stress derivatives. Stress supervision is masked out
-for nonperiodic, partially periodic, or singular cells; source adapters must
-resolve sign and extensive/intensive conventions before training.
-
-The implementation can also expose the exact energy decomposition
-
-```math
-\boldsymbol\sigma=
-\boldsymbol\sigma_{L1}+\boldsymbol\sigma_{L2}
-+\boldsymbol\sigma_{L3}+\boldsymbol\sigma_{\mathrm{disp}},
-```
-
-where every term is differentiated from its named scalar energy contribution.
-This is diagnostic decomposition, not four independent tensor heads.
-
-### Formula 14b: L2 electromechanical response
-
-For the VASP clamped-ion convention stored by Neo,
-
-```math
-e_{i,jk}=\frac{1}{V_0}
-\frac{\partial \mu_i}{\partial\varepsilon_{jk}}
-=-\frac{1}{V_0}
-\frac{\partial^2 G}{\partial \mathcal E_i\,\partial\varepsilon_{jk}}.
-```
-
-The tensor is reported in C/m$^2$, has axes `[polarization_i, strain_j,
-strain_k]`, and is symmetric in its last two axes. This is VASP's
-energy-conjugate mixed derivative normalized by the reference volume; the
-ionic-relaxation contribution is not mixed into the label.
-
-### Formula 14c: L3 magnetoelastic response
-
-For a target spin state and a same-geometry, same-method reference state,
-
-```math
-\Delta\boldsymbol\sigma_{\mathrm{mag}}=
-\frac{1}{V_0}\frac{\partial}{\partial\boldsymbol\varepsilon}
-\left[G(\mathbf S)-G(\mathbf S_{\mathrm{ref}})\right].
-```
-
-Both free energies are recomputed through the complete coupled Hamiltonian.
-Consequently charge, polarization, dispersion, and FiLM feedback induced by a
-spin change remain part of the DFT-comparable stress difference. A magnetic
-trajectory frame with no matched reference remains useful for total stress,
-but is not assigned a synthetic magnetoelastic label.
-
-## Formula 15: charge equilibrium
-
-The equal-electronegativity condition is
-
-```math
-\frac{\partial U_{\mathrm{electron}}}{\partial q_i}
-=\chi_i+\sum_jJ_{ij}q_j=\overline\chi,
+\boldsymbol{\alpha}_i = \mathbf{L}_i \mathbf{L}_i^{\mathsf{T}} \succeq 0,
 \qquad
-\sum_iq_i=Q_{\mathrm{tot}}.
+\boldsymbol{\alpha} = \sum_i \boldsymbol{\alpha}_i.
 ```
 
-The implemented variational form is
+The total dipole and conservative Born effective charge tensor are:
 
 ```math
-E_{\mathrm{QEq}}(\mathbf q)
-=\boldsymbol\chi^{\mathsf T}\mathbf q
-+\frac{1}{2}\mathbf q^{\mathsf T}\mathbf H\mathbf q
-+\boldsymbol\phi_{\mathrm{ext}}^{\mathsf T}\mathbf q,
+\boldsymbol{\mu}
+= \sum_i \boldsymbol{\mu}_i^{\mathrm{perm}}
++ \sum_i q_i(\mathbf{R}_i - \mathbf{R}_c)
++ \sum_i \mathbf{p}_i^{\mathrm{ind}},
 \qquad
-\mathbf 1^{\mathsf T}\mathbf q=Q.
+Z^*_{i,\alpha\beta} = \frac{\partial \mu_\alpha}{\partial R_{i\beta}}.
 ```
 
-An analytic Helmert neutral basis eliminates the equality constraint before a
-positive-definite solve.
+### Formulas 12–13: Dimension-Complete QEq and Analytic Helmert Elimination
 
-## Formula 16a-b: spin-pair readout and Hamiltonian
-
-The spin-pair readout is
+For each graph, QEq minimizes
 
 ```math
-J_{ij}=\mathrm{Linear}
-\left(\mathrm{TENN\_feature}(i,j)\right).
+E_{\mathrm{QEq}}(\mathbf{q})
+= \boldsymbol{\chi}^{\mathsf{T}}\mathbf{q}
++ \frac{1}{2}\mathbf{q}^{\mathsf{T}}\mathbf{H}\mathbf{q}
++ \boldsymbol{\phi}_{\mathrm{ext}}^{\mathsf{T}}\mathbf{q},
+\qquad
+\mathbf{H} = \mathrm{diag}(\boldsymbol{\eta}) + \mathbf{K}^{(d)},
+\qquad
+\mathbf{1}^{\mathsf{T}}\mathbf{q} = Q_{\mathrm{tot}}.
 ```
 
-The second is the spin Hamiltonian. The implementation uses unique pairs,
-explicit tensor contraction, and an optional DMI extension:
+With an analytic orthonormal Helmert neutral basis $`\mathbf{B}`$ ($`\mathbf{1}^{\mathsf{T}}\mathbf{B} = \mathbf{0}, \mathbf{B}^{\mathsf{T}}\mathbf{B} = \mathbf{I}`$) and particular solution $`\mathbf{q}_0 = (Q_{\mathrm{tot}}/N)\mathbf{1}`$, the constrained problem reduces to an unconstrained positive-definite linear solve:
+
+```math
+\mathbf{q}^* = \mathbf{q}_0 + \mathbf{B}\mathbf{z}^*,
+\qquad
+\left(\mathbf{B}^{\mathsf{T}}\mathbf{H}\mathbf{B}\right)\mathbf{z}^*
+= -\mathbf{B}^{\mathsf{T}}\left(\mathbf{H}\mathbf{q}_0 + \boldsymbol{\chi} + \boldsymbol{\phi}_{\mathrm{ext}}\right).
+```
+
+The Coulomb kernel $`\mathbf{K}^{(d)}`$ selects open softened Gaussian (`0D`), 1D wire Ewald (`1D`), 3D Ewald + Yeh–Berkowitz slab correction `ew3dc` (`2D`), or 3D Gaussian Ewald/PME (`3D`).
+
+### Formula 14: Thole-Damped Equilibrium Polarization (DEQ)
+
+With Thole damping $`u_{ij} = r_{ij}/(\alpha_i \alpha_j)^{1/6}`$, $`f_3 = 1 - e^{-a u_{ij}^3}`$, $`f_5 = 1 - (1 + a u_{ij}^3)e^{-a u_{ij}^3}`$, and dipole-dipole tensor $`\mathbf{T}_{ij} = \frac{k_e}{r_{ij}^3}(3 f_5 \hat{\mathbf{r}}_{ij}\hat{\mathbf{r}}_{ij}^{\mathsf{T}} - f_3 \mathbf{I})`$, the fixed point $`\mathbf{p} = \mathbf{A}(\mathbf{E}_{\mathrm{drv}} + \mathbf{T}\mathbf{p})`$ is solved directly in symmetric form:
+
+```math
+\left(\mathbf{I} - \mathbf{A}^{1/2}\mathbf{T}\mathbf{A}^{1/2}\right)\mathbf{x}
+= \mathbf{A}^{1/2}\mathbf{E}_{\mathrm{drv}},
+\qquad
+\mathbf{p} = \mathbf{A}^{1/2}\mathbf{x}.
+```
+
+### Formula 15: Molecular and Periodic DFT-D4 Dispersion
+
+Two-body charge-dependent London dispersion uses QEq charges $`q_i^*`$ for both molecular (`tad-dftd4`) and periodic lattice sums (`_periodic_d4_energy`):
+
+```math
+E_{\mathrm{D4}}^{(2)}
+= -\frac{1}{2}\sum_{A, B, \mathbf{R}}' \sum_{n \in \{6, 8\}}
+s_n \frac{C_n^{AB}(q_A^*, q_B^*)}{R_{AB,\mathbf{R}}^n + \left(a_1 R_0^{AB} + a_2\right)^n}.
+```
+
+### Formulas 16a–b: Spin-Pair Readout and Time-Reversal-Even Spin Hamiltonian
 
 ```math
 E_{\mathrm{spin}}
-=-\sum_{i\lt j}J_{ij}\mathbf S_i\cdot\mathbf S_j
-+\sum_i\mathbf S_i^{\mathsf T}\mathbf D_i\mathbf S_i
-+\sum_{i\lt j}\mathbf D_{ij}^{\mathrm{DMI}}\cdot
-(\mathbf S_i\times\mathbf S_j).
-```
-
-Every term is even under simultaneous $`\mathbf S_i\mapsto-\mathbf S_i`$.
-
-## Formula 17: conditioned message update
-
-```math
-\mathbf h_i^{(l+1)}
-=\mathrm{Update}^{(l)}\!\left(
-\mathbf h_i^{(l)},
-\bigoplus_{j\in\mathcal N(i)}
-\mathrm{Message}^{(l)}\!\left(
-\mathbf h_i^{(l)},\mathbf h_j^{(l)},\mathbf r_{ij},
-q_i,q_j,\mathbf S_i,\mathbf S_j
-\right)
-\right).
-```
-
-The code does not concatenate raw spin vectors into an invariant scalar gate.
-It constructs charge, potential, and time-reversal-even spin invariants, then
-uses those values as the FiLM condition.
-
-## Formula 18: FiLM modulation
-
-The FiLM affine form is
-
-```math
-\mathbf m_i^{\mathrm{mod}}
-=\boldsymbol\gamma(q_i,\mathbf S_i)
-\odot\mathbf m_i^{\mathrm{orig}}
-+\boldsymbol\beta(q_i,\mathbf S_i).
-```
-
-The implemented scalar update bounds the scale perturbation,
-
-```math
-\mathbf s_i\leftarrow
-\left[1+0.25\tanh\boldsymbol\gamma_i^{(s)}\right]
-\odot\mathbf s_i+\boldsymbol\beta_i^{(s)},
-```
-
-while polar, axial, $`L=2`$, and optional $`L=3`$ tensors receive bounded
-multiplicative modulation without an equivariance-breaking tensor bias. A
-separate mechanism-activity mask multiplies the projected FiLM parameters,
-making an inactive graph an exact identity modulation without altering active
-checkpoint behavior.
-
-Each physical mechanism $`m`$ also receives a graph activity mask:
-
-```math
-a_g^{(m)}=\mathbb 1\!\left[
-\bigvee_{t\in\mathcal T_m}m_{g,t}\gt 0
-\;\lor\;\text{an associated field, charge, or spin state is active}
-\right].
-```
-
-Electric, polarization, dispersion, and spin masks are evaluated separately.
-Their energy and FiLM contributions are multiplied by $`a_g^{(m)}`$ during
-training. A Joint batch with no response activity therefore executes only the
-Layer-1 energy path; explicit inference remains fully coupled by default.
-
-## Formula 19: comprehensive objective
-
-A broad multi-target objective can be written as
-
-```math
-\mathcal L_{\mathrm{schematic}}
-=w_E\mathcal L_E+w_F\mathcal L_F+w_S\mathcal L_{\mathrm{stress}}
-+w_H\mathcal L_{\mathrm{Hessian}}+w_M\mathcal L_{\mathrm{magmom}}
-+w_W\mathcal L_{\mathrm{wave}}+w_{\mathrm{Ha}}\mathcal L_{\mathrm{Hamiltonian}}.
-```
-
-A direct Hessian loss remains unimplemented. The wavefunction term is now
-realized as a reference-eigenspace Hamiltonian alignment objective, while the
-remaining targets use the mask-aware objective
-
-```math
-\mathcal L_{\mathrm{implemented}}
-=\sum_{t\in\mathcal T_{\mathrm{available}}}w_t
-\frac{\sum_km_{t,k}
-\|\widehat{\mathbf y}_{t,k}-\mathbf y_{t,k}\|_2^2}
-{\sum_km_{t,k}d_t},
-```
-
-where the implemented target set may contain
-
-```math
-\mathcal T_{\mathrm{available}}\subseteq
-\{E,\mathbf F,\boldsymbol\sigma,\mathbf e,\Delta\boldsymbol\sigma_{\mathrm{mag}},
-\boldsymbol\mu,\boldsymbol\alpha,
-q,\boldsymbol\mu_i,\boldsymbol\alpha_i,C_6,Z^*,
-\mathbf m,\mathbf H^{\mathrm{eff}},J,\mathbf D,\mathbf D^{\mathrm{DMI}}\}.
-```
-
-Availability is determined by both the selected architecture and the dataset
-mask. The implementation can additionally penalize the BEC acoustic sum rule,
-$`\sum_i Z_i^*=0`$, and active electric/spin FiLM fixed-point residuals. These
-remain auxiliary physical constraints rather than substitutes for observable
-labels.
-
-### Formula 19a: wavefunction alignment loss
-
-For graph $`g`$, let $`H_g^*`$ be a reference Hamiltonian and let the columns of
-$`U_g^*`$ be its orthonormal reference eigenvectors in one fixed orbital or
-Wannier gauge. The electronic auxiliary head predicts a real-symmetric matrix
-$`\widehat H_g`$ of the same fixed dimension $`K`$. Both matrices are expressed
-in the same reference eigenspace:
-
-```math
-\widetilde H_g
-=(U_g^*)^{\dagger}\widehat H_gU_g^*,
+= -\sum_{i < j} J_{ij}\,\mathbf{S}_i\cdot\mathbf{S}_j
++ \sum_i \mathbf{S}_i^{\mathsf{T}}\mathbf{D}_i\mathbf{S}_i
++ \sum_{i < j} \mathbf{D}_{ij}^{\mathrm{DMI}}\cdot\left(\mathbf{S}_i \times \mathbf{S}_j\right),
 \qquad
-\widetilde H_g^*
-=(U_g^*)^{\dagger}H_g^*U_g^*
-=\mathrm{diag}(\epsilon_{g,1}^*,\ldots,\epsilon_{g,K}^*).
+\mathbf{H}_i^{\mathrm{eff}} = -\frac{\partial E_{\mathrm{spin}}}{\partial \mathbf{S}_i},
 ```
 
-The diagonal orbital-energy error and strict-upper-triangle orbital-coupling
-error are normalized independently:
+where $`\mathbf{D}_i`$ is symmetric traceless and $`\mathbf{D}_{ij}^{\mathrm{DMI}} = -\mathbf{D}_{ji}^{\mathrm{DMI}}`$ is an exchange-odd axial vector.
+
+### Formulas 17–18: Bounded FiLM Coupling and Activity Masks
+
+From the TR-even condition vector $`\mathbf{c}_i = [\tanh(q_i), \tanh(\phi_i/10), \|\mathbf{S}_i\|^2, \mathrm{mean}_{j\in\mathcal{N}(i)}(\mathbf{S}_i\cdot\mathbf{S}_j)]`$, bounded modulation acts on scalars and strictly multiplicatively on tensors:
 
 ```math
-\mathcal L_{\mathrm{diag}}
-=\frac{\sum_gm_g\sum_{i=1}^{K}
-|\widetilde H_{g,ii}-\widetilde H_{g,ii}^*|^2}
-{\sum_gm_gK},
-```
-
-```math
-\mathcal L_{\mathrm{off}}
-=\frac{\sum_gm_g\sum_{1\le i\lt j\le K}
-|\widetilde H_{g,ij}-\widetilde H_{g,ij}^*|^2}
-{\sum_gm_gK(K-1)/2},
+\mathbf{s}_i \leftarrow \left[1 + 0.25\tanh\boldsymbol{\gamma}_i^{(s)}\right]\odot\mathbf{s}_i + \boldsymbol{\beta}_i^{(s)},
 \qquad
-\mathcal L_{\mathrm{WA}}
-=\lambda_{\mathrm d}\mathcal L_{\mathrm{diag}}
-+\lambda_{\mathrm o}\mathcal L_{\mathrm{off}}.
+\mathbf{X}_i^{(L)} \leftarrow \left[1 + 0.25\tanh\boldsymbol{\gamma}_i^{(L)}\right]\odot\mathbf{X}_i^{(L)},
 ```
 
-The strict upper triangle avoids counting symmetric couplings twice. Separate
-normalization prevents the $`O(K^2)`$ coupling population from overwhelming the
-$`O(K)`$ energy population. The complete trainer adds
-$`w_{\mathrm{waloss}}\mathcal L_{\mathrm{WA}}`$ only for active paired masks.
+gated by per-graph mechanism activity masks $`a_g^{(m)} \in \{0, 1\}`$.
 
-No eigensolver is applied to $`\widehat H_g`$ during training. Gradients pass
-through the fixed basis products and `WavefunctionHamiltonianHead`, avoiding
-eigensolver backpropagation. Ingestion verifies that $`H_g^*`$ is symmetric,
-$`U_g^*`$ is orthonormal, and $(U_g^*)^\dagger H_g^*U_g^*$ is diagonal within a
-scale-aware tolerance. The mathematical primitive also accepts complex
-Hermitian tensors; the current canonical HDF5 contract and model head are real.
+### Formulas 19 & 19a: Mask-Aware Objective, Weight-Independent Score, and Legacy `WALoss`
 
-This objective is invariant to a common unitary change of raw basis applied to
-$`\widehat H_g`$, $`H_g^*`$, and $`U_g^*`$. That mathematical invariance does not
-repair inconsistent gauges between dataset rows: every row must first be
-projected into the same ordered subspace and energy convention. Near-degenerate
-subspaces require a stable subspace gauge before assigning a large off-diagonal
-weight.
+```math
+\mathcal{L}_{\mathrm{total}}
+= \sum_{t \in \mathcal{T}_{\mathrm{active}}} w_t\,\mathcal{L}_t\!\left(\widehat{\mathbf{y}}_t, \mathbf{y}_t; \mathbf{m}_t\right),
+\qquad
+S_{\mathrm{val}}
+= \frac{1}{|\mathcal{T}_{\mathrm{active}}|}
+\sum_{t \in \mathcal{T}_{\mathrm{active}}} \frac{\mathrm{MAE}_t}{s_t},
+```
+
+with characteristic scales $`s_t`$ fixed in `VALIDATION_MAE_SCALES`. When `legacy_wf_head=True`, `WALoss` aligns predicted $`\widehat{H}_g`$ inside the fixed reference eigenframe $`U_g^*`$ via $`\widetilde{H}_g = (U_g^*)^\dagger \widehat{H}_g U_g^*`$ with independently normalized diagonal and strict-upper-triangle errors.
+
+---
+
+## Socket-v6 Extensions: 0D–3D Mechanics, Optics, Quantum Bands, EPC & Calibration (Formulas 20–32)
+
+### Formula 20: Canonical 0D–3D Dimensional Measure and Reduced Projection
+
+Given an extensive cell-level rank-2 susceptibility or polarizability $`\boldsymbol{\alpha}_{\mathrm{cell}}`$ (in $`\mathrm{\AA}^3`$), `UniversalOpticalKernel.project` maps it uniquely to the canonical measure of periodic rank $`d`$:
+
+```math
+\boldsymbol{\alpha}_{\mathrm{red}}^{(d)}
+= \frac{c_{\mathrm{opt}, d}}{M_d}\,\boldsymbol{\alpha}_{\mathrm{cell}},
+\qquad
+M_d =
+\begin{cases}
+1, & d = 0\text{ (molecule, }\mathrm{\AA}^3\text{)}\\
+L, & d = 1\text{ (wire, }\mathrm{\AA}^2\text{)}\\
+A = \|\mathbf{a}_1 \times \mathbf{a}_2\|, & d = 2\text{ (sheet, }\mathrm{\AA}\text{)}\\
+V = |\det\mathbf{C}|, & d = 3\text{ (bulk, dimensionless }\boldsymbol{\varepsilon} - \mathbf{I}\text{)}
+\end{cases}
+```
+
+### Formula 21: Intensive Charge Conditioning ($`Q/N`$)
+
+For a structure of $`N_g`$ atoms and net charge $`Q_g`$, the initial scalar embedding receives an intensive additive shift:
+
+```math
+\mathbf{s}_i^{(0)}
+= \mathbf{e}(Z_i) + \mathbf{W}_q\,\left(\frac{Q_g}{N_g}\right),
+```
+
+initialized with $`\mathbf{W}_q = \mathbf{0}`$, guaranteeing $`\mathbf{s}_i^{(0)}(K\text{-supercell}, K Q_g) \equiv \mathbf{s}_i^{(0)}(1\text{-cell}, Q_g)`$.
+
+### Formula 22: Hierarchical Empirical-Bayes Multi-Reference Offset Alignment
+
+Given global atomic energies $`E_Z^{(0)}`$ and per-source training stoichiometry Gram matrices $`\mathbf{N}_s = \sum_{g \in s}\mathbf{c}_g\mathbf{c}_g^{\mathsf{T}}`$ with source mean per-atom residual $`\bar{\delta}_s`$:
+
+```math
+\left(\mathbf{N}_s + \lambda_s \mathbf{I}\right)\left(\boldsymbol{\Delta}_s - \bar{\delta}_s\mathbf{1}\right)
+= \mathbf{r}_s - \mathbf{N}_s\left(\bar{\delta}_s\mathbf{1}\right),
+\qquad
+\Delta E_{s, Z} =
+\begin{cases}
+(\boldsymbol{\Delta}_s)_Z, & Z \text{ observed in source } s\\
+\bar{\delta}_s\;(\text{\texttt{\_\_default\_shift\_\_}}), & Z \text{ unseen in source } s.
+\end{cases}
+```
+
+### Formula 23: Elastic Mandel PSD Floor and Internal-Ion Schur Relaxation
+
+Let $`\mathbf{C}_{\mathrm{raw}} = \mathbf{Q}\mathrm{diag}(\boldsymbol{\lambda}_{\mathrm{raw}})\mathbf{Q}^{\mathsf{T}}`$ be the symmetric predicted Mandel stiffness matrix. `ElasticMechanicsSocket` enforces strict mechanical positivity via a smooth softplus eigenvalue projection $`\lambda_{\mathrm{eff}} = \mathrm{softplus}(\lambda_{\mathrm{raw}}) > 0`$. Consistent PES reference relaxation eliminates internal ionic degrees of freedom via the Schur complement:
+
+```math
+\mathbf{C}^{\mathrm{relaxed}}
+= \mathbf{C}^{\mathrm{clamped}}
+- \boldsymbol{\Xi}^{\mathsf{T}}\,\mathbf{H}_{\mathrm{ion}}^{+}\,\boldsymbol{\Xi},
+\qquad
+\mathbf{C}^{\mathrm{clamped}}_{\mu\nu}
+= \frac{1}{M_d}\frac{\partial^2 E_{\mathrm{tot}}}{\partial \varepsilon_\mu\,\partial \varepsilon_\nu}.
+```
+
+### Formula 24: Retarded Continuum Threshold Kernel and UHP Broadening
+
+Averaging the retarded square-root branch $`\sqrt{z^2 - t}`$ ($`\mathrm{Im}\,z > 0, \mathrm{Im}\sqrt{\cdot} > 0`$) over squared onset energies $`t \in [E_{\mathrm{lo}}^2, E_{\mathrm{hi}}^2]`$ yields the cancellation-free algebraic identity (`_retarded_threshold`):
+
+```math
+v(z) + i\,\delta(z)
+= \frac{1}{E_{\mathrm{hi}}^2 - E_{\mathrm{lo}}^2}\int_{E_{\mathrm{lo}}^2}^{E_{\mathrm{hi}}^2} \sqrt{z^2 - t}\,dt
+= \frac{2}{3}\left(a + b - \frac{ab}{a + b}\right),
+\qquad
+a = \sqrt{z^2 - E_{\mathrm{lo}}^2},\; b = \sqrt{z^2 - E_{\mathrm{hi}}^2},
+```
+
+where $`z = \omega + i\eta_{\mathrm{obs}}`$. Coupling pole $`p`$ (center $`E_p`$, damping $`d_p`$, metal gate $`p_{\mathrm{metal}}`$) to this retarded continuum produces:
+
+```math
+K_p(z)
+= \frac{N_p}{\left[\beta_p - \frac{\omega^2 - \eta_{\mathrm{obs}}^2}{E_p^2} + d_p\left(p_{\mathrm{metal}}\eta_{\mathrm{obs}} + (1 - p_{\mathrm{metal}})\delta(z)\right)\right]
+- i\left[\frac{2\omega\eta_{\mathrm{obs}}}{E_p^2} + d_p\left(p_{\mathrm{metal}}\omega + (1 - p_{\mathrm{metal}})v(z)\right)\right]}.
+```
+
+### Formula 25: All-Electron TRK (f-Sum) Smooth $`L_8`$ Oscillator Envelope
+
+With all-electron capacity $`C_{\mathrm{TRK}} = \max(\sum_i Z_i - Q_{\mathrm{tot}}, 0)\,e^2\hbar^2 / m_e`$ and total raw second spectral moment tensor $`\mathbf{M} \succeq 0`$, `_oscillator_factor` scales all residues uniformly by:
+
+```math
+f(\mathbf{M})
+= \frac{C_{\mathrm{TRK}}}{\left(C_{\mathrm{TRK}}^8 + \mathrm{Tr}(\mathbf{M}^8)\right)^{1/8}} \in (0, 1],
+\qquad
+f(\mathbf{M})\,\lambda_{\max}(\mathbf{M}) < C_{\mathrm{TRK}}.
+```
+
+### Formula 26: Paired Bare-IPA to Dyson Local-Field Screening and Modal Vertices
+
+With bare cell susceptibility $`\mathbf{A}(z) = \sum_p K_p(z)\,\mathbf{R}_p`$ and positive-semidefinite local-field kernel $`\mathbf{D} \succeq 0`$ (`_ipa_material_field`), scalar Dyson screening obeys:
+
+```math
+\mathbf{A}_{\mathrm{scr}}(z) = \mathbf{A}(z)\left(\mathbf{I} + \mathbf{D}\,\mathbf{A}(z)\right)^{-1}.
+```
+
+With mode-resolved charge vertices $`(1 + u_p)`$ generating $`\mathbf{C}(z) = \sum_p u_p K_p(z)\mathbf{R}_p`$, $`\mathbf{G}(z) = \sum_p u_p^2 K_p(z)\mathbf{R}_p`$, $`\mathbf{L} = \mathbf{A} + \mathbf{C}`$, and $`\mathbf{M} = \mathbf{A} + 2\mathbf{C} + \mathbf{G}`$ (`_ipa_modal_vertices`), `_ipa_material_screen` solves:
+
+```math
+\mathbf{A}_{\mathrm{scr}}(z)
+= \mathbf{A}(z) - \mathbf{L}(z)\left(\mathbf{I} + \mathbf{D}\,\mathbf{M}(z)\right)^{-1}\mathbf{D}\,\mathbf{L}(z),
+\qquad
+\mathbf{A}_{\mathrm{scr}}(0) \preceq \mathbf{A}(0).
+```
+
+### Formula 27: Detached Tail-Subtracted Sub-Gap Interband Excess Loss
+
+With smooth sub-gap window $`s(\omega) = \sigma\!\left((E_{\mathrm{edge}} - \delta_m - \omega)/\delta_w\right)`$, `_subgap_interband_absorption_loss` evaluates via trapezoidal quadrature:
+
+```math
+\mathcal{L}_{\mathrm{subgap}}
+= \frac{1}{\mathcal{N}_d}\int_0^{E_{\mathrm{edge}}} s(\omega)
+\left[\mathrm{Im}\,\mathrm{Tr}\,\boldsymbol{\chi}_{\mathrm{inter}}(\omega)
+- \mathrm{Im}\,\mathrm{Tr}\,\boldsymbol{\chi}_{\mathrm{obs}}(\omega)\right]_+ d\omega.
+```
+
+### Formula 28: Exciton BSE Transverse Congruence
+
+`ExcitonBSESocket` reweights positive rank-2 Gram residues through a bounded congruence transform $`\mathbf{T}_p = \tanh(g_p)\mathbf{A}`$:
+
+```math
+\mathbf{R}_p^{\mathrm{BSE}}
+= \left(\mathbf{I} + \mathbf{T}_p\right)\mathbf{R}_p\left(\mathbf{I} + \mathbf{T}_p\right)^{\mathsf{T}} \succeq 0.
+```
+
+### Formulas 29a–c: Retarded SHG, Exchange-Odd Bond Polarizability, and SO(3) 5-Sector Decomposition
+
+1. **Retarded three-propagator weights (`_shg_frequency_products`)** evaluated at $`(-2z, z, z)`$ with $`A_p(z) = K_p(2z)J(z)^2`$ and $`B_p(z) = K_p(z)J(z)J(2z)`$:
+
+```math
+W_{\mathrm{sym}, p}(z) = \frac{\mathrm{DC}_p^2}{3}\left(A_p(z) + 2 B_p(z)\right),
+\qquad
+W_{\mathrm{mix}, p}(z) = \mathrm{DC}_p\left(A_p(z) - B_p(z)\right),
+\qquad
+W_{\mathrm{mix}, p}(0) \equiv 0.
+```
+
+2. **Exchange-odd bond polarizability (`_shg_bond_response`)**: Antisymmetric shell-pair bond coordinates $`\mathbf{f}_{ij} = -\mathbf{f}_{ji}`$ contract with odd bond unit-vector moments ($`\hat{\mathbf{u}}_{ij}^{\otimes 3}`$ projected onto `STF3` and dipole trace $`\hat{\mathbf{u}}_{ij}`$), guaranteeing exact cancellation under spatial inversion.
+3. **Orthogonal $\mathrm{SO}(3)$ 5-sector Parseval decomposition (`_shg_sector_basis`)**: Decomposes $`\mathbb{R}^{3\times 3\times 3}`$ into five mutually orthogonal subspaces (`Sym³ V` dim 3, `STF3` dim 7, `Mix V` dim 3, `Mix L2` dim 5, `jk-odd` dim 9) satisfying:
+
+```math
+\left\|\boldsymbol{\chi}^{(2)}(\omega)\right\|_F^2
+= \sum_{s=1}^{5} \left\|\mathbf{P}_s \boldsymbol{\chi}^{(2)}(\omega)\right\|_F^2.
+```
+
+### Formula 30: Static-Optical and Ionic Closure
+
+```math
+\boldsymbol{\alpha}_{\infty}^{\mathrm{red}}
+= \lim_{\omega \to 0}\mathrm{Re}\,\boldsymbol{\chi}^{\mathrm{RPA, red}}(\omega),
+\qquad
+\boldsymbol{\alpha}_{\mathrm{relaxed}}^{\mathrm{red}}
+= \boldsymbol{\alpha}_{\infty}^{\mathrm{red}} + \boldsymbol{\alpha}_{\mathrm{ionic}}^{\mathrm{red}},
+\qquad
+\boldsymbol{\alpha}_{\mathrm{ionic}} = \sum_i \mathbf{L}_i^{\mathrm{ion}}(\mathbf{L}_i^{\mathrm{ion}})^{\mathsf{T}} \succeq 0.
+```
+
+### Formulas 31a–c: Real-Space Band Hamiltonian, Bloch Pencil, and Microscopic Optical Baseline
+
+```math
+H(\mathbf{k})\,C_n(\mathbf{k}) = \varepsilon_n(\mathbf{k})\,S(\mathbf{k})\,C_n(\mathbf{k}),
+\qquad
+H(\mathbf{k}) = \sum_{\mathbf{R}} H(\mathbf{R})\,e^{i\mathbf{k}\cdot\mathbf{R}},
+\qquad
+S(\mathbf{k}) = \sum_{\mathbf{R}} S(\mathbf{R})\,e^{i\mathbf{k}\cdot\mathbf{R}},
+```
+
+feeding covariant velocity operators $`\hbar v_\alpha, D_\beta(\hbar v_\alpha), F_{\beta\alpha}`$, Kubo–Greenwood linear IPA spectra, Aversa–Sipe length-gauge SHG (`BandOpticalBaselineSolver`), and complex Liouville collective local-field equations (`CollectiveOpticalResidues`).
+
+### Formulas 32a–b: Exact-AD Supercell Dynamical Matrix and Metal-Gated Polar Fröhlich EPC
+
+```math
+\left[D^{\mathrm{SR}}(\mathbf{q})\,\mathbf{u}\right]_{a\alpha}
+= \frac{1}{\sqrt{m_a}}\sum_{\mathbf{T},b,\beta}
+\frac{\partial^2 E_{\mathrm{central}}}{\partial R_{0a\alpha}\,\partial R_{\mathbf{T}b\beta}}
+\frac{e^{i\mathbf{q}\cdot\mathbf{T}}}{\sqrt{m_b}}\,u_{b\beta},
+```
+
+```math
+g_{mn\nu}(\mathbf{k}, \mathbf{q})
+= g_{mn\nu}^{\mathrm{SR}}(\mathbf{k}, \mathbf{q})
++ \left(1 - p_{\mathrm{metal}}\right) g_{mn\nu}^{\mathrm{Fr\ddot{o}hlich}}\!\left(\mathbf{q}; Z^*, \boldsymbol{\alpha}_\infty^{\mathrm{red}}, d\right),
+```
+
+where $`g^{\mathrm{SR}}`$ includes the exact non-orthogonal Pulay overlap derivative $`-\frac{1}{2}(\varepsilon_m + \varepsilon_n)\,C_m^{\dagger}(\partial S/\partial u)C_n`$ computed via `ExactADSupercellEngine.compute_bloch_gS_jvp`.

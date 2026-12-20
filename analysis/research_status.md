@@ -6,7 +6,7 @@
 - Active claim: C03
 - Current gate: Obtain licensed POTCAR provenance and resource approval for a bounded constrained-spin VASP convergence pilot.
 - Next action: Run only the bounded constraint-lambda/cutoff/k-point pilot after those prerequisites are documented; do not launch the 1,080-job campaign.
-- Integrated plan: /Users/Fona/Desktop/For Morikawa Lab/miu3-GNN/workflow/integrated_research_plan.md (current)
+- Integrated plan: [integrated research plan](../workflow/integrated_research_plan.md) (current)
 
 ## Counts
 

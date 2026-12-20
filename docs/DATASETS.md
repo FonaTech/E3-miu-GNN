@@ -1,268 +1,67 @@
-# Datasets and HDF5 Data Contracts
+# Datasets, Multi-Source Archives, and Schema Contracts
 
-This document expands Sections 4.1-4.4 of the [paper](PAPER.md). It summarizes
-the data consumed by the E(3)-GNN implementation. The complete Neo release
-records are referenced by the historical project paths
-`Datasets/Neo/README.md`, `Datasets/Neo/SOURCES_AND_PROCESSING.md`,
-`Datasets/Neo/DATA_SCHEMA.md`, and `Datasets/Neo/LICENSES_AND_ATTRIBUTION.md`.
-Those records are not included in this local snapshot. Obtain the source and
-license records for the exact dataset version before redistributing it;
-[NOTICE.md](../NOTICE.md) summarizes the known boundaries without replacing
-the missing archive-level permissions.
+**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
 
-The repository carries the
-[Tiny HDF5 file](https://github.com/FonaTech/E3-miu-GNN/blob/main/Datasets/Neo/canonical/neo_tiny_l1_l2_l3.h5)
-for quick checks. The complete release-facing dataset family, including Small,
-Standard, SE, Large, Plus, and Max, is hosted at
-[FonaTech/E3-miu-GNN on Hugging Face](https://huggingface.co/datasets/FonaTech/E3-miu-GNN).
+`E3-miu-GNN` ingests heterogeneous 0D–3D atomistic corpora through a unified **`DatasetAdapter`** layer (`E3_miu_GNN.py`) that separates archive storage from physical supervision. Training and evaluation never infer missing targets from sentinel zeros: **explicit per-target boolean or float masks** determine which physical sockets activate (`SocketRouter`) and which rows contribute to each loss term.
 
-## Design objective
+![Four archives feed aligned energy references, per-atom charge conditioning, mask-aware supervision and one-way threshold transfer.](assets/proposal/multisource-0d-3d-contract.png)
 
-No single upstream source labels every Layer-1, Layer-2, and Layer-3 target.
-Neo therefore stores heterogeneous records in a mask-aware canonical HDF5
-format. Missing labels remain missing; they are never converted to physical
-zeros. Incompatible absolute electronic-energy references are not silently
-combined.
+**Calibration without validation leakage.** Only observed targets enter the loss. The curves on the right show the class distributions of the metal score in the synthetic calibration example. The vertical line marks the decision threshold fitted on training scores and held fixed for evaluation.
+
+---
+
+## 1. Unified Archive Ingestion Flow
 
 ```mermaid
 flowchart LR
-    U[Upstream scientific datasets] --> C[Source-specific conversion]
-    C --> V[Unit and finite-value validation]
-    V --> P[Provenance and physical parent grouping]
-    P --> S[Fixed group-safe split]
-    S --> M[Target masks and energy-domain policy]
-    M --> H[e3mu-hdf5-v1]
-    H --> T[Tiny, Small, Standard and Large]
-    T --> X[e3mu-composite-hdf5-v1]
-    O[Deterministic packed OMat24 foundation] --> X
-    X --> P[SE, Plus and Max files]
+    U["Upstream Quantum Archives\nMPtrj, OMat24, JARVIS, QM7-X,\nC2DB, QPOD, MC2D, SCFNN, DeepSPIN"] --> C["Source Conversion &\nUnit / Finite-Value Audit"]
+    C --> G["Physical Parent Grouping\n(Zero Cross-Split Leakage)"]
+    G --> S["Fixed Train / Val / Test Split\n+ Stratification Metadata"]
+    S --> A["DatasetAdapter Layer"]
+
+    A --> H1["e3mu-hdf5-v1\nCanonical Packed HDF5"]
+    A --> H2["e3mu-composite-hdf5-v1\nEmbedded Response + OMat24"]
+    A --> H3["Mixed2DArchive\n0D-3D Mechanics + Optics HDF5"]
+    A --> H4["extXYZ / ASE .traj / Parquet\nDirect Interop Loaders"]
+
+    H1 --> PLAN["HDF5StreamPlan\nMasks, Optical Grids,\nGap Classes, Source Identity"]
+    H2 --> PLAN
+    H3 --> PLAN
+    H4 --> PLAN
+    PLAN --> SR["SocketRouter\nAUTO_ACTIVE / OPTIONAL / UNAVAILABLE"]
 ```
 
-## Upstream source families
+---
 
-| Source | Primary contribution | Upstream terms | Mixed-corpus treatment |
-| --- | --- | --- | --- |
-| MPtrj | periodic structures, energy, force, Cauchy stress, magnetic moments | MIT | compatible MP2020-corrected energy/force/stress core |
-| JARVIS-DFT | complex periodic structures and selected stress, DFPT BEC, and clamped-ion piezoelectric tensors | CC BY 4.0 | matched response labels retained; unrelated energy domain masked |
-| QM7-X | molecular energy decomposition, force, charge, dipole, polarizability, C6 | CC BY 4.0 | response labels retained; absolute energy masked in aggregate |
-| SO3LR families | diverse molecular charge, dipole, polarizability, and dispersion records | CC BY 4.0 | response labels retained; absolute energy masked in aggregate |
-| SCFNN | periodic water at zero and finite electric field | CC BY 4.0 | geometry-linked field/dipole variants; energy domain masked |
-| DeepSPIN NiO | spin directions, magnetic moments, effective spin field | GPL-3.0 | identifiable magnetic component retained with GPL notices |
-| Supplied BEC archive | H2O, MAPbI3, and dimer BEC tensors | archive rights unresolved | present locally; blocks public aggregate release |
+## 2. Supported Storage Formats and Schema Versions
 
-Exact DOIs, checksums, pinned commits, transformations, and attribution text
-must be checked against the matching source declaration and license ledger
-identified above; those records are not supplied by this snapshot.
-
-## Canonical ragged HDF5
-
-Let $`S`$ be the number of structures and $`A`$ the total number of packed atoms.
-The schema stores geometry once and indexes variable-size structures with
-`atom_ptr`.
-
-```mermaid
-flowchart TB
-    R[HDF5 root: e3mu-hdf5-v1]
-    R --> G[structures]
-    G --> AP[atom_ptr: S+1]
-    G --> Z[atomic_numbers: A]
-    G --> X[positions: A x 3]
-    G --> C[cell and pbc: S]
-    R --> L[labels]
-    L --> LS[structure-level dense arrays]
-    L --> LA[atom-level packed arrays]
-    R --> M[masks: one S-vector per label]
-    R --> MD[metadata: source, method, group, split, provenance]
-```
-
-For structure $`i`$, atom-level arrays use the half-open interval
-
-```math
-\mathcal I_i=
-[\mathrm{atom\_ptr}_i,\mathrm{atom\_ptr}_{i+1}).
-```
-
-Every label $`t`$ has a structure mask $`m_{t,i}\in\{0,1\}`$. The loss may read a
-target only when $`m_{t,i}=1`$:
-
-```math
-\mathcal L_t=
-\frac{\sum_i m_{t,i}
-\left\|\widehat{\mathbf y}_{t,i}-\mathbf y_{t,i}\right\|_2^2}
-{\sum_i m_{t,i}d_t}.
-```
-
-Dense storage slots outside an active mask are padding, normally `NaN`, and
-must never be interpreted as zero observations.
-
-## Physical labels and units
-
-| Family | Representative labels | Canonical unit |
+| Format / Adapter | Schema Version Constant | Intended Role |
 | --- | --- | --- |
-| Geometry | positions, cell | angstrom |
-| Layer 1 | energy; forces; tensile-positive Cauchy stress | eV; eV/angstrom; eV/angstrom$^3$ |
-| Electric response | total charge, charges, dipole, atomic dipoles | $`e`$; $`e\,\mathrm{angstrom}`$ |
-| Tensor response | polarizability, atomic polarizability; BEC; clamped-ion piezoelectric | $`\mathrm{angstrom}^3`$; $`e`$; C/m$^2$ |
-| Dispersion | C6 | eV $`\mathrm{angstrom}^6`$ |
-| Layer 3 | spins; magnetic moments; effective field | dimensionless; $`\mu_B`$; eV/spin |
-| Reserved spin targets | $`J`$, $`D_i`$, DMI; paired magnetoelastic stress | eV; eV/angstrom$^3$ |
-| Optional electronic WALoss | orbital Hamiltonian; reference eigenvectors | eV; dimensionless |
+| Canonical Neo HDF5 | `HDF5_SCHEMA_VERSION = "e3mu-hdf5-v1"` | Self-contained 0D–3D multi-label atomistic corpus (`structures/atom_ptr`, `labels/`, `masks/`, `metadata/`) |
+| Composite Neo + OMat24 HDF5 | `COMPOSITE_HDF5_SCHEMA_VERSION = "e3mu-composite-hdf5-v1"` | Embeds complete Standard or Large response corpus alongside packed float64 OMat24 foundation shards (`sources/omat24/packed/`, `selection/`, `atomic_reference/`) |
+| Mixed-Dimensional Optical & Elastic Archive | `Mixed2DArchive` (extends `e3mu-hdf5-v1`) | High-throughput 2D/0D–3D corpora carrying sheet stresses, Mandel stiffness, areal binding energy, gap classes, ionic/relaxed polarizability, and frequency-resolved IPA/RPA/BSE/SHG spectra |
+| Direct File Loaders | `DatasetAdapter` (`extXYZ`, ASE `.traj`, Parquet) | Direct ingestion of single- or multi-source trajectory and benchmark archives with automatic source-offset fitting and charge detection |
+| Topology Cache | `HDF5_TOPOLOGY_CACHE_VERSION = "e3mu-topology-cache-v5-shift-dictionary"` | On-disk periodic neighbor-graph shift cache (`cache_neighbor_graphs=True`) avoiding redundant neighbor searches across epochs |
 
-The current portable tiers contain spins, magnetic moments, and 100 effective
-spin-field records. Direct aggregate $`J`$, $`D_i`$, and DMI masks are all false.
-The architecture can consume those targets after compatible VASP collections
-are added, but their absence must not be described as fully supervised
-three-layer magnetic calibration.
+---
 
-## Optional WALoss data contract
+## 3. Canonical & Composite Neo Seven-Tier Inventory
 
-WALoss is an optional extension of the canonical response-label contract used
-by `e3mu-hdf5-v1` and by the response root of
-`e3mu-composite-hdf5-v1`; it does not imply that a Neo release tier contains
-electronic-structure matrices. A labeled structure owns both of the following
-structure-level arrays or neither:
+The table describes the external Neo tiers. The [release inventory](../datasets/README.md) identifies the separate Neo Tiny snapshot examined for this branch. Its source labels include three groups listed in the [release notice](../NOTICE.md) as pending redistribution clearance. The branch omits this HDF5 file while those source groups remain under review.
 
-| Label | Per-structure shape | Unit | Meaning |
-| --- | --- | --- | --- |
-| `orbital_hamiltonian` | `(K, K)` | eV | Real-symmetric electronic Hamiltonian in the declared aligned orbital/Wannier basis |
-| `orbital_eigenvectors` | `(K, K)` | dimensionless | Reference eigenvectors as columns in the same basis |
+The portable and foundation Neo dataset tiers distributed via the [FonaTech/E3-miu-GNN Hugging Face dataset](https://huggingface.co/datasets/FonaTech/E3-miu-GNN) retain their exact verified structure counts and float64 geometry/energy/force/stress precision:
 
-One file has one fixed positive $`K`$, recorded as the root attribute
-`wavefunction_dim`. Both masks must be active together. The reader verifies
-finite values, matching square shapes, real symmetry, orthonormal columns, and
-that the supplied eigenvectors diagonalize the paired Hamiltonian. Inactive
-dense slots are padding and never become zero-valued supervision.
+| Tier | Schema | Embedded Neo response | OMat24 foundation | Total structures | Total atoms | On-disk size |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Tiny | canonical | 5,780 | 0 | 5,780 | 394,755 | 20.011 MiB |
+| Small | canonical | 16,703 | 0 | 16,703 | 1,069,318 | 51.218 MiB |
+| Standard | canonical | 46,414 | 0 | 46,414 | 2,316,736 | 0.120772 GiB |
+| SE | composite | Standard: 46,414 | 559,279 | 605,693 | 12,767,209 | 0.690297 GiB |
+| Large | canonical | 613,267 | 0 | 613,267 | 17,760,024 | 1.219244 GiB |
+| Plus | composite | Large: 613,267 | 25,206,004 | 25,819,271 | 488,227,614 | 38.237181 GiB |
+| Max | composite | Large: 613,267 | 100,670,282 | 101,283,549 | 1,899,323,661 | 128.559024 GiB |
 
-Shape agreement is not sufficient scientific alignment. Every row must use the
-same ordered orbital or Wannier subspace, phase/gauge convention, spin channel,
-k-point convention, energy zero, and electronic-structure method, or must be
-explicitly separated into compatible training domains. For near-degenerate
-states, align the whole degenerate subspace before choosing individual vectors.
-The current contract represents one fixed matrix per structure; it is not a
-general variable-band or k-resolved Hamiltonian container.
-
-The current Neo Tiny, Small, Standard, SE, Large, Plus, and Max files do not
-publish these two labels and omit the optional `wavefunction_dim` attribute, so
-WALoss remains disabled for those binaries. Adding the optional schema fields
-does not rewrite or claim new supervision for any existing release.
-
-## Fixed physical grouping and splits
-
-Rows are split by physical parent rather than independently. All trajectory
-frames of one material, conformers of one molecule, field variants of one
-geometry, or records in one magnetic block share a `group_id` and one split.
-The default stable hash allocation is approximately 80% train, 10% validation,
-and 10% test.
-
-```mermaid
-flowchart TD
-    A[Related records] --> G[group_id]
-    G --> H[Stable SHA-256 bucket]
-    H -->|0-79| T[Train]
-    H -->|80-89| V[Validation]
-    H -->|90-99| E[Test]
-    C[Element coverage audit] --> T
-    C --> V
-    C --> E
-```
-
-The portable-tier builder additionally guarantees that every element in
-validation or test appears in train. This is a leakage and coverage control,
-not a guarantee of generalization.
-
-## Scientifically stratified tiers
-
-Tiny and Small are deterministic nested subsets of Standard, using seed
-`20260720`:
-
-```math
-\mathrm{Tiny}\subset\mathrm{Small}\subset\mathrm{Standard}.
-```
-
-Sampling weights are proportional to the square root of source population and
-are stratified by source, fixed split, label family, chemical complexity,
-atom-count class, and element. Rare sources of at most 128 structures are
-retained in full; group caps prevent a few trajectories from dominating the
-portable tiers. Large is a trajectory-rich superset built under its own source
-policy and is not simply the parent from which the three portable tiers were
-sampled.
-
-![Neo dataset tiers](assets/generated/dataset-tiers.png)
-
-### Canonical file inventory
-
-All four canonical files expose the same four root groups and differ only in
-row selection and source policy. Their current materialized contents are:
-
-| Tier | File | Structures | Atoms | Elements | Periodic structures | On-disk size | Relationship |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Tiny | `neo_tiny_l1_l2_l3.h5` | 5,780 | 394,755 | 85 | 3,769 | 20.011 MiB | Deterministic nested subset of Small |
-| Small | `neo_small_l1_l2_l3.h5` | 16,703 | 1,069,318 | 85 | 11,859 | 51.218 MiB | Deterministic nested subset of Standard |
-| Standard | `neo_mixed_l1_l2_l3.h5` | 46,414 | 2,316,736 | 85 | 28,284 | 0.120772 GiB | Complete portable response corpus |
-| Large | `neo_large_l1_l2_l3.h5` | 613,267 | 17,760,024 | 87 | 511,274 | 1.219244 GiB | Separate trajectory-rich policy |
-
-The canonical fixed splits are:
-
-| Tier | Train | Validation | Test |
-| --- | ---: | ---: | ---: |
-| Tiny | 4,539 | 627 | 614 |
-| Small | 13,319 | 1,698 | 1,686 |
-| Standard | 37,192 | 4,541 | 4,681 |
-| Large | 492,759 | 59,813 | 60,695 |
-
-## Composite packed tiers
-
-SE, Plus, and Max use `e3mu-composite-hdf5-v1`. Each is a self-contained single
-HDF5 file with this logical structure:
-
-```text
-/
-|-- structures/                   embedded complete Standard or Large geometry
-|-- labels/                       embedded Neo response labels
-|-- masks/                        embedded per-label validity masks
-|-- metadata/                     embedded Neo provenance and fixed splits
-|-- selection/
-|   |-- source_order              OMat24 shard index
-|   |-- row_index                 selected materialized row
-|   |-- source_row_index          exact upstream Parquet row
-|   |-- split_code                0=train, 1=validation, 2=test
-|   `-- atom_count                exact structure size for batch planning
-|-- sources/omat24/packed/
-|   |-- atom_ptr, atomic_numbers, positions, cell, pbc
-|   |-- energy, forces, stress, stress_volume_normalized
-|   `-- configuration_id, material_id, source_row_index
-`-- atomic_reference/             OMat24-only normal equations and element map
-```
-
-The canonical root groups describe the response component only; the OMat24
-foundation is not duplicated into those arrays. A composite reader forms its
-logical dataset from both components and uses `selection/split_code` for the
-foundation rows. The packed writer preserves source float64 geometry and labels
-without quantization, and runtime loading does not depend on an external OMat24
-directory.
-
-| File/tier | Embedded Neo response | OMat24 foundation | Total structures | Total atoms | On-disk size | Role |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| SE | Standard: 46,414 | 559,279 | 605,693 | 12,767,209 | 0.690297 GiB | Compact foundation; exact `1/180` Max selection |
-| Plus | Large: 613,267 | 25,206,004 | 25,819,271 | 488,227,614 | 38.237181 GiB | Quarter-scale material-family foundation |
-| Max | Large: 613,267 | 100,670,282 | 101,283,549 | 1,899,323,661 | 128.559024 GiB | Complete deduplicated OMat24 foundation |
-
-Plus and Max embed complete Large; SE embeds complete Standard. Max removes
-154,252 duplicated configuration IDs before the retained 100,670,282-row
-selection.
-
-At training time, `E3_miu_GNN.py` builds or reuses an exact topology cache keyed
-by the composite file, selected structure ids, cutoff, and neighborhood backend.
-The cache stores edge counts for MPS edge-budget batching and bitwise-exact
-periodic-shift dictionaries. This changes host decoding and graph reuse, not
-the numerical labels or the model cutoff.
-
-## Target coverage across response tiers
-
-The mask-derived active structure counts for all canonical response payloads
-are shown below. Composite files inherit one complete Standard or Large column
-and add OMat24 energy/force/stress foundation rows; they do not copy response
-labels onto the OMat24 component.
+### Mask-Derived Response Coverage (Neo Canonical Tiers)
 
 | Target family | Tiny | Small | Standard | Large |
 | --- | ---: | ---: | ---: | ---: |
@@ -280,74 +79,50 @@ labels onto the OMat24 component.
 | Paired magnetoelastic stress | 0 | 0 | 0 | 0 |
 | Paired WALoss matrices | 0 | 0 | 0 | 0 |
 
-SE therefore contains the Standard response counts plus 559,279 OMat24
-foundation rows; its total stress count is 582,152. Plus and Max
-contain the Large response counts plus their respective foundations; their
-total stress counts are 25,711,852 and 101,176,130. All 112 JARVIS-DFPT rows
-jointly carry stress, BEC, and piezoelectric labels. The stress-plus-spin rows
-are mechanism-matched total-stress observations, not same-geometry spin-pair
-differences, so `magnetoelastic_stress` remains inactive. Likewise, zero WALoss
-coverage means absence of the optional paired matrices, not a zero-valued
-electronic Hamiltonian.
+![Neo dataset tiers](assets/generated/dataset-tiers.png)
 
-These counts describe available supervision, not equal coverage of every
-element, chemical environment, or physical regime.
+---
 
-## Energy-reference policy
+## 4. Socket-v6 Extended Physical Target Schema
 
-Absolute energies from MPtrj, QM7-X, SO3LR, SCFNN, JARVIS, BEC calculations,
-and DeepSPIN were produced with different methods and reference conventions.
-The aggregate shared energy/force branch therefore activates only compatible
-MPtrj records. Other sources remain useful for their response or magnetic
-targets while their mixed-corpus energy masks are false.
+In addition to the Stage-1 Neo targets above, `HDF5StreamPlan` and `Mixed2DArchive` natively recognize the complete Socket-v6 0D–3D mechanical, optical, electronic-band, and EPC schema families:
 
-This policy avoids an ill-defined objective such as
+### 4.1 Dimensional Mechanics & Electrostatics (`0D–3D`)
 
-```math
-\min_\theta\sum_s
-\left|E_\theta(\mathbf R_s)-E_s^{(\mathrm{method}\;s)}\right|^2
-```
+| Label Key | Shape | Units | Dimensional Scope |
+| --- | --- | --- | --- |
+| `energy`, `forces` | `(G,)`, `(N, 3)` | eV, eV/Å | 0D–3D |
+| `stress` | `(G, 3, 3)` | eV/Å³ | 3D bulk (`pbc=(T,T,T)`) |
+| `stress_sheet` | `(G, 3, 3)` | N/m | 2D sheet (`P_par` projected) |
+| `stress_wire` | `(G, 3, 3)` | eV/Å | 1D wire (`P_par` projected) |
+| `stiffness_sheet` | `(G, 3, 3)` | N/m | 2D Mandel symmetric elastic stiffness |
+| `binding_energy_areal` | `(G,)` | meV/Å² | Layered / 2D exfoliation & binding energy |
+| `total_charge`, `field` | `(G,)`, `(G, 3)` | $`e`$, V/Å | Auto-triggers `condition_charge` if $`|Q| > 10^{-6}`$ |
 
-when the target zero and Hamiltonian change with source. A future calibrated
-multi-domain energy model would require explicit offsets or source-conditioned
-heads and independent validation.
+### 4.2 Electronic Prior, Linear/Nonlinear Optics, and Ionic Polarizability
 
-## Validation commands
+| Label Key | Shape / Metadata | Physical Meaning |
+| --- | --- | --- |
+| `band_gap`, `ipa_band_gap` | `(G,)` (eV) + `gap_classes`, `ipa_gap_classes` | Primary (SOC/DFT) and paired scalar-IPA gaps driving metal/insulator classification & balancing |
+| `direct_gap_ev`, `qp_direct_gap_ev`, `exciton_binding` | `(G,)` (eV) | Ordered transition ladder & BSE exciton binding energy $`E_b = E_{\mathrm{QP,dir}} - E_{\mathrm{exc}}`$ |
+| `static_polarizability_reduced`, `ionic_polarizability_reduced`, `relaxed_polarizability_reduced` | `(G, 3, 3)` | Rank-resolved reduced electronic, ionic, and total static polarizabilities ($`\mathrm{\AA}^3 / \mathrm{\AA}^2 / \mathrm{\AA} / \text{dim.}`$) |
+| `ipa_spectrum`, `optical_spectrum` (`rpa`), `bse_spectrum` | `(G, F, 3, 3, 2)` + `optical_grids` + optional `eta` | Complex real/imag susceptibility spectra on archive photon grids (with optional finite instrument width $`\eta`$) |
+| `shg` | `(G, F, 3, 3, 3, 2)` + `optical_grids["shg"]` | Complex rank-3 second-harmonic susceptibility $`\chi^{(2)}_{ijk}(-2\omega; \omega, \omega)`$ |
 
-```bash
-python Datasets_Preparation.py dataset-summary \
-  Datasets/Neo/canonical/neo_tiny_l1_l2_l3.h5
+### 4.3 Quantum Electronic Band Structure, Phonons, and Electron-Phonon Coupling
 
-python Datasets_Preparation.py dataset-validate \
-  Datasets/Neo/canonical/neo_tiny_l1_l2_l3.h5
+| Label Key | Schema / Contract | Notes |
+| --- | --- | --- |
+| `hamiltonian_realspace_ev`, `overlap_realspace` | Edge/pair orbital blocks + `orbital_basis_spec` | Must share one canonical spherical-harmonic ordering and energy zero per training domain |
+| `band_eigenvalues_ev`, `band_gap_ev`, `band_direct_gap_ev` | `(G, N_k, N_b)` (eV) + fractional `k_path` | Supervises Bloch eigenvalues and gap distillation into `UnifiedElectronicPrior` |
+| `dynamical_matrix`, `phonon_freq_mev` | `(G, N_q, 3N, 3N, 2)` or directional HVP probes | Supervises conservative harmonic curvature (`w_dynamical_matrix`, `w_phonon_trace`) |
+| `epc_g_mev`, `electron_linewidth_mev` | `(G, k, q, m, n, nu)` (meV) | Activates Stage-3 `ElectronPhononSocket` (`w_epc`, `w_epc_gamma`) |
+| `orbital_hamiltonian`, `orbital_eigenvectors` | Fixed `(G, K, K)` (legacy `WALoss`) | Supported only when `ModelConfig.legacy_wf_head=True` and paired masks are active |
 
-python Datasets_Preparation.py dataset-tier-audit \
-  --tier tiny=Datasets/Neo/canonical/neo_tiny_l1_l2_l3.h5 \
-  --tier small=Datasets/Neo/canonical/neo_small_l1_l2_l3.h5 \
-  --tier standard=Datasets/Neo/canonical/neo_mixed_l1_l2_l3.h5
-```
+---
 
-The strict validator checks schema and pointers, active-mask finiteness,
-sample-ID uniqueness, response-family leakage, charge sums, active-spin norms,
-BEC acoustic-sum diagnostics, stress periodicity/symmetry/convention metadata,
-and piezoelectric strain-axis symmetry. It reports label problems without
-projecting or rewriting the source tensor.
+## 5. Multi-Source Energy-Reference Policy and Split Integrity
 
-## Redistribution boundary
-
-The repository's [E3-miu-GNN Research and Non-Commercial License v1.0](../LICENSE)
-applies to the original software and documentation, with attribution to
-Yufeng Zhan and Guohua Hu. It does not cover Neo binaries or replace their
-upstream licenses. The binaries are currently hosted on Hugging Face, but
-hosting does not replace the component
-licenses or resolve the archive-level terms for transformed `BEC/H2O`,
-`BEC/MAPbI3`, and `BEC/dimer` records. The associated article license is not
-assumed to license a separately supplied archive.
-
-For a fully cleared redistribution record, obtain durable permission or rebuild
-every tier without those records, regenerate manifests and checksums, rerun the
-hierarchy audit, and repeat model smoke tests. The historical release procedure
-is referenced as `Datasets/Neo/HUGGINGFACE_UPLOAD.md`; that document is also
-absent from this snapshot. Its absence must not be treated as redistribution
-permission. See [the licensing rationale](LICENSE_RATIONALE.md) for the
-distinction between software licensing and data rights.
+1. **Multi-source reference alignment (`fit_energy_reference_offsets=True`)**: Rather than dropping non-MPtrj energy labels whenever multiple DFT codes coexist (`C2DB`, `MPtrj`, `JARVIS-DFT`, `QPOD`, `OMat24`), the trainer reads `HDF5StreamPlan.source_identity` (or extXYZ/ASE source tags) and fits a hierarchical ridge-regularized per-source atomic energy offset table with zero-shot `"__default_shift__"` fallback for unseen species (see [MULTISOURCE_AND_CALIBRATION.md](MULTISOURCE_AND_CALIBRATION.md)). Conservative forces, stresses, and elastic curvatures remain strictly invariant under these composition constants.
+2. **Physical parent grouping & prototype holdout**: Related trajectory frames, conformers, external-field perturbations, strain perturbations, and magnetic configurations share one physical parent group ID and never cross train/val/test split boundaries. For 2D materials generalization testing, `TrainConfig.mixed2d_prototype_holdout=True` additionally holds out entire structural prototypes.
+3. **Explicit data-hygiene transparency**: Born effective charges are retained as published without silent acoustic-sum projection; corrupted or non-finite archive rows are logged and skipped transparently (`skip_bad_samples=True`, bounded by `max_bad_sample_fraction=0.01`); and datasets lacking a label family leave its mask strictly false so `SocketRouter` marks that socket `UNAVAILABLE` instead of training on placeholder zeros.

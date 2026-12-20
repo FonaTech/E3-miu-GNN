@@ -1,310 +1,162 @@
 # Architecture
 
-This document expands Sections 2 and 3 of the [paper](PAPER.md) and maps the
-three-layer design to the single-file implementation in
-[`E3_miu_GNN.py`](../E3_miu_GNN.py).
+**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
 
-## Component map
+`E3-miu-GNN` implements a **Unified Single-Backbone, Declarative Socket-v6** equivariant atomistic architecture inside `E3_miu_GNN.py` (87,856-line runtime kernel; companion regression suite in `tests/test_kernel_regression.py`). Rather than maintaining separate Layer-1 ground-state and Layer-2 response message-passing stacks (`BackupGroundModel` in earlier 2026 releases), the current kernel computes **one shared O(3)-equivariant `BackboneState`** (`UniversalL1Potential` + `EquivariantEdgeReadout` + lightweight `EquivariantAdapter`) and dispatches **11 declarative `PhysicsSocket` modules** across 3 ordered execution stages over 0D molecules, 1D wires, 2D sheets, and 3D crystals.
 
-```mermaid
-classDiagram
-    class ModelConfig
-    class FastEquivariantCoreO3
-    class BackupGroundModel
-    class BackupResponseModel
-    class DifferentiableQEq
-    class SelfConsistentPolarization
-    class D4DispersionLayer
-    class TimeReversalSpinHamiltonian
-    class WavefunctionHamiltonianHead
-    class DualLayerFieldModel
-    class MixedGranularityE3GNN
+![Four atomic environments enter a shared backbone that supplies energy, response and electron-phonon calculations.](assets/proposal/socket-v6-unified-backbone.png)
 
-    ModelConfig --> FastEquivariantCoreO3
-    BackupGroundModel *-- FastEquivariantCoreO3
-    BackupResponseModel *-- FastEquivariantCoreO3
-    DualLayerFieldModel *-- BackupGroundModel
-    DualLayerFieldModel *-- BackupResponseModel
-    DualLayerFieldModel *-- WavefunctionHamiltonianHead
-    MixedGranularityE3GNN --|> DualLayerFieldModel
-    MixedGranularityE3GNN *-- DifferentiableQEq
-    MixedGranularityE3GNN *-- SelfConsistentPolarization
-    MixedGranularityE3GNN *-- D4DispersionLayer
-    MixedGranularityE3GNN *-- TimeReversalSpinHamiltonian
-```
+**One backbone across dimensions.** The planes show how the same atomic sites contribute to scalar, polar vector, axial vector and tensor channels. The gold loop carries a bounded update from the charge and spin calculations back to the shared features. The response stage supplies both electronic band states and the static response needed for polar electron-phonon coupling.
 
-| Responsibility | Implementation |
-| --- | --- |
-| Configuration and physics switches | `ModelConfig` |
-| SO(3) fallback core | `FastEquivariantCore` |
-| O(3) parity-aware core | `FastEquivariantCoreO3` |
-| Field-free atomic energy | `BackupGroundModel` |
-| Electric-response readouts | `BackupResponseModel` |
-| Constrained charge solve | `DifferentiableQEq` |
-| Induced-dipole equilibrium | `SelfConsistentPolarization` |
-| Molecular dispersion | `D4DispersionLayer` |
-| Magnetic Hamiltonian | `TimeReversalSpinHamiltonian` |
-| Aligned electronic Hamiltonian auxiliary head | `WavefunctionHamiltonianHead` |
-| Two-branch baseline | `DualLayerFieldModel` |
-| Complete L1-L3 coupled model | `MixedGranularityE3GNN` |
+The [original mixed-granularity diagram](assets/proposal/mixed-granularity-core.png) shows the earlier design.
 
-## Data flow
+---
 
-![Implemented mixed-granularity architecture](assets/proposal/mixed-granularity-core.png)
-
-The diagram shows the implemented local, domain, spin, and coupling components.
-
-The implemented forward path is:
+## 1. Unified Backbone & Declarative Socket Registry v6
 
 ```mermaid
 flowchart TB
-    subgraph Input
-        Z[Atomic numbers]
-        R[Positions and periodic cell]
-        E[Electric field and total charge]
-        S[Optional spins]
+    IN["0D-3D Atomistic Batch\nZ, R, cell, pbc, Q_tot, E_ext, S"] --> GEO["PeriodicGeometry\nRank d in {0,1,2,3}, P_par, P_perp, Measure M_d"]
+    IN --> CHG["Intensive Charge Input\nQ / N -> charge_head (auto when Q != 0)"]
+    GEO --> L1["UniversalL1Potential\nShared O(3)-Equivariant Message Passing\n(s, v, a, t2, optional t3)"]
+    CHG --> L1
+    L1 --> EER["EquivariantEdgeReadout\nParity-Split Bond Features"]
+    L1 --> BS["BackboneState\nSingle Shared Representation"]
+    EER --> BS
+
+    BS --> AD["EquivariantAdapter\nLightweight Response Bottleneck\n(No Second MPNN Stack)"]
+
+    subgraph S1["Stage 1: Conservative Energy & Long-Range Feedback"]
+        direction LR
+        P1["pes_core\nShort-range E + Binding"]
+        P2["electrostatics_qeq\n0D/1D/2D ew3dc/3D Ewald QEq"]
+        P3["polarization_deq\nThole Induced Dipoles"]
+        P4["d4_dispersion\nMolecular & Periodic D4"]
+        P5["spin_hamiltonian\nJ, Di, Exchange-Odd DMI"]
     end
 
-    Z --> G[Atomic graph]
-    R --> G
-
-    subgraph L1[Layer 1: atomic]
-        G --> C1[Parity-aware equivariant core]
-        C1 --> GS[Ground scalar features]
-        GS --> ES[Short-range atom energies]
+    subgraph S2["Stage 2: Mechanical, Optical & Electronic Response"]
+        direction LR
+        R1["elastic_mechanics\n2D/3D Mandel Stiffness + PSD"]
+        R2["static_em\nDipole, Electronic & Ionic Alpha"]
+        R3["linear_optics_rpa\nIPA / Dyson RPA / Drude"]
+        R4["exciton_bse\nBSE Exciton Ladder"]
+        R5["nonlinear_shg\nRank-3 SHG + Kleinman + Bond"]
+        R6["band_hamiltonian\nReal-Space H(R), S(R) + SOC"]
     end
 
-    subgraph L2[Layer 2: domain]
-        C1 --> RH[Response heads]
-        RH --> Q[QEq / Ewald]
-        RH --> P[Polarization]
-        RH --> D4[D4]
-        RH --> WH[Electronic WALoss head]
+    subgraph S3["Stage 3: Coupled Lattice Dynamics"]
+        Q1["epc_socket\n3-Center Short + Polar Frohlich EPC"]
     end
 
-    subgraph L3[Layer 3: spin]
-        C1 --> SH[J / Di / DMI heads]
-        S --> SH
-    end
+    BS --> S1
+    AD --> S2
+    BS --> R6
+    S1 -.->|"Bounded FiLM Feedback\n(charge, potential, TR-even spin)"| L1
+    R6 -->|"Distillation / Liouville Baseline"| R3
+    R6 --> Q1
+    R2 -->|"Static response for polar coupling"| Q1
+    S1 -->|"ExactADSupercellEngine /\nCoupledForceConstants"| Q1
 
-    Q --> FC[FiLM condition]
-    SH --> FC
-    FC -. bounded feedback .-> C1
-
-    ES --> H[Energy assembly]
-    Q --> H
-    P --> H
-    D4 --> H
-    SH --> H
-    E --> H
-    H --> O[Energy and derivative observables]
-    WH --> WO[Fixed-basis orbital Hamiltonian]
+    S1 --> E["Single Unified Energy Ledger\n_hamiltonian_energy(E_tot)"]
+    E --> D["Exact Autograd Derivatives\nForces, 1D/2D/3D Stress, BEC, H_eff, Hessians"]
 ```
 
-## Layer 1 representation
+---
 
-### Graph geometry
+## 2. Core Data Structures and Backbone Components
 
-Edges use exact float64 cutoff membership during non-periodic KD-tree
-construction, so the accelerated neighbor search does not change the graph.
-Periodic graphs use ASE or the optional MACE neighborhood backend. An edge
-vector includes its lattice image shift:
+### 2.1 `PeriodicGeometry` (0D–3D Canonical Subspace Representation)
+
+Every graph in a mixed-dimensional batch is classified into rank $`d \in \{0, 1, 2, 3\}`$ (`molecule`, `wire`, `sheet`, `crystal`) directly from its `pbc` flags and non-degenerate lattice vectors. `PeriodicGeometry` provides:
+
+- Canonical orthogonal projectors $`\mathbf{P}_{\parallel}`$ (spanning periodic directions) and $`\mathbf{P}_{\perp} = \mathbf{I} - \mathbf{P}_{\parallel}`$ (out-of-plane / non-periodic directions).
+- Canonical conjugate measure $`M_d`$: $`1`$ (0D), wire length $`L`$ (1D), sheet area $`A`$ (2D), or cell volume $`V`$ (3D).
+- Strain-conjugate projection `.project_stress` and rank-2 subspace projection `.project_tensor`, guaranteeing exact vacuum-padding invariance for 2D sheets and 1D wires.
+
+### 2.2 `UniversalL1Potential`, `BackboneState`, and `EquivariantEdgeReadout`
+
+The single O(3)-equivariant interaction backbone builds explicit parity-separated irreducible tensor channels on every atom:
+
+| Field in `BackboneState` | Representation | Parity ($`\mathbf{r} \mapsto -\mathbf{r}`$) | Time Reversal ($`\mathbf{S} \mapsto -\mathbf{S}`$) |
+| --- | --- | --- | --- |
+| `s` | Scalar ($`L=0, +`$) | Even | Even |
+| `v` | Polar vector ($`L=1, -`$) | Odd | Even |
+| `a` | Axial vector ($`L=1, +`$) | Even | Even (geometric) |
+| `t2` | Traceless symmetric rank-2 ($`L=2, +`$) | Even | Even |
+| `t3` *(optional, `e3mu_use_l3`)* | Traceless symmetric rank-3 ($`L=3, -`$) | Odd | Even |
+
+Key backbone capabilities added in the unified kernel:
+
+- **Smooth $`C^2`$ radial cutoff (`cutoff_c2=True`)** and configurable RBF basis (`rbf_type`, `pes_moment_cutoff`).
+- **Continuous chemistry embeddings (`enable_continuous_chem`, `chem_max_z=96`)** with optional training-time alchemical augmentation (`chem_aug_prob`, `chem_aug_noise_std`, `chem_aug_mix_max`).
+- **Intensive charge conditioning (`condition_charge`)**: Injects $`Q_{\mathrm{tot}}/N`$ into initial scalar embeddings via a zero-initialized projection, preserving exact supercell extensivity and backwards compatibility with neutral checkpoints (see [MULTISOURCE_AND_CALIBRATION.md](MULTISOURCE_AND_CALIBRATION.md)).
+- **`EquivariantEdgeReadout`**: Extracts learnable last-layer parity-split bond features (`edge_s`, `edge_s_anti`, `edge_v`, `edge_v_sym`, `edge_a`, `edge_a_sym`, `edge_t2`, `edge_t2_sym`, `edge_t3`, `edge_t3_anti`) directly from the final node representation and reverse-edge topology (`edge_rev_index`), serving `BandHamiltonianSocket`, `ElectronPhononSocket`, `SpinHamiltonianSocket`, and `UniversalRank3Residue` in one pass.
+- **`EquivariantAdapter`**: Lightweight response bottleneck over `BackboneState` that mixes invariant scalar channels and outputs per-channel multiplicative tensor scales without duplicating message-passing layers.
+
+---
+
+## 3. Declarative Socket Registry v6 (`SocketRegistry` & `_SocketPlan`)
+
+All physical heads and solvers inherit from `PhysicsSocket` and register metadata via `SocketUISpec` (socket ID, stage, target observables, supported 0D–3D domains, prerequisite sockets, UI controls, and loss-weight bindings). `SocketRouter` automatically resolves each socket into one of three declarative states from dataset masks and configuration: `AUTO_ACTIVE`, `OPTIONAL_COMPAT`, or `UNAVAILABLE`.
+
+`_SocketPlan` compiles the dependency DAG into a pure-metadata execution order (retaining no parameters, devices, or autograd tapes) across three stages:
+
+| Stage | Socket ID | Class | Depends On | Primary Observables & Physics |
+| :---: | --- | --- | --- | --- |
+| 1 | `pes_core` | `PESCoreSocket` | — | Short-range PES energy, forces, 1D/2D/3D stresses, areal binding energy |
+| 1 | `electrostatics_qeq` | `ElectrostaticsQEqSocket` | `pes_core` | Helmert-projected QEq charges (`0D` open Gaussian, `1D` wire Ewald, `2D` Yeh–Berkowitz `ew3dc`, `3D` Ewald/PME) |
+| 1 | `polarization_deq` *(plan stage)* | Thole DEQ sublayer | `electrostatics_qeq` | Exact symmetric-solve Thole induced dipoles & polarization energy |
+| 1 | `d4_dispersion` | `D4DispersionSocket` | `polarization_deq` | Charge-dependent DFT-D4 dispersion (molecular `tad-dftd4` & periodic lattice D4) |
+| 1 | `spin_hamiltonian` | `SpinHamiltonianSocket` | `pes_core` | Heisenberg $`J_{ij}`$, traceless anisotropy $`\mathbf{D}_i`$, exchange-odd axial DMI, $`\mathbf{m}_i`$, $`\mathbf{H}_i^{\mathrm{eff}}`$ |
+| 2 | `elastic_mechanics` | `ElasticMechanicsSocket` | `pes_core` | 2D/3D Mandel stiffness (`stiffness_sheet`), Mandel PSD guard, Schur/Krylov/adjoint strain consistency |
+| 2 | `static_em` | `StaticEMSocket` | `pes_core`, (`band_hamiltonian`) | Zero-field dipole, electronic static $`\boldsymbol{\alpha}_\infty = \mathbf{L}\mathbf{L}^{\mathsf{T}}`$, ionic & relaxed polarizability, BEC |
+| 2 | `linear_optics_rpa` | `LinearOpticsRPASocket` | `pes_core`, `static_em` | `UnifiedElectronicPrior`, causal continuum poles, TRK budget, bare IPA, Dyson local-field RPA, Drude intraband |
+| 2 | `exciton_bse` | `ExcitonBSESocket` | `linear_optics_rpa` | Transverse-congruence BSE exciton ladder, rigid-scissors frames, exciton binding energy |
+| 2 | `nonlinear_shg` | `NonlinearSHGSocket` | `linear_optics_rpa` | Rank-3 parity-odd SHG, exact static Kleinman limit, exchange-odd bond polarizability, $`E^{\pm 2}`$ moments, SO(3) 5-sector loss |
+| 2 | `band_hamiltonian` | `BandHamiltonianSocket` | `pes_core` | Real-space $`H(\mathbf{R}), S(\mathbf{R})`$, SOC, Bloch bands, band distillation, Kubo–Greenwood / Aversa–Sipe / Liouville optics |
+| 3 | `epc_socket` | `ElectronPhononSocket` | `band_hamiltonian`, `static_em` | Three-centre short-range EPC + metal-gated polar Fröhlich coupling + `ExactADSupercellEngine` phonons |
+
+![A pair representation supplies electronic bands and supercell phonons that meet at a scattering vertex.](assets/proposal/quantum-band-epc-supercell.png)
+
+**Shared electronic states.** The same Bloch states determine the optical transitions and the electronic part of the scattering vertex. The normalized honeycomb example uses one reciprocal-space path for the electronic bands and phonon frequencies. The lower right sketch illustrates how mobile carriers screen the electric field of a polar vibration.
+
+---
+
+## 4. Single Energy Ledger and Derivative Interface
+
+All Stage-1 energy contributions combine in exactly one function, `_hamiltonian_energy`:
 
 ```math
-\mathbf r_{ij}=\mathbf R_j+\mathbf t_{ij}-\mathbf R_i.
+E_{\mathrm{tot}}
+= E_{\mathrm{PES}}
++ E_{\mathrm{QEq, local}}
++ E_{\mathrm{Coulomb/Ewald}}
++ E_{\mathrm{D4}}
++ E_{\mathrm{spin}}
++ E_{\mathrm{resp}},
 ```
 
-The radial envelope is
+guaranteeing that forces, 1D/2D/3D stresses, Born effective charges, piezoelectric tensors, magnetoelastic stresses, elastic stiffness Hessians, and dynamical matrices are exact derivatives of one conservative energy surface without double-counting field-charge work (`_permanent_field_energy`, `_induced_energy`).
 
-```math
-f_c(r)=\frac{1}{2}\left[\cos\left(\frac{\pi r}{r_c}\right)+1\right],
-\qquad 0\le r\lt r_c.
-```
+![The atomic representation supplies charge and spin calculations. Bounded feedback returns to the shared features, while forces, force constants and effective fields follow from one energy.](assets/proposal/mixed-granularity-charge-spin-film.png)
 
-Available radial bases are fixed Gaussian, trainable Gaussian, and spherical
-Bessel families.
+**Coupled contributions to a single energy.** The layer numbers identify the atomic, electric and magnetic contributions within the energy stage. The gold path returns charge, potential and spin information to the shared features through feature-wise linear modulation (FiLM). The model differentiates the total energy in position and spin coordinates to obtain forces, force constants and effective fields.
 
-### O(3) feature channels
+---
 
-| Channel | Dimension per hidden channel | Spatial character | Example source |
-| --- | ---: | --- | --- |
-| Scalar $`s`$ | 1 | $`0e`$ | element and invariant messages |
-| Polar vector $`v`$ | 3 | $`1o`$ | displacement direction |
-| Axial vector $`a`$ | 3 | $`1e`$ | cross product of polar vectors |
-| ST rank-2 $`T^{(2)}`$ | 5 | $`2e`$ | traceless part of $`\widehat r\otimes\widehat r`$ |
-| ST rank-3 $`T^{(3)}`$ | 7 | $`3o`$ | optional cubic directional basis |
+## 5. Dual-Backend Execution & Subsystem Composition
 
-The fixed $`L=2`$ basis is orthonormal in Cartesian tensor space. The $`L=3`$
-basis is built deterministically by symmetrizing cubic monomials, projecting
-out all traces, and applying Gram-Schmidt. A fixed basis avoids run-dependent
-representation rotations.
+`MixedGranularityE3GNN` executes natively in PyTorch (CPU / CUDA / MPS) and transparently binds to **`MLXEngine`** on Apple Silicon unified memory (Metal GPU FP32 + native CPU FP64) through `_MLXBridgeFunction` with verified forward and second-order gradient parity (see [MLX_BACKEND_AND_PARITY.md](MLX_BACKEND_AND_PARITY.md)).
 
-The O(3) block has separate channels for products such as
+![Kernel subsystem architecture breakdown and 11-socket 0D-3D / dual-backend coverage matrix](assets/generated/kernel-architecture-scale.png)
 
-```math
-v\cdot\widehat r\rightarrow 0e,
-\qquad
-v\times\widehat r\rightarrow 1e,
-\qquad
-a\times\widehat r\rightarrow 1o.
-```
+---
 
-Update gates receive only even invariants. This prevents a scalar gate from
-changing sign under inversion and corrupting the parity contract.
+## 6. Checkpoint Compatibility & Schema Versioning
 
-### Element representation
+The unified kernel maintains strict forward-compatible state-dict migration (`_load_from_state_dict`) across every versioned module:
 
-The default categorical path uses a learned embedding over the element table
-present in the dataset. Continuous chemistry replaces it with an MLP over
-normalized periodic-table descriptors:
-
-- group and period;
-- Pauling electronegativity;
-- atomic radius;
-- first ionization energy;
-- electron affinity;
-- valence-electron proxy; and
-- atomic mass.
-
-Optional descriptor noise and element mixing are training-only regularizers.
-They are disabled by default and never alter evaluation inputs.
-
-### Energy head
-
-The ground branch produces atom-wise learned corrections plus fitted atomic
-references,
-
-```math
-E_{\mathrm{short}}=\sum_i
-\left(E^{\mathrm{ref}}_{z_i}+f_E(s_i)\right).
-```
-
-References are fit with a weakly regularized least-squares solve so small
-multi-element subsets remain finite even when the composition matrix is rank
-deficient.
-
-## Response representation
-
-The response branch uses its own equivariant core. Its readouts are deliberately
-typed:
-
-- scalar features produce raw charge, electronegativity, hardness, isotropic
-  polarizability, and C6 scale;
-- polar features produce permanent atomic dipoles;
-- $`L=2`$ features produce the anisotropic polarizability tensor; and
-- axial features condition DMI in the spin layer.
-
-An optional `WavefunctionHamiltonianHead` pools shared Response scalar features
-per graph and predicts the lower-triangular degrees of freedom of a fixed
-$`K\times K`$ matrix. A fixed symmetric basis mirrors the off-diagonal entries,
-so `orbital_hamiltonian` is exactly real symmetric by construction. WALoss then
-uses reference eigenvectors only for the training-space basis transformation;
-the forward model does not run an eigensolver.
-
-This electronic auxiliary matrix is intentionally separate from
-`TimeReversalSpinHamiltonian`. The former represents a user-defined aligned
-orbital/Wannier subspace; the latter parameterizes $`J`$, single-ion anisotropy,
-and optional DMI for classical spins. Enabling WALoss never reinterprets spin
-labels as orbital labels.
-
-The branch separation permits base-only training, frozen-ground response
-training, and joint fine-tuning without conflating field-free energy with
-field-induced targets.
-
-## Mixed-granularity feedback
-
-FiLM is enabled only with parity-aware O(3). Before the first atomic pass, the
-condition is zero. Domain and spin predictions then produce
-
-```math
-c_i=\left[\tanh q_i,\tanh(\phi_i/10),\|S_i\|^2,
-\langle S_i\cdot S_j\rangle_{j\in\mathcal N(i)}\right].
-```
-
-Every core interaction has a learned linear map from $`c_i`$ to three hidden
-vectors: scalar scale, scalar bias, and tensor scale. Scales are bounded to
-$`\pm0.25`$ through `tanh`; tensor modulation is shared across polar, axial,
-$`L=2`$, and optional $`L=3`$ channels. A separate per-atom mechanism-activity
-mask multiplies all projected FiLM parameters, so an inactive graph receives an
-exact identity transform while active graphs retain the checkpoint's learned
-linear bias. The outer loop
-records graph-wise charge
-and magnetic-moment changes as `coupling_residual_electric` and
-`coupling_residual_spin`; their maximum is `coupling_residual` and can stop the
-loop before the configured maximum.
-
-During Response/Joint training, graph masks associate charge, dipole, BEC,
-polarization, dispersion, and magnetic labels with their physical mechanisms.
-Nonzero external field, net charge, and supplied spin state also activate the
-corresponding mechanism. A foundation graph with only L1 energy/force/stress
-labels takes a ground-only fast path, so sparse L2/L3 branches neither consume
-compute nor perturb that graph. Normal inference stays fully coupled unless the
-caller explicitly selects `ground_only`.
-
-## Energy and derivative order
-
-Energy components are evaluated before derivatives:
-
-```mermaid
-flowchart LR
-    A[Short energy] --> T[Total energy]
-    B[QEq local energy] --> T
-    C[Coulomb / PME energy] --> T
-    D[D4 energy] --> T
-    E[Spin energy] --> T
-    F[Field response energy] --> T
-    T --> G[-dE / dR]
-    T --> S["sym(dE / d strain) / V"]
-    T --> H[d dipole / dR]
-    T --> P["d dipole / (V d strain)"]
-    E --> I[-dE_spin / dS]
-    T --> M["stress(S) - stress(S_ref)"]
-```
-
-This order is essential. Adding a force correction after differentiation would
-break conservatism; differentiating the assembled energy includes every active
-physics term.
-
-## Output contract
-
-The complete model returns:
-
-- `energy`, `forces`, conservative `stress`, `stress_l1`, `stress_l2`,
-  `stress_l3`, `stress_dispersion`, and each named energy component;
-- `charges`, molecular and atomic dipoles;
-- molecular and atomic polarizability;
-- `c6`, `bec`, and the clamped-ion `piezoelectric` tensor;
-- pair `Jij`, atom-wise `Di`, pair `DMIij`, and graph summaries;
-- magnetic moments, effective spin field, and paired `magnetoelastic_stress`
-  when `reference_spins` are supplied; and
-- QEq, polarization, stability, mechanism-activity masks, and electric/spin
-  FiLM coupling diagnostics.
-
-Outputs exist even when a branch is inactive, but inactive outputs are zeros
-and do not become labels unless the corresponding HDF5 mask and loss weight are
-active.
-
-## Configuration dependencies
-
-```mermaid
-flowchart TD
-    PME[PME] --> QEQ[QEq]
-    D4[D4] --> QEQ
-    DMI[DMI] --> SPIN[Spin]
-    DMI --> O3["O(3) parity"]
-    L3[L=3] --> O3
-    FILM[FiLM] --> O3
-    FILM --> DOMAIN[At least one electric or spin domain]
-```
-
-The GUI applies these dependencies and then intersects them with dataset
-capability. A parameter is editable only when both the architecture and the
-selected labels make it meaningful.
-
-## Checkpoint boundary
-
-Native checkpoints store configuration, element table, atomic references, and
-state dictionaries in a weights-only-compatible dictionary. Full pickled model
-objects require an explicit unsafe legacy opt-in. The SevenNet-compatible
-TorchScript exporter represents the ground-state branch; it is not a full
-serialization of Layer-2 and Layer-3 solver behavior.
+- `UniversalOpticalKernel` (`_version = 12`), `UniversalRank3Residue` (`_version = 3` / `4` with `shg_bond_response`), `StaticEMSocket` (`_version = 2`), `BandHamiltonianSocket` (`_version = 6`), `ElectronPhononSocket` (`_version = 8`), and `GUI_CONFIG_VERSION = 6`.
+- Opt-in physics upgrades (`condition_charge`, `shg_bond_response`, `shg_virtual_moments`, `ipa_modal_screening`, `optical_sum_budget`, `linear/shg_normalize_multipoles`) initialize cleanly to identity/zero perturbations when loading earlier checkpoints, preserving exact backward reproducibility while allowing seamless warm-start upgrades.
+- Legacy fixed-dimension `WavefunctionHamiltonianHead` (`WALoss`) remains supported via `ModelConfig.legacy_wf_head=True` without colliding with `BandHamiltonianSocket`.

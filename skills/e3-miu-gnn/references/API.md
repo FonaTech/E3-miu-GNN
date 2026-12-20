@@ -30,7 +30,7 @@ Start with `energy` and `forces`. Add properties only when checkpoint inspection
 lists them as recommended:
 
 ```json
-"properties": ["energy", "forces", "dipole", "polarizability"]
+{"properties": ["energy", "forces", "dipole", "polarizability"]}
 ```
 
 Possible native names are `energy`, `forces`, `stress`, `stress_l1`,

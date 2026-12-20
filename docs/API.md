@@ -1,272 +1,177 @@
-# Public API Reference
+# API and Configuration Reference
 
-The `e3mu` package is the stable, headless entry point for using checkpoints
-created by `E3_miu_GNN.py`. It follows the same practical pattern as atomistic
-model packages such as SevenNet: load a checkpoint, attach an ASE calculator,
-or call a command-line interface that emits structured results.
+**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
 
-## Installation
+This reference documents the public Python configuration dataclasses, model interfaces, socket registry, execution engines, and CLI/GUI controls implemented in `E3_miu_GNN.py` (87,856-line release-candidate runtime kernel). All defaults below are extracted directly from the live source definitions.
 
-From a source checkout:
+---
 
-```bash
-python -m pip install -e .
-```
+## 1. `ModelConfig` Reference
 
-Install optional integrations only when needed:
+### 1.1 Shared O(3) Backbone, 0D–3D Mechanics & Charge Conditioning
 
-```bash
-python -m pip install -e '.[physics,phonon]'
-```
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `r_max` | `float` | `5.0` | Radial neighbor cutoff (Å) |
+| `num_radial_basis` | `int` | `8` | Number of radial basis functions (`rbf_type="gaussian"`) |
+| `num_interactions` | `int` | `2` | Number of O(3)-equivariant message-passing blocks in `UniversalL1Potential` |
+| `num_channels` | `int` | `64` | Channel width per irreducible representation (`s, v, a, t2, [t3]`) |
+| `dtype` | `str` | `"float32"` | Floating-point precision (`"float32"` or `"float64"`) |
+| `e3mu_use_parity` | `bool` | `True` | Explicit polar (`v`) vs axial (`a`) parity separation |
+| `e3mu_use_l3` | `bool` | `False` | Enables traceless symmetric rank-3 (`t3`) backbone channels |
+| `cutoff_c2` | `bool` | `True` | Smooth $`C^2`$ radial cutoff envelope |
+| `condition_charge` | `Optional[bool]` | `None` | Intensive $`Q/N`$ charge conditioning (`None` = auto-enable whenever training data contains $`|Q| > 10^{-6}`$) |
+| `energy_reference_offsets` | `Dict[str, Dict[str, float]]` | `{}` | Learned/configured per-source atomic energy shifts (`"__default_shift__"` fallback) |
+| `enable_continuous_chem` | `bool` | `False` | Continuous periodic-table embedding (`chem_max_z=96`, optional alchemical augmentation) |
+| `pes_moment_cutoff` | `Optional[float]` | `None` | Optional radial cutoff for short-range PES curvature moments |
+| `physics_revision` / `m2d_optics_revision` | `int` | `3` / `6` | Internal physics and optical schema revision tags |
 
-The existing `requirements.txt` remains the complete research environment.
+### 1.2 Stage-1 Electrostatics, Polarization, Dispersion, Spin & FiLM
 
-## Checkpoint Inspection
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `enable_qeq` | `bool` | `False` | Activates `ElectrostaticsQEqSocket` (Helmert-projected QEq) |
+| `enable_pme` | `bool` | `False` | Activates periodic Ewald/PME electrostatics (`qeq_gaussian_pme=True`, `qeq_pme_smearing=1.0`, `qeq_pme_lr_wavelength=0.8`) |
+| `qeq_ew3dc` | `bool` | `True` | Enables Yeh–Berkowitz 2D slab dipole correction for 2D sheets |
+| `qeq_gaussian_molecular` | `bool` | `True` | Uses softened Gaussian open Green's function for 0D molecules (`qeq_molecular_hardness_min=5.0`) |
+| `qeq_smearing` / `qeq_hardness_min` / `qeq_stability_floor` | `float` | `0.35` / `0.25` / `0.1` | Electrostatic kernel smearing and Cholesky positive-definiteness floors |
+| `periodic_charge_flow` / `periodic_charge_displacement` | `bool` | `True` / `False` | Periodic dipole and charge-flow boundary conventions |
+| `enable_deq` | `bool` | `False` | Activates Thole self-consistent induced polarization (`deq_max_iter=50`, `deq_tol=1e-6`, `deq_damping=0.5`, `deq_alpha_max=100.0`) |
+| `enable_d4` | `bool` | `False` | Activates `D4DispersionSocket` (`d4_functional="pbe"`, `d4_periodic_mode="auto"`) |
+| `enable_spin` / `enable_dmi` | `bool` | `False` / `False` | Activates `SpinHamiltonianSocket` (`spin_cutoff=5.0`, `dmi_exchange_odd=True`) |
+| `enable_film` | `bool` | `False` | Activates closed-loop bounded FiLM feedback (`coupling_iterations=2`, `coupling_tol=1e-5`, `film_zero_field=True`) |
+| `response_phantom_gradient` | `bool` | `True` | Equilibrium phantom-gradient mode for inner response loops |
 
-Always inspect an unfamiliar checkpoint before inference:
+### 1.3 Stage-2 Optical, Nonlinear Optical & Static Closure (`UniversalOpticalKernel`)
 
-```python
-from e3mu import inspect_checkpoint
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `optics_poles` | `int` | `16` | Number of log-progressive continuum poles in `ScaleInvariantPoleBank` |
+| `optics_enable_drude` | `bool` | `True` | Enables Drude intraband response gated by `p_metal` along periodic axes |
+| `polarizability_unit` | `str` | `"angstrom3"` | Base extensive polarizability unit before 0D–3D dimensional projection |
+| `independent_ipa` | `Optional[bool]` | `None` | Enables dual SOC vs scalar-IPA gap axis (`ipa_contrast`) |
+| `learn_ipa_response` | `bool` | `False` | Enables paired bare-IPA $`\to`$ Dyson local-field RPA screening (`_ipa_material_screen`) |
+| `ipa_modal_screening` | `bool` | `False` | **Opt-in**: Mode-resolved microscopic charge vertices ($`\mathbf{L}, \mathbf{M}`$) in Dyson screening |
+| `optical_sum_budget` | `bool` | `False` | **Opt-in**: All-electron TRK (f-sum) smooth $`L_8`$ oscillator envelope (`_oscillator_factor`) |
+| `linear_normalize_multipoles` | `bool` | `False` | **Opt-in**: `_optical_local_frame` multipole normalization in `UniversalRank2Residue` |
+| `shg_energy_reference` | `str` | `"ipa"` | SHG pole energy reference (`"ipa"` or `"bse"`) |
+| `shg_bond_response` | `bool` | `False` | **Opt-in**: Exchange-odd chemical-shell bond polarizability (`_shg_bond_response`, upgrades `UniversalRank3Residue` to v4) |
+| `shg_virtual_moments` | `bool` | `False` | **Opt-in**: Normalized $`E^{\pm 2}`$ virtual-state spectral moments in retarded SHG dispersion |
+| `shg_normalize_multipoles` | `bool` | `False` | **Opt-in**: `_optical_local_frame` multipole normalization in `UniversalRank3Residue` |
+| `static_em_closure_mode` / `ionic_closure` | `str` | `"legacy"` / `"legacy"` | Controls static electronic & ionic closure coupling (`ionic_soft_thz2=0.001`) |
+| `elastic_eval_mode` / `elastic_eval_ions` | `str` | `"head"` / `"clamped"` | Selects elastic head vs exact PES evaluation and clamped vs relaxed ions |
 
-manifest = inspect_checkpoint("model.pt")
-print(manifest["inference"]["recommended_mode"])
-print(manifest["inference"]["outputs"]["recommended"])
-```
+### 1.4 Stage-2/3 Quantum Band Hamiltonian, Microscopic Optics & EPC
 
-`inspect_checkpoint` returns an `e3mu-model-manifest-v1` object containing:
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `band_cutoff` | `Optional[float]` | `None` | Real-space cutoff for two-centre $`H(\mathbf{R}), S(\mathbf{R})`$ blocks |
+| `orbital_basis_spec` / `orbital_basis` | `Optional[str]` | `None` | Per-element angular-momentum basis definition |
+| `enable_soc` / `orthogonal_wannier` | `Optional[bool]` | `None` | Enables $`2\times 2`$ spinor SOC or orthogonal Wannier $`S=\mathbf{I}`$ mode |
+| `enable_band_optical_baseline` | `bool` | `False` | Activates `BandOpticalBaselineSolver` (Kubo–Greenwood / Aversa–Sipe) |
+| `optical_band_inline` | `bool` | `False` | Enables inline Löwdin band-to-optics bridge on `BackboneState` |
+| `optical_k_grid` / `optical_band_window_ev` / `optical_eta_ipa_ev` | `int` / `float` / `float` | `6` / `8.0` / `0.08` | Brillouin-zone mesh, energy window, and broadening for microscopic optics |
+| `optical_field_model` / `optical_mixing_rule` / `optical_pole_model` | `str` | `"legacy"` / `"additive"` / `"continuum"` | Selects microscopic local-field, baseline fusion, and pole formulation |
+| `epc_ad_mode` / `frohlich_metal_gate` | `Optional[str]` / `Optional[bool]` | `None` / `None` | EPC differentiation strategy and metallic Fröhlich screening gate |
+| `epc_ewald` / `epc_wire_radius` / `epc_lab_frame` | `Optional[float]` / `Optional[bool]` | `None` | Dimensional Fröhlich Ewald/wire regularization and frame convention |
+| `phonon_eval_mode` | `str` | `"short_polar"` | Phonon dynamical matrix assembly mode |
+| `enable_waloss` / `waloss_dim` / `legacy_wf_head` | `bool` / `int` / `Optional[bool]` | `False` / `0` / `None` | Legacy fixed-$`K`$ real-symmetric `WavefunctionHamiltonianHead` (`WALoss`) |
 
-- checkpoint format, schema version, SHA-256 digest, and size;
-- model class, complete configuration, element table, cutoff, and parameter count;
-- configured physics layers;
-- recommended inference mode and the reason for that choice;
-- potential, recommended, and unsupported outputs.
+---
 
-Safe state-dict checkpoints load with PyTorch `weights_only=True`. A trusted
-legacy pickled module requires the explicit `allow_unsafe_legacy=True` opt-in.
-The loader supports native mixed-granularity bundles, native dual-layer bundles,
-and reconstructable state-dict bundles; future configuration fields are ignored
-by older readers while known fields retain their typed values.
+## 2. `TrainConfig` Reference
 
-## ASE Calculator
+### 2.1 Execution Mode, Optimization & Data Streaming
 
-`E3MUCalculator` is the primary coupling surface:
-
-```python
-from ase.io import read
-from e3mu import E3MUCalculator
-
-atoms = read("POSCAR")
-atoms.calc = E3MUCalculator(
-    "model.pt",
-    device="auto",
-    model_mode="auto",
-    total_charge=0.0,
-    electric_field=(0.0, 0.0, 0.0),
-    spin_policy="auto",
-)
-
-energy_eV = atoms.get_potential_energy()
-forces_eV_per_A = atoms.get_forces()
-stress_eV_per_A3 = atoms.get_stress(voigt=True)  # fully periodic structures
-```
-
-Constructor parameters:
-
-| Parameter | Values | Meaning |
+| Field | Default | Description |
 | --- | --- | --- |
-| `device` | `auto`, `cpu`, `mps`, `cuda` | Runtime backend. `auto` selects CUDA, then MPS, then CPU. |
-| `model_mode` | `auto`, `ground_only`, `full_coupled` | Hamiltonian surface. `auto` follows checkpoint training metadata. |
-| `total_charge` | finite float | Structure charge in elementary-charge units. |
-| `electric_field` | three finite floats | External field in V/Angstrom. |
-| `spin_policy` | `auto`, `off`, `required` | Read `e3mu_spins`, `spins`, or ASE initial magnetic moments. |
-| `compile_inference` | boolean | Optional PyTorch compile path. It is disabled on MPS because Metal compilation can abort the process. |
-| `allow_unsafe_legacy` | boolean | Permit pickle loading only for a trusted local legacy checkpoint. |
+| `mode` / `training_stage` | required / `None` | Training mode (`"base"`, `"response"`, `"joint"`, `"full_chain"`, `"pretrain"`) |
+| `device` | `"auto"` | Backend selector (`"auto"`, `"mlx"`, `"mps"`, `"cuda"`, `"cpu"`) |
+| `epochs` / `batch_size` / `lr` / `weight_decay` / `ema_decay` | `50` / `4` / `1e-3` / `1e-4` / `0.98` | Core AdamW + EMA optimization hyperparameters |
+| `lr_ground` / `lr_response` / `joint_lr_ground_scale` | `None` / `None` / `0.1` | Per-branch learning rates during Joint fine-tuning |
+| `lr_scheduler` / `warmup_freeze_epochs` | `"flat"` / `0` | Learning-rate schedule and initial ground-freeze warmup |
+| `stream_hdf5` / `cache_neighbor_graphs` / `subset_fraction` | `True` / `True` / `1.0` | Streaming HDF5 loader, shift-dictionary graph cache, and stratified subsampling |
+| `active_sockets` / `auto_quantum_sockets` | `()` / `None` | Explicit socket overrides or automatic dataset-driven quantum socket activation |
+| `grad_clip_norm` / `nonfinite_recovery_attempts` / `skip_bad_samples` | `100.0` / `3` / `True` | Gradient clipping, automatic step rollback, and malformed-row protection |
 
-The calculator provides conservative energy, forces, and three-dimensional
-Cauchy stress. Stress is computed as the symmetric homogeneous cell-strain
-derivative of the same total energy, divided by the undeformed volume. The ASE
-Voigt order is `xx, yy, zz, yz, xz, xy`, the unit is eV/Angstrom^3, and positive
-values are tensile. Stress requires periodicity in all three directions and a
-finite, nonsingular cell.
+### 2.2 Multi-Source Alignment, Balancing & Calibration (P0–P3 Contract)
 
-The output is technically available for every native checkpoint, but the
-manifest recommends it only when training metadata records `w_stress > 0`.
-Variable-cell relaxation is scientifically appropriate only after stress and
-elastic response have passed a target-domain held-out validation; a finite
-stress from an older energy/force-only checkpoint is not evidence of accuracy.
+| Field | Default | Description |
+| --- | --- | --- |
+| `fit_energy_reference_offsets` | `True` | Fits hierarchical empirical-Bayes per-source atomic energy offsets with `"__default_shift__"` fallback |
+| `balance_force_stress_batches` | `True` | Ensures force/stress-labelled structures appear evenly across mixed-label batches |
+| `stratify_force_weights` | `None` | Decouples per-sample force-strata reweighting from batch balancing |
+| `gap_threshold_mode` / `gap_fixed_threshold` | `"calibrated"` / `0.5` | Zero-leakage train-split Youden-$`J`$ threshold calibration vs fixed threshold |
+| `polarizability_asinh_scales` | `None` | Rank-resolved `asinh` scales (`static`/`ionic`/`relaxed` × `0D–3D`; default 2D ionic scale `5.0`) |
+| `label_aware_coupling` | `True` | Masks inactive Stage-1 mechanisms per graph during mixed-label training |
+| `joint_pes_anchor_multiplier` | `2.5` | Stabilizes conservative PES retention during multi-task Joint fine-tuning |
 
-`stress_l1`, `stress_l2`, `stress_l3`, and `stress_dispersion` return full
-3x3 tensors whose sum equals total stress. `piezoelectric` returns a 3x3x3
-tensor in C/m$^2$. `magnetoelastic_stress` requires target spins plus an
-`Atoms` array named `e3mu_reference_spins` or `reference_spins`; it returns the
-full target-minus-reference stress tensor in eV/Angstrom$^3$.
+### 2.3 Supervision Weights
 
-## Prediction API
+- **Mechanics & PES**: `w_energy=1.0`, `w_forces=25.0`, `w_stress=0.0`, `w_stress_sheet=0.0`, `w_stress_wire=0.0`, `w_stiffness_sheet=0.0`, `w_binding_energy_areal=0.0`, `w_piezoelectric=0.0`, `w_magnetoelastic=0.0`, `force_loss="huber"` (`force_huber_delta=0.05`), `stress_loss="huber"`.
+- **Electrostatics, Polarization, Dispersion & Spin**: `w_dipole`, `w_polarizability`, `w_charges`, `w_atomic_dipoles`, `w_atomic_polarizability`, `w_c6`, `w_bec`, `w_bec_sum_rule`, `w_magnetic_moments`, `w_effective_field`, `w_j`, `w_di`, `w_dmi`, `w_coupling_consistency`.
+- **Optical & Electronic Prior**: `w_ipa=0.0`, `w_rpa=0.0`, `w_bse=0.0`, `w_shg=0.0`, `w_alpha_static=0.0`, `w_ionic_dielectric=0.0`, `w_ionic_anchor=0.1`, `w_relaxed_dielectric=0.0`, `w_exciton_binding=0.0`, `w_gap_pos=0.6`, `w_zero_gap=0.8`, `w_optical_onset_consistency=0.2`, `shg_irrep_loss=False`, `enable_optical_phys_window=False`, `optical_sample_loss_cap=20.0`, `w_optical_ipa_pretrain=0.0`.
+- **Elastic Consistency & Harmonic Curvature**: `w_elastic_consistency=0.05` (`elastic_consistency_interval=32`, `elastic_ion_mode="auto"`, `elastic_cg_max_iter=16`), `w_dynamical_matrix=0.0`, `w_phonon_trace=0.0`.
+- **Quantum Band & EPC**: `w_band_hamiltonian`, `w_band_distillation`, `w_epc`, `w_epc_gamma`, `enable_band_optical_grad=False`, `detach_l1_from_band_optics=True`.
 
-Use `predict` with an ASE `Atoms` object:
+---
+
+## 3. Core Programmatic Interfaces
+
+### 3.1 Model Forward & Socket Control
 
 ```python
-from e3mu import predict
+from E3_miu_GNN import (
+    AtomicData, AtomicNumberTable, Configuration,
+    MixedGranularityE3GNN, ModelConfig, MLXEngine, _TGBatch,
+)
 
-result = predict(
-    "model.pt",
-    atoms,
-    properties=("energy", "forces", "stress", "dipole", "polarizability"),
+cfg = ModelConfig(
+    num_channels=64,
+    num_interactions=2,
+    enable_qeq=True,
+    qeq_ew3dc=True,
+    condition_charge=True,
+    optics_poles=16,
+    optical_sum_budget=True,
+    shg_bond_response=True,
+    shg_virtual_moments=True,
+)
+model = MixedGranularityE3GNN(
+    z_table=AtomicNumberTable([14, 16]),
+    atomic_energies_1d=[0.0, 0.0],
+    cfg=cfg,
+)
+model.set_active_sockets((
+    "pes_core", "electrostatics_qeq", "elastic_mechanics",
+    "static_em", "linear_optics_rpa", "exciton_bse", "nonlinear_shg",
+))
+
+out = model(
+    batch,
+    training=False,
+    compute_forces=True,
+    compute_stress=True,
+    optics_grids={"rpa": w_rpa, "bse": w_bse, "shg": w_shg},
 )
 ```
 
-Use `predict_file` for any ASE-readable structure file:
+### 3.2 Native MLX Execution (Apple Silicon)
 
 ```python
-from e3mu import predict_file
-
-result = predict_file("model.pt", "structures.extxyz", index=":")
-```
-
-A single structure returns `e3mu-prediction-v1`. Multiple structures return
-`e3mu-prediction-batch-v1`. Arrays are converted to ordinary JSON arrays, and
-NaN or infinity causes an error instead of invalid JSON.
-
-Supported result names include:
-
-- native conservative derivatives: `energy`, `forces`, periodic `stress`, and
-  `stress_l1`, `stress_l2`, `stress_l3`, `stress_dispersion`;
-- response branch: `dipole`, `polarizability`, `bec`, `piezoelectric`;
-- enabled domain layers: `charges`, `atomic_dipoles`,
-  `atomic_polarizability`, `c6`;
-- enabled spin layer: `Jij`, `Di`, `DMIij`, `magnetic_moments`,
-  `effective_field`, and paired `magnetoelastic_stress`;
-- optional electronic WALoss head: `orbital_hamiltonian`, a real-symmetric
-  `(K, K)` matrix in the checkpoint's fixed aligned orbital/Wannier basis.
-
-The manifest's `recommended` list is authoritative for scientific use. A base
-checkpoint may contain initialized response modules without having trained
-them; those outputs remain technically computable but are not recommended.
-
-`orbital_hamiltonian` is exposed only by a checkpoint with
-`enable_waloss=True` in `full_coupled` mode. Inspection recommends it only when
-training metadata records `w_waloss > 0`. It is an electronic auxiliary matrix,
-not the `Jij`/`Di`/`DMIij` spin Hamiltonian. Its unit is eV; the basis definition,
-orbital order, energy zero, spin channel, and any k-point convention belong to
-the checkpoint's data/model card.
-
-## WALoss Primitive
-
-The same differentiable loss used by training is public for custom workflows:
-
-```python
-from e3mu import wavefunction_alignment_loss
-
-terms = wavefunction_alignment_loss(
-    predicted_hamiltonian,
-    reference_hamiltonian,
-    reference_eigenvectors,  # eigenvectors are columns
-    diagonal_weight=1.0,
-    off_diagonal_weight=1.0,
-    sample_weight=mask,
-)
-loss = terms["loss"]
-```
-
-The returned mapping includes total, diagonal, and off-diagonal losses and MAE
-components, aligned prediction/reference tensors, and the effective sample
-weight. Reference validation checks Hermiticity, orthonormality, and that the
-provided basis diagonalizes the reference Hamiltonian. Training uses the same
-operation after validating canonical input once, but deliberately applies no
-eigensolver to the prediction graph.
-
-This primitive can be used with a separately prepared compatible dataset. The
-current Neo Tiny, Small, Standard, SE, Large, Plus, and Max files do not contain
-the paired orbital arrays and therefore cannot supply this API's training
-targets.
-
-## Fixed-Cell Relaxation
-
-```python
-from e3mu import relax
-
-report = relax(
-    "model.pt",
-    atoms,
-    optimizer="FIRE",
-    fmax=0.05,
-    steps=200,
-    trajectory="relax.traj",
-    output_structure="relaxed.extxyz",
+engine = MLXEngine(model)
+out_mlx = engine.forward(
+    model,
+    batch,
+    training=False,
+    compute_forces=True,
+    optics_grids={"rpa": w_rpa, "shg": w_shg},
 )
 ```
 
-`relax` optimizes positions at a fixed cell with FIRE or BFGS. The result records
-convergence, final energy, maximum force, final geometry, and calculator
-metadata. For cell optimization, use the ASE calculator directly with an ASE
-cell filter and only a checkpoint whose manifest recommends stress; the public
-`relax` helper intentionally remains fixed-cell.
+### 3.3 Quantum Window & Supercell Phonon Engines
 
-## Dataset Evaluation
-
-```python
-from e3mu import evaluate
-
-metrics = evaluate(
-    "model.pt",
-    "neo_standard_l1_l2_l3.h5",
-    split="test",
-    batch_size=4,
-    device="auto",
-)
-```
-
-This calls the canonical mask-aware evaluator in `E3_miu_GNN.py`. HDF5 inputs
-retain their streaming behavior.
-
-## Phonon Workflow
-
-```python
-from e3mu import run_phonon
-
-result = run_phonon(
-    "model.pt",
-    "POSCAR",
-    device="auto",
-    model_mode="auto",
-    supercell_matrix=[[2, 0, 0], [0, 2, 0], [0, 0, 2]],
-    dos_mesh=(10, 10, 10),
-    thermal_temperatures_K=None,
-)
-```
-
-This is a lazy bridge to the verified finite-displacement implementation in
-`Verify_Program_Phonon.py`. The phonon workflow and direct ASE use share the
-same public calculator.
-
-## SevenNet-Compatible Export
-
-```python
-from e3mu import export_sevennet
-
-report = export_sevennet("model.pt")
-```
-
-The export is intentionally scoped to Layer-1 ground energy and forces. It is
-useful for SevenNet-style TorchScript consumers, but it does not serialize QEq,
-PME, DEQ polarization, D4, spin, FiLM feedback, response tensors, or stress.
-The export report states this scope explicitly.
-
-## Task API
-
-`execute_task` accepts the same `e3mu-task-v1` mapping used by LLM and workflow
-scripts:
-
-```python
-from e3mu import execute_task
-
-result = execute_task({
-    "schema": "e3mu-task-v1",
-    "action": "predict",
-    "checkpoint": "model.pt",
-    "structure": "POSCAR",
-    "options": {"device": "cpu", "properties": ["energy", "forces"]},
-})
-```
-
-Schemas are stored in [`coupling/`](../coupling/README.md).
+- `ExactADSupercellEngine(model, config)` — Image-resolved short-range Hessian-vector products (`.dynamical_matvec`), thick-restart block Lanczos (`.partial_modes`, `.stability_probe`), and two-JVP Bloch orbital/Pulay derivatives (`.compute_bloch_gS_jvp`).
+- `CoupledForceConstants(model, config)` — Complete total-energy Hessian including constrained QEq response (`.dynamical_matrix(q, direction=...)` with LO–TO splitting and `.elasticity()`).
+- `QuantumWindowEngine(model, config)` — Memory-bounded k-tiled `.bands()`, neutral `.fermi_level()`, and amortized `.phonons()` sharing native block actions across PyTorch and MLX.
+- `run_physics_self_tests(seed=7)` — Runs the deterministic Float64 invariance, conservation, and finite-difference verification suite.

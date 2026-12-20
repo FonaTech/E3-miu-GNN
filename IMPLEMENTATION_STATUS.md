@@ -1,185 +1,68 @@
-# Mixed-Granularity E(3)-mu-GNN Implementation Status
+# Implementation Status
 
-Status date: 2026-07-27
+**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
 
-This page is a concise boundary between implemented software, verified
-behavior, and remaining scientific validation. The complete manuscript is in
-[`docs/PAPER.md`](docs/PAPER.md).
+**Last updated:** December 2026
 
-## Current implementation
+**Authoritative implementation:** `E3_miu_GNN.py` (87,856-line Socket-v6 runtime kernel + 19,403-line standalone regression suite `tests/test_kernel_regression.py`)
 
-All executable project logic is merged into
-`E3_miu_GNN.py`. The default GUI command launches PyQt6;
-`gui-tk` retains the legacy Tk interface.
+This page records the exact verification state of every subsystem in `E3-miu-GNN`, separating **structurally proven and deterministically verified capabilities** from **empirical multi-material predictive accuracy** that depends on large-scale training campaigns.
 
-| Layer | Implemented components | Available outputs |
-| --- | --- | --- |
-| Layer 1: local atomic | parity-aware O(3) scalar, polar, axial, $L=2$, optional $L=3$ message passing; continuous chemistry; conservative energy | short-range energy, total energy, forces |
-| Layer 2: electric/domain | constrained differentiable QEq; periodic Ewald/PME; exact Thole-damped polarization equilibrium; molecular D4 | charges, electrostatic potential, dipoles, polarizabilities, C6, BEC, named energies and residuals |
-| Layer 3: spin | time-reversal-even Heisenberg exchange, traceless single-ion anisotropy, optional axial DMI | $J_{ij}$, $D_i$, DMI, spin energy, magnetic moments, effective spin field |
-| Auxiliary electronic | fixed-dimension real-symmetric Hamiltonian head and reference-eigenspace WALoss | aligned orbital Hamiltonian, diagonal/off-diagonal loss and MAE diagnostics |
-| Cross-granularity coupling | bounded FiLM from charge, potential, and spin invariants to local equivariant features | coupling residual and refined energy/response outputs |
+---
 
-The active Hamiltonian is
+## 1. Socket Registry v6 Capability Matrix
 
-```math
-E_{\mathrm{tot}}=
-E_{\mathrm{short}}+E_{\mathrm{QEq}}+E_{\mathrm{PME}}
-+E_{\mathrm{D4}}+E_{\mathrm{spin}}+E_{\mathrm{resp}}.
-```
+| Stage | Socket / Subsystem | Status | Deterministic Verification | Empirical Calibration Status |
+| :---: | --- | --- | --- | --- |
+| Core | `UniversalL1Potential` + `BackboneState` + `EquivariantEdgeReadout` + `EquivariantAdapter` | Implemented & verified | O(3) rotation error $`0`$–$`4.4\times 10^{-16}`$; parity reflection exact $`0`$; 2×2 supercell $`Q\neq 0`$ error exact $`0`$ | Short smoke baselines + active multi-source campaigns |
+| 1 | `pes_core` (`PESCoreSocket`, 0D–3D stresses, areal binding, `condition_charge`) | Implemented & verified | Force FD exact $`0`$; 2D sheet stress FD $`6.1\times 10^{-12}\;\mathrm{N/m}`$; smooth `asinh(x/50)` binding loss | Production pretraining in progress |
+| 1 | `electrostatics_qeq` (0D Gaussian, 1D wire, 2D `ew3dc`, 3D Ewald/PME) | Implemented & verified | Charge conservation exact $`0`$; QEq stationarity residual $`1.2\times 10^{-13}`$ | Functional baselines; full hardness calibration ongoing |
+| 1 | `polarization_deq` (Thole symmetric-solve induced dipoles) | Implemented & verified | Exact equilibrium derivative & PSD stability shift | Functional baselines on molecular/bulk dipoles |
+| 1 | `d4_dispersion` (molecular `tad-dftd4` & periodic lattice D4) | Implemented & verified | Shares QEq charges; periodic lattice D4 & MLX bridge verified | Functional verification complete |
+| 1 | `spin_hamiltonian` ($`J_{ij}, \mathbf{D}_i`$, exchange-odd DMI) + FiLM coupling | Implemented & verified | Time-reversal spin energy & $`\mathbf{H}^{\mathrm{eff}}`$ error exact $`0`$ | Direct $`J, D_i`$, DMI labels absent in portable Neo tiers |
+| 2 | `elastic_mechanics` (2D/3D Mandel stiffness + PSD guard + Schur/Krylov strain consistency) | Implemented & verified | 75/75 strain-consistency checks PASS; Mandel PSD eigenvalues strictly $`> 0`$ (`7.91–9.43 N/m` across distorted sheets); vacuum spread $`0`$ | Active 2D stiffness training campaigns |
+| 2 | `static_em` (zero-field dipole, electronic $`\mathbf{L}\mathbf{L}^{\mathsf{T}}`$, ionic & relaxed $`\boldsymbol{\alpha}`$) | Implemented & verified | Static-optical $`\omega \to 0`$ closure error $`3.5\times 10^{-18}`$ (14/14 checks PASS); 2D vacuum spread exact $`0`$ | Active 2D/3D polarizability training |
+| 2 | `linear_optics_rpa` (`UniversalOpticalKernel` v12: prior, causal poles, TRK budget, bare IPA, Dyson RPA, Drude) | Implemented & verified | 115/115 FP64 & 102/102 FP32 optical self-checks PASS; exact sub-gap transparency & Loewner bound $`\mathbf{A}_{\mathrm{scr}}(0)\preceq \mathbf{A}(0)`$ | Active 2D optical training campaigns (`Mixed2DArchive`) |
+| 2 | `exciton_bse` (transverse congruence, dynamic BSE grid, rigid-scissors frames) | Implemented & verified | PSD residue congruence & binding-energy anchor verified | Active 2D excitonic training campaigns |
+| 2 | `nonlinear_shg` (`UniversalRank3Residue`, exchange-odd bond polarizability, $`E^{\pm 2}`$ moments, SO(3) 5-sector basis) | Implemented & verified | 12/12 SHG bond checks PASS; centrosymmetric SHG $`2.7\times 10^{-24}`$ (1T monolayer $`3.3\times 10^{-18}`$ vs 2H $`5.3\times 10^{-3}`$); static Kleinman $`8.5\times 10^{-22}`$; Parseval error $`8.7\times 10^{-19}`$ | Active 2D SHG training campaigns |
+| 2 | `band_hamiltonian` + `BandOpticalBaselineSolver` + `CollectiveOpticalResidues` | Implemented & verified | Real-space Hermiticity, O(3) orbital block covariance, covariant velocities, Kubo–Greenwood/Aversa–Sipe & Liouville checks verified | No aligned $`H(\mathbf{R}), S(\mathbf{R})`$ labels in portable Neo tiers yet |
+| 3 | `epc_socket` + `ExactADSupercellEngine` + `CoupledForceConstants` + `QuantumWindowEngine` | Implemented & verified | Two-JVP Pulay overlap derivatives, block Lanczos signed phonon modes, LO–TO splitting, metal-gated Fröhlich verified | Dedicated EPC dataset benchmarks pending |
+| Engine | Apple Silicon `MLXEngine` (Metal GPU FP32 + CPU FP64, `_MLXBridgeFunction`) | Implemented & verified | FP64 forward/grad parity $`5.5\times 10^{-16}`$–$`3.7\times 10^{-12}`$; FP32 Metal parity $`2.5\times 10^{-7}`$–$`2.3\times 10^{-3}`$ (`MLX_ENABLE_TF32=0`) | Two FP32 results exceed the plotted target |
+| Trainer | Multi-source 0D–3D P0–P3 calibration contract | Implemented & verified | Hierarchical offset alignment (`__default_shift__` reduces unseen-element error from $`1.13`$ to $`0.0013\;\mathrm{eV/atom}`$); zero-leakage train-calibrated $`\tau^*`$; single-class `w_zero_gap` circuit breaker | Default-on across HDF5, Composite, Mixed2D, extXYZ, `.traj`, Parquet |
 
-Forces, stress, BEC, and spin effective fields are derivatives of the assembled
-energy, not post-processing corrections. The auxiliary electronic Hamiltonian
-does not enter this energy and is separate from the Layer-3 spin Hamiltonian.
+---
 
-## Training and GUI
+## 2. Verification of the release kernel
 
-- Base, response, and joint modes share one `TrainConfig` and trainer.
-- Mask-aware task weights cover the observable families plus optional paired
-  WALoss Hamiltonian/eigenvector supervision.
-- PyQt6 architecture switches are filtered by HDF5 masks, periodicity, and
-  physical dependencies.
-- Disabled controls retain explanatory hover documentation without exposing
-  irrelevant editable fields.
-- Physics solver parameters and Auto Research dimensions follow the selected
-  architecture.
-- Auto Research runs a baseline plus random/surrogate-guided trials on one
-  deterministic subset and split; `Apply Best` is explicit and invalidated by
-  dataset changes.
-- The live pane displays regression, MAE, solver-residual, and memory views.
-- Epoch artifacts include safe checkpoints, plots, and JSON histories.
+The [figure generator](docs/assets/scripts/generate_kernel_figures.py) records the residuals and backend comparisons in [figure_provenance.json](docs/assets/generated/figure_provenance.json).
 
-## Numerical stability and memory
+![Deterministic Float64 physics checks and PyTorch vs MLX Metal GPU parity](docs/assets/generated/physics-self-tests.png)
 
-- Apple MPS QEq uses an analytic Helmert neutral basis and reduced Cholesky
-  solve, avoiding unsupported QR and unreliable indefinite KKT backward.
-- Its smallest-curvature diagnostic is evaluated on CPU float64 with a
-  differentiable on-device Rayleigh quotient and a Gershgorin fallback.
-- `tad-dftd4` runs as a differentiable CPU sublayer when the main model is on
-  MPS because its reference data require float64.
-- Global gradient clipping uses a scale-normalized norm to prevent float32
-  reduction overflow.
-- Non-finite outputs, losses, and gradients stop training with structure and
-  parameter diagnostics; no unvalidated epoch-0 checkpoint is saved.
-- Edge-balanced MPS batches constrain higher-order force/BEC graph size.
-- Parsed data, autograd references, optimizer gradients, plots, and reclaimable
-  MPS cache blocks are released explicitly.
-- A measured five-epoch MPS run grew RSS by 16.3 MiB from epoch 1 to 5; active
-  MPS memory remained near 30.8 MiB after cleanup and no sustained-growth
-  warning fired.
+### Key Measured Float64 Invariants (`seed = 7`)
 
-## Neo data status
+- **O(3) spatial equivariance**: energy `0`, force `8.67e-19`, dipole `2.17e-19`, polarizability `4.44e-16`, reflection (all tensors) `0`.
+- **Time reversal & electrostatics**: spin energy & $`\mathbf{H}^{\mathrm{eff}}`$ `0`, QEq charge conservation `0`, QEq stationarity residual `1.17e-13`.
+- **Conservative derivatives & extensivity**: force FD `1.31e-11`, 2D sheet stress FD `6.13e-12 N/m`, $`2\times 2`$ charged supercell ($`Q \neq 0`$) `0` (and `1.11e-16 eV` across $`Q \in [-2, +3]`$ with seeded `charge_head`).
+- **Optical & nonlinear closures**: centrosymmetric SHG `2.69e-24`, static Kleinman ($`\omega \to 0`$) `8.47e-22`, static-optical $`\omega \to 0`$ closure `3.47e-18`, SO(3) 5-sector Parseval identity `8.67e-19`.
 
-Canonical `e3mu-hdf5-v1` files store packed geometry, explicit target masks,
-source/method/system/group metadata, fixed group-safe splits, units, and
-provenance. Composite `e3mu-composite-hdf5-v1` files embed a complete canonical
-response payload and add packed OMat24 foundation arrays, exact selection
-provenance, and atomic-reference statistics. Tiny and Small are deterministic
-nested subsets of Standard; Large is built under a separate trajectory-rich
-policy.
+### Key PyTorch vs Apple Silicon MLX Parity (Apple M5 Max, `MLX_ENABLE_TF32=0`)
 
-| Tier | Schema | Embedded response | OMat24 foundation | Total structures | Total atoms | Size |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Tiny | canonical | 5,780 | 0 | 5,780 | 394,755 | 20.011 MiB |
-| Small | canonical | 16,703 | 0 | 16,703 | 1,069,318 | 51.218 MiB |
-| Standard | canonical | 46,414 | 0 | 46,414 | 2,316,736 | 0.120772 GiB |
-| SE | composite | Standard: 46,414 | 559,279 | 605,693 | 12,767,209 | 0.690297 GiB |
-| Large | canonical | 613,267 | 0 | 613,267 | 17,760,024 | 1.219244 GiB |
-| Plus | composite | Large: 613,267 | 25,206,004 | 25,819,271 | 488,227,614 | 38.237181 GiB |
-| Max | composite | Large: 613,267 | 100,670,282 | 101,283,549 | 1,899,323,661 | 128.559024 GiB |
+| Test Suite | FP64 Forward Rel. Err | FP64 VJP Grad Rel. Err | FP32 Metal Forward Rel. Err | FP32 Metal VJP Grad Rel. Err |
+| --- | ---: | ---: | ---: | ---: |
+| Base PES (2D sheet) | `2.45e-15` | `8.86e-16` | `9.40e-07` | `4.88e-07` |
+| Joint QEq + Spin + FiLM | `4.52e-15` | `3.72e-12` | `2.51e-06` | `2.34e-03` |
+| Charge-Conditioned PES ($`Q\neq 0`$) | `2.24e-14` | `5.45e-16` | `1.03e-05` | `2.51e-07` |
+| Optics RPA + SHG + TRK | `7.78e-13` | `2.26e-15` | `3.68e-04` | `1.63e-06` |
 
-The portable tiers contain Layer-1 labels, electric-response labels, spins,
-magnetic moments, and 100 effective spin-field records. They do **not** contain
-active direct $J$, $D_i$, or DMI aggregate labels. The Layer-3 architecture is
-functionally and symmetry validated, but paper-grade magnetic calibration
-still requires compatible collected calculations.
+Two single-precision (FP32) measurements exceed the common reference line of `1e-4` in the figure. The relative errors reach `2.34e-03` for the joint charge and spin gradient with FiLM and `3.68e-04` for the optical forward pass. The regression suite evaluates each observable against the tolerance defined for that calculation.
 
-The schema and trainer support optional paired `orbital_hamiltonian` and
-`orbital_eigenvectors` labels for WALoss. All seven current tiers omit those
-arrays and the optional `wavefunction_dim` attribute. Existing targets and old
-checkpoints remain supported, but no released Neo file currently supervises
-the electronic Hamiltonian head.
+---
 
-Absolute energies from unrelated electronic-structure methods are masked from
-the shared aggregate energy objective. Missing labels are never fabricated.
+## 3. Open Scientific & Data Boundaries
 
-## Verified behavior
+The following boundaries remain explicitly open and must not be overstated as solved:
 
-At the time of this status update:
-
-- The regression suite covers physical invariants, dataset contracts, training,
-  GUI behavior, and checkpoint compatibility.
-- Conservative-force finite-difference error: $8.15\times10^{-12}$
-  eV/angstrom.
-- QEq stationarity residual: $9.39\times10^{-12}$.
-- Rotation, reflection, and simultaneous spin-reversal errors are at numerical
-  precision.
-- Periodic PME agrees with a direct `torch-pme` Ewald reference to numerical
-  precision.
-- D4 energy and C6 agree with the official `dftd4` H2 reference.
-- QEq, PME, polarization, D4, FiLM, and Layer-3 supervised paths retain
-  gradients in focused tests.
-- WALoss tests cover reference-basis invariance, separate diagonal/off-diagonal
-  normalization, differentiability without a predicted eigensolver, paired
-  masks, checkpoint warm starts, and separation from the spin Hamiltonian.
-- HDF5 masks, group splits, checkpoint round trips, GUI capability filtering,
-  Auto Research write-back, and VASP magnetic mapping are regression-tested.
-
-Short held-out functional baselines are:
-
-| Dataset | Result |
-| --- | --- |
-| QM7-X | energy 1.907 eV/system; dipole 0.1313 e angstrom/component; polarizability 0.7217 angstrom3/component; charge 0.0949 e/atom |
-| BEC | 0.2156 e/component over four validation cells |
-| SCFNN | dipole 2.435 e angstrom/component versus zero baseline 2.972 |
-
-These short experiments verify data flow and optimization. They are not
-production-accuracy claims. In particular, the short QM7-X QEq model required
-a mean test stability shift of 14.39 eV, indicating incomplete hardness
-calibration.
-
-## Publication status
-
-- Original code and project documentation: E3-miu-GNN Research and
-  Non-Commercial License v1.0; source-available, not GPL or OSI open source.
-  Attribution: Yufeng Zhan and Guohua Hu. Earlier valid MIT grants remain valid.
-- GUI dependency licensing: GPL-covered combinations with PyQt6 cannot carry
-  the project's non-commercial restriction; resolve permissions or replace
-  incompatible components before distributing such a combination.
-- Root README, manuscript, technical sections, contribution guide, citation
-  metadata, notice, figures, and formula audit: prepared.
-- Local snapshot: contains a Tiny HDF5 dataset and model checkpoints; these
-  are not covered by the root software license or cleared by this change.
-- Neo Hugging Face technical staging: prepared and validated locally.
-- Public Neo binary release: **blocked** until redistribution rights for the
-  supplied `BEC/H2O`, `BEC/MAPbI3`, and `BEC/dimer` archive are confirmed or
-  those records are removed and all tiers are rebuilt.
-
-Dataset components retain MIT, CC BY 4.0, GPL-3.0, or unresolved source terms;
-the software research license does not relicense them.
-
-## Remaining scientific work
-
-- Run and collect converged independent magnetic calculations with direct
-  $J$, $D_i$, DMI, and held-out spin-configuration validation.
-- Collect a fixed-subspace, gauge-aligned electronic Hamiltonian/eigenvector
-  dataset and establish held-out WALoss orbital-energy and coupling accuracy.
-- Calibrate QEq hardness and solver shifts on larger independent domains.
-- Perform converged phonon and long molecular-dynamics stability studies.
-- Evaluate periodic dispersion with an explicitly periodic backend before
-  enabling D4 for crystals.
-- Establish production accuracy separately for each source/method domain.
-
-Proposal-only reinforcement learning, Bayesian optimization for reaction
-paths, grand-canonical sampling, and agent workflows remain outside the
-implemented E(3)-GNN scope.
-
-## Documentation map
-
-- [Scientific background](docs/SCIENTIFIC_BACKGROUND.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Physical mechanisms](docs/PHYSICS.md)
-- [Datasets](docs/DATASETS.md)
-- [Training and validation](docs/TRAINING_AND_VALIDATION.md)
-- [Reproducibility](docs/REPRODUCIBILITY.md)
-- [Formula crosswalk](docs/FORMULAE.md)
+1. **Production pretrained weights**: Large-scale multi-source pretraining across the full 0D–3D and 2D optical corpora is ongoing; validated public pretrained checkpoints will be released separately with full benchmark tables.
+2. **Electronic band & EPC datasets**: Portable Neo tiers (`Tiny`–`Max`) do not bundle aligned real-space $`H(\mathbf{R}), S(\mathbf{R})`$, `WALoss` pairs, or $`g_{mn\nu}(\mathbf{k}, \mathbf{q})`$ matrices; `BandHamiltonianSocket` and `ElectronPhononSocket` are verified structurally and ready for dedicated quantum archives.
+3. **Direct magnetic exchange labels**: Portable Neo tiers contain spins, magnetic moments, and effective spin fields, while direct aggregate $`J_{ij}`$, $`D_i`$, and DMI masks remain false until paired magnetic-parameter corpora are attached.
+4. **Upstream BEC redistribution**: Redistribution rights for the locally supplied BEC archive remain under review; the [inventory](datasets/README.md) records the affected sources in the omitted Neo Tiny file.

@@ -1,207 +1,38 @@
-# Scientific Background and Research Scope
+# Scientific Background and Theoretical Motivation
 
-This document expands Sections 1 and 2 of the [paper](PAPER.md) and explains
-the scientific motivation for the E(3)-GNN system implemented in
-[`E3_miu_GNN.py`](../E3_miu_GNN.py).
+**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
 
-## From electronic structure to an atomistic energy model
+Machine-learning interatomic potentials (MLIPs) have transformed atomistic simulation by approaching first-principles density-functional theory (DFT) accuracy at linear scaling in system size. Yet capturing the full coupled physics of real molecules, low-dimensional quantum materials, and functional solids requires moving substantially beyond short-range neutral potential energy surfaces.
 
-For fixed nuclei, the Born-Oppenheimer approximation reduces the electronic
-problem to an energy surface parameterized by nuclear coordinates. In
-Kohn-Sham density-functional theory (DFT), auxiliary one-electron orbitals obey
+---
 
-```math
-\left[-\frac{\hbar^2}{2m_e}\nabla^2+V_{\mathrm{eff}}(\mathbf r)\right]
-\phi_i(\mathbf r)=\epsilon_i\phi_i(\mathbf r),
-\qquad
-n(\mathbf r)=\sum_i\left|\phi_i(\mathbf r)\right|^2,
-```
+## 1. Beyond Short-Range Neutral Potentials
 
-with
+Standard short-range equivariant message-passing potentials (such as NequIP and MACE) achieve impressive local force accuracy for neutral bulk crystals, but encounter six structural bottlenecks when extended to general 0D–3D functional materials:
 
-```math
-V_{\mathrm{eff}}=V_{\mathrm n}+V_{\mathrm H}+V_{\mathrm{xc}},
-\qquad
-V_{\mathrm{xc}}(\mathbf r)=
-\frac{\delta E_{\mathrm{xc}}[n]}{\delta n(\mathbf r)}.
-```
+1. **Long-range electrostatics and non-local charge redistribution**: Charge transfer across polar surfaces, doped 2D slabs, defects, and ionic molecules decays as $`1/r`$ and responds globally to net charge $`Q_{\mathrm{tot}}`$ and external electric fields $`\boldsymbol{\mathcal{E}}`$. Finite-cutoff local networks cannot represent global charge conservation or slab dipole corrections (`ew3dc`) without an explicit variational electrostatic solver.
+2. **Dimensional heterogeneity (0D–3D)**: Molecules (0D), nanowires (1D), van der Waals monolayers (2D), and bulk crystals (3D) obey different electrostatic Green's functions, different strain-conjugate stress measures (wire tension in eV/Å, sheet tension in N/m, bulk Cauchy stress in eV/Å³), and different susceptibility normalizations. Treating 2D sheets with naive 3D cell volumes introduces unphysical $`1/L_z`$ vacuum-padding artifacts.
+3. **Causality, passivity, and sum rules in linear and nonlinear optics**: Frequency-dependent dielectric spectra (IPA, RPA, BSE) and second-harmonic generation ($`\chi^{(2)}`$ SHG) are governed by strict analytical constraints — Kramers–Kronig analyticity, sub-gap transparency in insulators, local-field Dyson screening ($`\mathbf{A}_{\mathrm{scr}} = \mathbf{A}(\mathbf{I}+\mathbf{D}\mathbf{A})^{-1}`$), the Thomas–Reiche–Kuhn (TRK) all-electron f-sum bound, spatial inversion cancellation of $`\chi^{(2)}`$ in centrosymmetric crystals, and exact static Kleinman full-permutation symmetry at $`\omega \to 0`$. Unconstrained spectral regressors routinely violate all of these laws.
+4. **Time-reversal and parity separation in magnetism**: Spins, magnetic moments, and Dzyaloshinskii–Moriya vectors are parity-even axial vectors that reverse sign under time reversal ($`\mathcal{T}`$). Conflating polar and axial vectors or feeding raw spin vectors into invariant gates violates fundamental symmetries of magnetic crystals.
+5. **Coupled electronic structure and lattice dynamics**: Predicting band dispersion, microscopic Kubo–Greenwood / Aversa–Sipe optical transitions, harmonic phonon spectra, LO–TO splitting, and electron-phonon coupling ($`g_{mn\nu}(\mathbf{k}, \mathbf{q})`$) demands equivariant two-centre real-space operators ($`H(\mathbf{R}), S(\mathbf{R})`$) coupled consistently with conservative second derivatives of the total energy and metal-screened polar Fröhlich interactions.
+6. **Multi-source data heterogeneity**: Combining corpora from distinct electronic-structure codes (`MPtrj`, `OMat24`, `JARVIS-DFT`, `C2DB`, `QPOD`, `QM7-X`, `SCFNN`, `DeepSPIN`) introduces incompatible per-element energy zeros, mixed charge states, sparse label masks, and severe metal/insulator class imbalance.
 
-The exchange-correlation functional is approximate. One formal expression of
-the missing contribution is the derivative discontinuity in the fundamental
-gap,
+---
 
-```math
-E_g^{\mathrm{QP}}=I-A=E_g^{\mathrm{KS}}+\Delta_{\mathrm{xc}}.
-```
+## 2. Design Philosophy of the Unified Socket-v6 `E3-miu-GNN` Platform
 
-Localized correlated orbitals are often treated with a DFT+U correction,
+`E3-miu-GNN` addresses these six bottlenecks through one unifying physical design principle: **one shared O(3)-equivariant representation (`BackboneState`) driving declarative, symmetry-exact, energy- and causality-consistent physics sockets**:
 
-```math
-E_{\mathrm{DFT}+U}=E_{\mathrm{DFT}}
-+\frac{U_{\mathrm{eff}}}{2}\sum_\sigma
-\mathrm{Tr}\!\left[\mathbf n_\sigma
-(\mathbf I-\mathbf n_\sigma)\right].
-```
+- **Conservative Stage-1 Hamiltonian**: Short-range PES (`UniversalL1Potential`, conditioned intensively on $`Q/N`$), Helmert-constrained 0D–3D QEq electrostatics, symmetric-solve Thole induced polarization, molecular and periodic DFT-D4 dispersion, and a time-reversal-even spin Hamiltonian combine inside one total energy ledger (`_hamiltonian_energy`), linked back to local bonding via bounded parity-safe FiLM coupling. Every mechanical, dielectric, and magnetic derivative follows by exact automatic differentiation.
+- **Causal Stage-2 Mechanics, Optics, and Electronic Structure**: Elastic stiffness tensors enforce Mandel positive-definiteness and internal-ion Schur-complement consistency against PES strain curvature; `UniversalOpticalKernel` enforces retarded continuum thresholds, exact Kramers–Kronig closure, Dyson local-field screening, TRK oscillator bounds, exact SHG inversion cancellation, and static Kleinman symmetry; and `BandHamiltonianSocket` constructs equivariant real-space $`H(\mathbf{R}), S(\mathbf{R})`$ with optional microscopic Liouville optical baselines.
+- **Stage-3 Coupled Lattice Dynamics**: `ExactADSupercellEngine`, `CoupledForceConstants`, and `ElectronPhononSocket` couple conservative harmonic phonons directly with Bloch orbital displacement derivatives (including Pulay overlap terms) and metal-gated polar Fröhlich scattering.
+- **Mask-Driven Multi-Source Generalization & Dual-Backend Parity**: Hierarchical empirical-Bayes energy-reference alignment, stratified class balancing, zero-leakage train-split calibration, and a bit-consistent PyTorch / Apple Silicon MLX Metal GPU dual engine allow the same physical kernel to operate cleanly across both small single-domain benchmarks and large heterogeneous 0D–3D corpora.
 
-These equations motivate the training labels and physical structure of the
-model. The software does not contain a Kohn-Sham or DFT+U solver. It learns
-an effective atomistic Hamiltonian from calculations performed upstream.
+---
 
-```mermaid
-flowchart LR
-    DFT[Electronic-structure calculations] --> Y[Energy, force, response and spin labels]
-    Y --> G["E(3)-equivariant atomistic model"]
-    G --> H[Differentiable effective Hamiltonian]
-    H --> O[Energy and derivative observables]
-```
+## 3. Distinction Between Structural Verification and Empirical Calibration
 
-## From Hamiltonian error to orbital-state error
+In keeping with rigorous scientific reporting, this repository explicitly separates two levels of evidence:
 
-Learning a Hamiltonian is not identical to fitting unrelated scalar labels. Its
-eigenvalues and eigenspaces are collective properties of the whole matrix. If
-$`\widehat H=H^*+\Delta H`$, eigenvalue errors are bounded by the spectral norm
-of $`\Delta H`$, while first-order mixing between two nondegenerate reference
-states is proportional to
-
-```math
-\frac{\langle u_j^*|\Delta H|u_i^*\rangle}
-{\epsilon_i^*-\epsilon_j^*}.
-```
-
-Thus many small entry errors can accumulate in the matrix norm, and a small
-off-diagonal error can rotate states strongly near a narrow gap. The implemented
-wavefunction alignment loss (WALoss) addresses this by transforming the
-predicted electronic Hamiltonian into the *reference* eigenspace. Diagonal
-residuals then measure orbital-energy errors, while off-diagonal residuals
-measure undesired mixing of reference states.
-
-This is a physics-informed auxiliary objective, not an electronic-structure
-solver. It requires upstream Hamiltonians and eigenvectors in one consistently
-ordered and gauge-aligned orbital or Wannier subspace. The existing Neo release
-does not contain those optional labels, so the mechanism is code-complete but
-awaits a compatible electronic dataset for scientific calibration. The full
-derivation and limitations are in [Physical mechanisms](PHYSICS.md#wavefunction-alignment-and-electronic-hamiltonian).
-
-## Local machine-learning interatomic potentials
-
-A conventional local potential decomposes the energy into atomic
-contributions,
-
-```math
-E_{\mathrm{local}}(\mathbf R)
-=\sum_i\varepsilon_i\!\left(\mathcal N_i^{r_c}\right),
-```
-
-where $`\mathcal N_i^{r_c}`$ is the neighborhood inside a finite cutoff. This
-form is efficient and is appropriate when distant interactions are screened or
-can be represented through local correlations. It is not a complete state
-description when the energy depends explicitly on a global charge constraint,
-reciprocal-space electrostatics, collective induced dipoles, or magnetic order.
-
-The limitation is not only range. A scalar invariant representation discards
-the transformation type of intermediate information. Electric dipoles are
-polar vectors, spins are axial vectors, polarizabilities and anisotropies are
-rank-2 tensors, and magnetic effective fields are odd under time reversal.
-Those contracts must be preserved before a final scalar energy is formed.
-
-## Why E(3) and O(3) equivariance matter
-
-For an orthogonal transformation $`\mathbf Q\in O(3)`$ and translation
-$`\mathbf t`$, positions transform as
-
-```math
-\mathbf R_i' = \mathbf Q\mathbf R_i+\mathbf t.
-```
-
-A physically consistent energy, force, polar vector, axial vector, and rank-2
-tensor satisfy
-
-```math
-E'=E,
-\qquad
-\mathbf F_i'=\mathbf Q\mathbf F_i,
-\qquad
-\boldsymbol\mu'=\mathbf Q\boldsymbol\mu,
-```
-
-```math
-\mathbf a'=\det(\mathbf Q)\mathbf Q\mathbf a,
-\qquad
-\boldsymbol\alpha'=\mathbf Q\boldsymbol\alpha\mathbf Q^{\mathsf T}.
-```
-
-The determinant is essential under reflection: a polar displacement changes
-sign under inversion while an axial spin does not. The implementation therefore
-uses separate polar and axial channels when O(3) parity is enabled. Its
-deterministic tests apply rotations, reflections, and simultaneous spin
-reversal directly to complete model inputs and outputs.
-
-## Natural physical granularities
-
-The research hypothesis is that each mechanism should be represented at the
-smallest granularity that retains its governing constraints.
-
-| Level | State and scale | Physical role | Implemented mechanism |
-| --- | --- | --- | --- |
-| Layer 1 | local atoms and edges | short-range chemical environment | parity-aware equivariant message passing and atomic energy |
-| Layer 2 | molecular or periodic domain | charge, electric field, polarization, dispersion | constrained QEq, Ewald/PME, Thole equilibrium, molecular D4 |
-| Layer 3 | spin-bearing sites and pairs | exchange and spin-lattice energy | $`J_{ij}`$, $`\mathbf D_i`$, DMI, moment and effective-field heads |
-| Coupling | atom-wise shared state | electronic and magnetic feedback | bounded FiLM modulation of Layer-1 features |
-
-![Implemented three-layer architecture](assets/proposal/system-overview-core.png)
-
-The architecture is not three independent predictors. Layer-2 charge and
-potential and Layer-3 spin invariants condition subsequent Layer-1 messages.
-All active energy terms are then assembled before force differentiation.
-
-## Energy as the common physical interface
-
-The implemented Hamiltonian is
-
-```math
-E_{\mathrm{tot}}=
-E_{\mathrm{short}}+E_{\mathrm{QEq}}+E_{\mathrm{PME}}
-+E_{\mathrm{D4}}+E_{\mathrm{spin}}+E_{\mathrm{resp}}.
-```
-
-Observable derivatives are taken from this common scalar,
-
-```math
-\mathbf F_i=-\frac{\partial E_{\mathrm{tot}}}{\partial\mathbf R_i},
-\qquad
-\boldsymbol\sigma=\frac{1}{V}\mathrm{sym}
-\frac{\partial E_{\mathrm{tot}}}{\partial\boldsymbol\varepsilon},
-\qquad
-Z^*_{i,\alpha\beta}=
-\frac{\partial\mu_\alpha}{\partial R_{i\beta}},
-\qquad
-\mathbf H_i^{\mathrm{eff}}=-
-\frac{\partial E_{\mathrm{spin}}}{\partial\mathbf S_i}.
-```
-
-This energy-first design makes conservative-force, stress, and symmetry checks
-meaningful across learned and analytic components. A finite prediction alone
-does not establish physical calibration; solver residuals and held-out errors
-must also be reported.
-
-## Implemented research question
-
-The completed work addresses the following bounded question:
-
-> Can local atomic geometry, constrained electric-domain physics, and a
-> time-reversal-aware spin Hamiltonian be coupled in one differentiable
-> E(3)/O(3)-consistent training system without inventing missing labels?
-
-The implementation and regression suite answer the architectural and numerical
-parts of this question. The current short benchmarks do not establish a
-universal production potential, converged phonon spectra, or cross-material
-magnetic accuracy.
-
-## Further reading
-
-- [Paper](PAPER.md) for the manuscript narrative and results.
-- [Architecture](ARCHITECTURE.md) for representation and code structure.
-- [Physical mechanisms](PHYSICS.md) for QEq, PME, polarization, D4, and spin
-  equations.
-- [Formula reference](FORMULAE.md) for mathematical definitions and their code
-  locations.
+1. **Exact mathematical and numerical verification** — O(3) rotation/reflection equivariance, time-reversal invariance, charge conservation, $`2\times 2`$ charged supercell extensivity, centrosymmetric SHG vanishing, static Kleinman symmetry, static-optical and Kramers–Kronig closure, Mandel PSD stability, conservative force/stress finite-difference agreement, and PyTorch–MLX forward/VJP parity are proven structurally and verified to machine or tight solver precision by deterministic self-checks.
+2. **Empirical predictive accuracy** — Achieving production-grade accuracy across all 96 elements, optical spectra, magnetic exchange couplings, band dispersions, and electron-phonon matrix elements depends on large-scale multi-source training campaigns and curated reference archives, which are documented transparently alongside current smoke baselines and open validation boundaries in [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md) and [TRAINING_AND_VALIDATION.md](TRAINING_AND_VALIDATION.md).

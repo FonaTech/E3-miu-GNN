@@ -187,6 +187,11 @@ class E3MUCalculator(Calculator):
         "free_energy",
         "forces",
         "stress",
+        "stress_sheet",
+        "stress_wire",
+        "stiffness_sheet",
+        "binding_energy_areal",
+        "static_polarizability_reduced",
         "stress_l1",
         "stress_l2",
         "stress_l3",
@@ -280,10 +285,11 @@ class E3MUCalculator(Calculator):
         self._compile_user_requested = bool(compile_inference)
         self._compile_requested = self._compile_user_requested
         self._compile_skip_reason = ""
-        if self._compile_requested and self.device.type == "mps":
+        self._requested_device = str(device or "auto").strip().lower()
+        if self._compile_requested and (self.device.type == "mps" or self._requested_device == "mlx"):
             self._compile_requested = False
             self._compile_skip_reason = (
-                "disabled on MPS because torch.compile may abort in the Metal backend"
+                "disabled on MPS/MLX because eager native Metal execution is used"
             )
             self.log(f"WARN: Native inference compile {self._compile_skip_reason}; using eager inference")
         self._warned_missing_spin = False

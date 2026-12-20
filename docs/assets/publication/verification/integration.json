@@ -1,0 +1,628 @@
+{
+  "inspection": "Advanced-Release branch. The archive preserves the original artwork sources. The checks below refer to the release candidate after presentation credit and documentation updates.",
+  "source_of_artwork": {
+    "file": "E3_miu_GNN.py",
+    "sha256": "850188d25d3a9b0309f18ddee6360c6d58e460d0c748fc3d66cfbc9a8a7b4b5e",
+    "lines": 107619
+  },
+  "checkout_at_snapshot": {
+    "file": "E3_miu_GNN.py",
+    "sha256": "12a0e4c8cb0367393fba4cd1a6b73e3cdddcea1c03de33ce94ab57050a05889c",
+    "lines": 87856
+  },
+  "anchor_scope": "Each listed source anchor has a matching stripped line in this snapshot. The complete implementations can differ.",
+  "source_anchors": {
+    "CF-1": [
+      {
+        "supplied_line": 11336,
+        "checkout_matches": [
+          11223
+        ]
+      },
+      {
+        "supplied_line": 11402,
+        "checkout_matches": [
+          11289
+        ]
+      },
+      {
+        "supplied_line": 11897,
+        "checkout_matches": [
+          11784
+        ]
+      },
+      {
+        "supplied_line": 11900,
+        "checkout_matches": [
+          11787
+        ]
+      },
+      {
+        "supplied_line": 11905,
+        "checkout_matches": [
+          11792
+        ]
+      },
+      {
+        "supplied_line": 11927,
+        "checkout_matches": [
+          11814
+        ]
+      },
+      {
+        "supplied_line": 11948,
+        "checkout_matches": [
+          11834
+        ]
+      },
+      {
+        "supplied_line": 16358,
+        "checkout_matches": [
+          16240
+        ]
+      },
+      {
+        "supplied_line": 16368,
+        "checkout_matches": [
+          16250
+        ]
+      },
+      {
+        "supplied_line": 31513,
+        "checkout_matches": [
+          31327
+        ]
+      },
+      {
+        "supplied_line": 39622,
+        "checkout_matches": [
+          39341
+        ]
+      },
+      {
+        "supplied_line": 39814,
+        "checkout_matches": [
+          39533
+        ]
+      }
+    ],
+    "CF-2": [
+      {
+        "supplied_line": 12830,
+        "checkout_matches": [
+          12712
+        ]
+      },
+      {
+        "supplied_line": 12971,
+        "checkout_matches": [
+          12853
+        ]
+      },
+      {
+        "supplied_line": 13029,
+        "checkout_matches": [
+          12911
+        ]
+      },
+      {
+        "supplied_line": 13252,
+        "checkout_matches": [
+          13133
+        ]
+      },
+      {
+        "supplied_line": 13439,
+        "checkout_matches": [
+          13320
+        ]
+      },
+      {
+        "supplied_line": 13591,
+        "checkout_matches": [
+          13472
+        ]
+      },
+      {
+        "supplied_line": 13623,
+        "checkout_matches": [
+          13503
+        ]
+      },
+      {
+        "supplied_line": 13647,
+        "checkout_matches": [
+          13527
+        ]
+      },
+      {
+        "supplied_line": 14491,
+        "checkout_matches": [
+          14366
+        ]
+      },
+      {
+        "supplied_line": 14520,
+        "checkout_matches": [
+          14395
+        ]
+      },
+      {
+        "supplied_line": 14775,
+        "checkout_matches": [
+          14650
+        ]
+      },
+      {
+        "supplied_line": 16179,
+        "checkout_matches": [
+          16059
+        ]
+      },
+      {
+        "supplied_line": 16248,
+        "checkout_matches": [
+          16130
+        ]
+      },
+      {
+        "supplied_line": 16281,
+        "checkout_matches": [
+          16163
+        ]
+      }
+    ],
+    "CF-3": [
+      {
+        "supplied_line": 16358,
+        "checkout_matches": [
+          16240
+        ]
+      },
+      {
+        "supplied_line": 16368,
+        "checkout_matches": [
+          16250
+        ]
+      },
+      {
+        "supplied_line": 17806,
+        "checkout_matches": [
+          17688
+        ]
+      },
+      {
+        "supplied_line": 21857,
+        "checkout_matches": [
+          21684
+        ]
+      },
+      {
+        "supplied_line": 28475,
+        "checkout_matches": [
+          28299
+        ]
+      },
+      {
+        "supplied_line": 31513,
+        "checkout_matches": [
+          31327
+        ]
+      },
+      {
+        "supplied_line": 32671,
+        "checkout_matches": [
+          32486
+        ]
+      },
+      {
+        "supplied_line": 32898,
+        "checkout_matches": [
+          32713
+        ]
+      },
+      {
+        "supplied_line": 33714,
+        "checkout_matches": [
+          33529
+        ]
+      },
+      {
+        "supplied_line": 38467,
+        "checkout_matches": [
+          38272
+        ]
+      }
+    ],
+    "CF-4": [
+      {
+        "supplied_line": 2971,
+        "checkout_matches": [
+          2995
+        ]
+      },
+      {
+        "supplied_line": 4595,
+        "checkout_matches": [
+          4617
+        ]
+      },
+      {
+        "supplied_line": 11150,
+        "checkout_matches": [
+          11037
+        ]
+      },
+      {
+        "supplied_line": 11990,
+        "checkout_matches": [
+          11876
+        ]
+      },
+      {
+        "supplied_line": 39701,
+        "checkout_matches": [
+          39420
+        ]
+      },
+      {
+        "supplied_line": 58531,
+        "checkout_matches": [
+          58189
+        ]
+      },
+      {
+        "supplied_line": 58679,
+        "checkout_matches": [
+          58337
+        ]
+      },
+      {
+        "supplied_line": 58372,
+        "checkout_matches": [
+          58030
+        ]
+      },
+      {
+        "supplied_line": 69547,
+        "checkout_matches": [
+          69201
+        ]
+      },
+      {
+        "supplied_line": 69551,
+        "checkout_matches": [
+          69205
+        ]
+      },
+      {
+        "supplied_line": 69557,
+        "checkout_matches": [
+          69211
+        ]
+      },
+      {
+        "supplied_line": 104407,
+        "checkout_matches": [
+          84730
+        ]
+      },
+      {
+        "supplied_line": 106239,
+        "checkout_matches": [
+          86483
+        ]
+      }
+    ],
+    "CF-5": [
+      {
+        "supplied_line": 45757,
+        "checkout_matches": [
+          45462
+        ]
+      },
+      {
+        "supplied_line": 50161,
+        "checkout_matches": [
+          49824
+        ]
+      },
+      {
+        "supplied_line": 50183,
+        "checkout_matches": [
+          49846
+        ]
+      },
+      {
+        "supplied_line": 50417,
+        "checkout_matches": [
+          50080
+        ]
+      },
+      {
+        "supplied_line": 50456,
+        "checkout_matches": [
+          50119
+        ]
+      },
+      {
+        "supplied_line": 50008,
+        "checkout_matches": [
+          49671
+        ]
+      }
+    ],
+    "CF-6": [
+      {
+        "supplied_line": 10405,
+        "checkout_matches": [
+          10292
+        ]
+      },
+      {
+        "supplied_line": 10972,
+        "checkout_matches": [
+          10859,
+          50933
+        ]
+      },
+      {
+        "supplied_line": 11054,
+        "checkout_matches": [
+          10941
+        ]
+      },
+      {
+        "supplied_line": 11336,
+        "checkout_matches": [
+          11223
+        ]
+      },
+      {
+        "supplied_line": 11927,
+        "checkout_matches": [
+          11814
+        ]
+      },
+      {
+        "supplied_line": 12122,
+        "checkout_matches": [
+          12008
+        ]
+      },
+      {
+        "supplied_line": 12410,
+        "checkout_matches": [
+          12292
+        ]
+      },
+      {
+        "supplied_line": 32672,
+        "checkout_matches": [
+          32487
+        ]
+      },
+      {
+        "supplied_line": 41054,
+        "checkout_matches": [
+          40772
+        ]
+      },
+      {
+        "supplied_line": 42261,
+        "checkout_matches": [
+          41979
+        ]
+      },
+      {
+        "supplied_line": 42440,
+        "checkout_matches": [
+          42158
+        ]
+      },
+      {
+        "supplied_line": 43895,
+        "checkout_matches": [
+          43613
+        ]
+      },
+      {
+        "supplied_line": 44304,
+        "checkout_matches": [
+          44022
+        ]
+      },
+      {
+        "supplied_line": 44689,
+        "checkout_matches": [
+          44407
+        ]
+      },
+      {
+        "supplied_line": 44704,
+        "checkout_matches": [
+          44422
+        ]
+      },
+      {
+        "supplied_line": 44762,
+        "checkout_matches": [
+          44480,
+          48857
+        ]
+      },
+      {
+        "supplied_line": 44867,
+        "checkout_matches": [
+          44585,
+          48916
+        ]
+      },
+      {
+        "supplied_line": 44985,
+        "checkout_matches": [
+          44703
+        ]
+      },
+      {
+        "supplied_line": 45001,
+        "checkout_matches": [
+          43213,
+          44719
+        ]
+      }
+    ]
+  },
+  "assets": [
+    {
+      "file": "docs/assets/proposal/socket-v6-unified-backbone.png",
+      "sha256": "0613fdf5df2ebd4401d7af270e3be5e26fcc4aa6bcbd90e47ff01e7ee7bd0baf"
+    },
+    {
+      "file": "docs/assets/proposal/optical-dyson-bse-shg-pipeline.png",
+      "sha256": "8efd87812792b3635652b81daba908191d18455592929f1a5ff89a3d32465d89"
+    },
+    {
+      "file": "docs/assets/proposal/quantum-band-epc-supercell.png",
+      "sha256": "5de4e235fb9f3e176dfa1491e2487e5e816e0d1508cb45ddb7257833041c7ced"
+    },
+    {
+      "file": "docs/assets/proposal/multisource-0d-3d-contract.png",
+      "sha256": "9b2eae23add18b17fca2b45246dc499bdb3aa5b324180072369d09fec79063cc"
+    },
+    {
+      "file": "docs/assets/proposal/mlx-metal-dual-backend.png",
+      "sha256": "523612dc6260fd568889402c4c39e7339153d6981c8f9949de7f0ba1d2dfcd7a"
+    },
+    {
+      "file": "docs/assets/proposal/mixed-granularity-charge-spin-film.png",
+      "sha256": "4b0532562c62fa5bf5d360687c1f31fe47e5eebac10ab4e51cd3481dc0f20e13"
+    }
+  ],
+  "document_count": 12,
+  "reference_count": 16,
+  "documents_sha256": {
+    "README.md": "01ecd0a187dbf8a8da56fb69fa8bed552b113ac6b0a0d18f7895a9503565b959",
+    "docs/ARCHITECTURE.md": "d0bf4246ae3370decd2f56716667e985be4a95299dd00a8cf609c0b318fbba09",
+    "docs/COUPLING.md": "dfdb7d819765db41d9301320b3acde6e4d5b585794699887ba81619e28834f0f",
+    "docs/DATASETS.md": "7228bbdc8ae8d00a61302b24dc97759d97910bb4f1d442687a95ad11c494a9ed",
+    "docs/MLX_BACKEND_AND_PARITY.md": "cd45f903626c4a649a319d777b690563d7a74a91817feb06bec589d594d36552",
+    "docs/MULTISOURCE_AND_CALIBRATION.md": "d2b20ed633af9c52f8e90aa3e734fbbc0753f65cee370c3bf9da88856504c445",
+    "docs/OPTICAL_RESPONSE.md": "3bb805a49ad232e73fc08e176b5c5c4b379bf79123e7541927e55818fb873a9d",
+    "docs/PAPER.md": "a256062f22df54c420c79e37105c37e1228424a5fea9b2690e11e8ba00d79d84",
+    "docs/PHYSICS.md": "1b772537bb68f1eb79ca9d5f0ac8a5b3b6fb8dc1f0fec84bc7e58f10081d1ce0",
+    "docs/QUANTUM_BAND_AND_EPC.md": "d59a7a5539ae968ec2a19d5e41c655978c2cb7007222b84ff36c0ea8165a963e",
+    "docs/REPRODUCIBILITY.md": "b2488e79dc3432e8f06383ffc99125f36b68e661fc7ffb42275f36b297e58b26",
+    "docs/TRAINING_AND_VALIDATION.md": "f84d91719a233a30114a61c1e244c0729ece64addca33815f82fa9cbfd9e8edd"
+  },
+  "references": [
+    {
+      "document": "README.md",
+      "source": "docs/assets/proposal/socket-v6-unified-backbone.png",
+      "line": 15
+    },
+    {
+      "document": "docs/ARCHITECTURE.md",
+      "source": "assets/proposal/socket-v6-unified-backbone.png",
+      "line": 7
+    },
+    {
+      "document": "docs/ARCHITECTURE.md",
+      "source": "assets/proposal/quantum-band-epc-supercell.png",
+      "line": 120
+    },
+    {
+      "document": "docs/ARCHITECTURE.md",
+      "source": "assets/proposal/mixed-granularity-charge-spin-film.png",
+      "line": 142
+    },
+    {
+      "document": "docs/COUPLING.md",
+      "source": "assets/proposal/mixed-granularity-charge-spin-film.png",
+      "line": 11
+    },
+    {
+      "document": "docs/DATASETS.md",
+      "source": "assets/proposal/multisource-0d-3d-contract.png",
+      "line": 7
+    },
+    {
+      "document": "docs/MLX_BACKEND_AND_PARITY.md",
+      "source": "assets/proposal/mlx-metal-dual-backend.png",
+      "line": 9
+    },
+    {
+      "document": "docs/MULTISOURCE_AND_CALIBRATION.md",
+      "source": "assets/proposal/multisource-0d-3d-contract.png",
+      "line": 9
+    },
+    {
+      "document": "docs/OPTICAL_RESPONSE.md",
+      "source": "assets/proposal/optical-dyson-bse-shg-pipeline.png",
+      "line": 7
+    },
+    {
+      "document": "docs/PAPER.md",
+      "source": "assets/proposal/socket-v6-unified-backbone.png",
+      "line": 58
+    },
+    {
+      "document": "docs/PAPER.md",
+      "source": "assets/proposal/mixed-granularity-charge-spin-film.png",
+      "line": 130
+    },
+    {
+      "document": "docs/PAPER.md",
+      "source": "assets/proposal/optical-dyson-bse-shg-pipeline.png",
+      "line": 168
+    },
+    {
+      "document": "docs/PHYSICS.md",
+      "source": "assets/proposal/optical-dyson-bse-shg-pipeline.png",
+      "line": 134
+    },
+    {
+      "document": "docs/QUANTUM_BAND_AND_EPC.md",
+      "source": "assets/proposal/quantum-band-epc-supercell.png",
+      "line": 9
+    },
+    {
+      "document": "docs/REPRODUCIBILITY.md",
+      "source": "assets/proposal/mlx-metal-dual-backend.png",
+      "line": 17
+    },
+    {
+      "document": "docs/TRAINING_AND_VALIDATION.md",
+      "source": "assets/proposal/multisource-0d-3d-contract.png",
+      "line": 42
+    }
+  ],
+  "original_artwork_patch_checks": {
+    "E3-miu-GNN-figures.patch": {
+      "sha256": "c594b788bcb846c868dc9de651cfd67cbb4e57a6c4e5d848f059e4170bfa749b",
+      "applies_to_original_snapshot": true,
+      "reverse_check_at_original_artwork_delivery": true
+    },
+    "optional-epc-dependencies.patch": {
+      "sha256": "f125065d95a54629907a326d568fdf4c18583a85493c96e1a98f64ccccf0d9cc",
+      "applies_to_original_snapshot": true,
+      "reverse_check_at_original_artwork_delivery": true
+    },
+    "optional-portrait.patch": {
+      "sha256": "04bc8da5eabb223226a2edbb8732125188ec2311300825f3c566e97762a905ce",
+      "applies_to_original_snapshot": true,
+      "reverse_check_at_original_artwork_delivery": true
+    }
+  },
+  "release_sources": {
+    "docs/assets/proposal/CONCEPT_FIGURE_PROMPTS.md": "bbae8aa2369084ee274b1e97aee9e9e220b8358a3cd1b2b2ea26508a56dc7e55",
+    "docs/assets/scripts/generate_kernel_figures.py": "0bd966aeb9296b9a0a39ef2bba0bbf9245877e878063f2d6b72592aeb38a87aa",
+    "tests/test_kernel_regression.py": "a0f294ee8c3a99dbf0efd8d1f4bed09a655ef0ac0e9f3e973d7a88f45e02bd59"
+  },
+  "presentation": {
+    "file": "docs/assets/publication/pdf/E3-miu-GNN-slides.pdf",
+    "author": "Yufeng Zhan",
+    "pages": 15,
+    "sha256": "680c58923873068464876b3e5a4810e23092a8389d56f068a024a728f07c99f4"
+  }
+}

@@ -1,116 +1,98 @@
-# Coupling and Integration
+# Cross-Granularity Coupling, Label-Aware Gating, and Socket Orchestration
 
-## ASE
+**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
 
-ASE is the canonical in-process coupling layer. The calculator constructs the
-same deterministic cutoff graph as training, validates the checkpoint element
-table, and obtains forces by differentiating the selected Hamiltonian.
+This document details how physical states exchange information across atomic, electrostatic, magnetic, optical, and lattice-dynamical scales inside the Socket-v6 `E3-miu-GNN` kernel (`E3_miu_GNN.py`) without breaking O(3) symmetry, time-reversal invariance, or conservative energy-derivative consistency.
 
-```python
-from ase.io import read
-from e3mu import E3MUCalculator
+---
 
-atoms = read("structure.cif")
-atoms.calc = E3MUCalculator("model.pt", model_mode="auto")
-energy = atoms.get_potential_energy()
-forces = atoms.get_forces()
-stress = atoms.get_stress(voigt=True)  # xx, yy, zz, yz, xz, xy
-```
+## 1. Closed-Loop Stage-1 FiLM Feedback
 
-The runnable version is [`coupling/ase_example.py`](../coupling/ase_example.py).
+![The atomic representation supplies charge and spin calculations. Bounded feedback returns to the shared features, while forces, force constants and effective fields follow from one energy.](assets/proposal/mixed-granularity-charge-spin-film.png)
 
-## Phonopy
+**Coupled contributions to a single energy.** Layer 1 (atomic interactions), Layer 2 (QEq, long-range electrostatics, and DFT-D4), and Layer 3 (time-reversal-even spin Hamiltonian) assemble into one total energy before differentiation, while bounded FiLM feedback returns charge, potential, and spin invariants to the shared backbone.
 
-`Verify_Program_Phonon.py` and `e3mu.run_phonon` share `E3MUCalculator`. Finite
-displacements therefore use the same ground-only/full-coupled selection,
-charge, external field, frozen spin state, element validation, and MPS compile
-safety as direct ASE inference.
-
-```bash
-e3mu phonon model.pt POSCAR \
-  --supercell 2 2 2 \
-  --dos-mesh 10 10 10 \
-  --output phonon.json
-```
-
-The phonon report contains numerical band, density-of-states, mesh, and thermal
-data suitable for plotting or downstream comparison.
-
-## SevenNet-Style Interoperability
-
-SevenNet establishes a useful integration pattern: an ASE calculator for
-Python workflows and a serialized model for external runtimes. E3-miu-GNN uses
-the same division while preserving its own capability boundaries.
-
-| Surface | Native checkpoint | SevenNet-compatible export |
-| --- | --- | --- |
-| Energy and forces | Yes | Yes |
-| QEq, PME, DEQ, D4 | When enabled and trained | No |
-| Dipole, polarizability, BEC | When trained | No |
-| Spin Hamiltonian | When enabled, trained, and supplied a spin state | No |
-| Electronic orbital Hamiltonian | When WALoss is enabled, trained, and the fixed basis is documented | No |
-| FiLM feedback | When enabled | No |
-| Conservative Cauchy stress | Fully periodic native checkpoint; recommend only when trained | No |
-| Virial tensor | No | No |
-
-Export with:
-
-```bash
-e3mu export-sevennet model.pt --output export_report.json
-```
-
-The generated `*_compat_sevennet.pt` file is a Layer-1 ground-only TorchScript
-artifact. Native stress is not serialized into that export. It is not claimed
-as a drop-in LAMMPS deployment until an external pair style and cross-platform
-energy-force-stress validation are provided.
-
-## Workflow Engines and Services
-
-Use `e3mu-task-v1` instead of shell string construction. A service can validate
-the request, run `e3mu run-task`, then validate the result.
+When `ModelConfig.enable_film=True` and `coupling_iterations > 1`, the kernel runs a bounded self-consistent feedback loop between the shared `UniversalL1Potential` backbone and Stage-1 electrostatic/magnetic solvers (`_SocketPlan.energy_feedback`):
 
 ```mermaid
 sequenceDiagram
-    participant W as Workflow engine
-    participant V as JSON validator
-    participant E as e3mu CLI
-    participant M as Native model
-    W->>V: e3mu-task-v1
-    V->>E: validated request
-    E->>M: inspect then execute
-    M-->>E: tensors and diagnostics
-    E-->>V: versioned JSON
-    V-->>W: validated result
+    participant BB as UniversalL1Potential (BackboneState)
+    participant QEq as ElectrostaticsQEqSocket
+    participant Spin as SpinHamiltonianSocket
+    participant FiLM as Parity-Safe FiLM Generator
+    participant Resp as Stage-1 DEQ/D4 & Stage-2/3 Sockets
+
+    BB->>QEq: Initial chi, hardness (Q/N conditioned)
+    BB->>Spin: Initial scalar, polar, axial, t2 features
+    loop Up to coupling_iterations (stop if max |Delta q| < coupling_tol)
+        QEq-->>FiLM: Equilibrium q_i, electrostatic potential phi_i
+        Spin-->>FiLM: TR-even invariants ||S_i||^2 and mean(S_i . S_j)
+        FiLM-->>BB: Bounded scale (1 + 0.25 tanh gamma) & scalar bias beta
+        BB->>BB: Recompute modulated O(3) interaction layers
+        BB->>QEq: Updated chi, hardness
+        BB->>Spin: Updated J_ij, D_i, DMI
+    end
+    BB->>Resp: Converged BackboneState + converged charges q*
 ```
 
-Contract files:
+### 1.1 Parity-Safe and Time-Reversal-Even Condition Vector
 
-- [`model_manifest.schema.json`](../coupling/model_manifest.schema.json)
-- [`prediction_result.schema.json`](../coupling/prediction_result.schema.json)
-- [`task_request.schema.json`](../coupling/task_request.schema.json)
-- [`llm_tools.json`](../coupling/llm_tools.json)
+Raw spin vectors $`\mathbf{S}_i`$ are axial and time-reversal-odd, so injecting them directly into invariant scalar gates would violate both O(3) equivariance and time-reversal symmetry ($`\mathbf{S}_i \mapsto -\mathbf{S}_i`$). Instead, the FiLM condition vector at atom $`i`$ uses strictly invariant, time-reversal-even scalars:
 
-## LLM and Agent Coupling
+```math
+\mathbf{c}_i = \left[
+\tanh(q_i),\;
+\tanh\!\left(\frac{\phi_i}{10}\right),\;
+\|\mathbf{S}_i\|^2,\;
+\frac{1}{|\mathcal{N}(i)|}\sum_{j\in\mathcal{N}(i)} \mathbf{S}_i \cdot \mathbf{S}_j
+\right].
+```
 
-The repository-local skill is located at [`skills/e3-miu-gnn/`](../skills/e3-miu-gnn/SKILL.md).
-It requires agents to inspect a checkpoint before computation, use task files
-for deterministic execution, retain JSON outputs, and report unsupported or
-untrained properties without fabrication.
+### 1.2 Bounded Multiplicative Tensor Modulation
 
-The generic tool declaration in `coupling/llm_tools.json` can be adapted to a
-host runtime. The actual local action should call
-`skills/e3-miu-gnn/scripts/run_e3mu_task.py` or `e3mu run-task`; the language
-model should not import private classes from `E3_miu_GNN.py`.
+Every atomic interaction block modulates scalar channels with bounded scale and bias, while higher-order geometric tensors receive **strictly multiplicative** bounded scaling (never an additive bias that would break rotational or inversion equivariance):
 
-## Cross-Platform Behavior
+```math
+\mathbf{s}_i \leftarrow \left[1 + 0.25\tanh\boldsymbol{\gamma}_i^{(s)}\right]\odot\mathbf{s}_i + \boldsymbol{\beta}_i^{(s)},
+```
 
-- CPU is supported on macOS, Linux, and Windows.
-- MPS is supported on Apple Silicon with float32; compile is disabled for process safety.
-- CUDA is selected when available and requested.
-- `device=auto` resolves CUDA, then MPS, then CPU.
-- Path handling uses `pathlib`; task files contain ordinary local paths.
-- Safe checkpoints are portable across devices through CPU loading followed by explicit placement.
+```math
+\mathbf{X}_i^{(L)} \leftarrow \left[1 + 0.25\tanh\boldsymbol{\gamma}_i^{(L)}\right]\odot\mathbf{X}_i^{(L)},
+\qquad
+\mathbf{X}^{(L)} \in \{\mathbf{v}, \mathbf{a}, \mathbf{T}^{(2)}, \mathbf{T}^{(3)}\}.
+```
 
-Optional QEq/PME, D4, and phonon layers require their corresponding extras.
-The manifest still remains inspectable only when all modules needed to rebuild
-the stored architecture are installed.
+With `ModelConfig.film_zero_field=True` (default), the zero-field equilibrium state ($`q_i^{(0)}, \phi_i^{(0)}`$) anchors the FiLM loop before external-field perturbations are differentiated, keeping finite-field dipole and polarizability derivatives well-conditioned. Optional fixed-point regularization is controlled by `TrainConfig.w_coupling_consistency`.
+
+---
+
+## 2. Label-Aware Mechanism Activity Masks
+
+In heterogeneous multi-source batches, one mini-batch may mix pure ground-state PES rows (from `MPtrj`/`OMat24`) with electrostatic, optical, or magnetic rows (from `QM7-X`, `C2DB`, `DeepSPIN`). With `TrainConfig.label_aware_coupling=True` (default), each physical mechanism $`m \in \{\text{electric}, \text{polarization}, \text{dispersion}, \text{spin}\}`$ evaluates a per-graph binary activity mask:
+
+```math
+a_g^{(m)} = \mathbb{1}\!\left[
+\bigvee_{t \in \mathcal{T}_m} m_{g,t} > 0
+\;\lor\;
+\text{non-zero external field, net charge, or active spin state on graph } g
+\right].
+```
+
+During training:
+
+- Inactive graphs receive exact **identity FiLM modulation** ($`\boldsymbol{\gamma} = \mathbf{0}, \boldsymbol{\beta} = \mathbf{0}`$) and zero energy contribution from dormant Stage-1 mechanisms.
+- A Joint batch containing only PES labels therefore executes purely along the conservative `pes_core` path without gradient interference from unobserved heads.
+- During explicit inference (`training=False`), all enabled sockets execute coupled by default unless explicitly toggled off via `use_response_terms`, `use_domain_terms`, `use_polarization_terms`, `use_dispersion_terms`, or `use_spin_terms`.
+
+---
+
+## 3. Inter-Socket Physical Couplings Across Stages 1–3
+
+Beyond Stage-1 FiLM feedback, Socket Registry v6 enforces explicit physical consistency links across stages:
+
+1. **Charge-to-Dispersion Coupling (`electrostatics_qeq` $`\to`$ `d4_dispersion`)**: Both molecular (`tad-dftd4`) and periodic lattice D4 dispersion (`_periodic_d4_energy`) consume the exact same QEq atomic charges $`q_i^*`$, keeping electrostatics and van der Waals polarizability thermodynamically unified.
+2. **PES-to-Elasticity Coupling (`pes_core` $`\leftrightarrow`$ `elastic_mechanics`)**: During training, `w_elastic_consistency` periodically anchors the fast `ElasticMechanicsSocket` Mandel stiffness tensor against exact conservative strain derivatives of the PES — including internal-ion Schur-complement / Krylov HVP relaxation (`elastic_ion_mode="auto"`, `elastic_cg_max_iter=16`) so the elastic head cannot drift away from the underlying potential energy surface.
+3. **Optics-to-Static Closure (`linear_optics_rpa` $`\leftrightarrow`$ `static_em`)**: The zero-frequency limit of the causal RPA susceptibility closes identically onto `static_polarizability_reduced`, while `IonicPolarizabilityHead` adds the positive-semidefinite lattice contribution anchored to Born effective charges and harmonic stiffness (`w_ionic_anchor`, `ionic_closure`).
+4. **Band-to-Optics Coupling (`band_hamiltonian` $`\to`$ `linear_optics_rpa` / `nonlinear_shg`)**: When `band_hamiltonian` is active, Bloch band gaps and metallic probabilities distill into `UnifiedElectronicPrior` (`w_band_distillation`), and optional microscopic Kubo–Greenwood / Aversa–Sipe / Liouville baselines (`enable_band_optical_baseline`, `optical_band_inline`) fuse with `UniversalOpticalKernel` (`optical_delta_mode="residual"`).
+5. **PES + Band + Static-EM to Electron-Phonon Coupling (`Stage 1 + Stage 2` $`\to`$ `epc_socket`)**: `ElectronPhononSocket` couples exact supercell harmonic phonon modes (`ExactADSupercellEngine` / `CoupledForceConstants`), Bloch orbital displacement derivatives (`compute_bloch_gS_jvp`), Born effective charges $`Z^*`$, high-frequency screening $`\boldsymbol{\alpha}_\infty^{\mathrm{red}}`$, and the `UnifiedElectronicPrior` metal probability $`p_{\mathrm{metal}}`$ (`frohlich_metal_gate`).
+6. **Phantom-Gradient Efficiency (`ModelConfig.response_phantom_gradient=True`)**: Avoids unrolling expensive inner fixed-point iterations when differentiating through converged response states while preserving exact implicit/equilibrium gradients across both PyTorch and MLX.

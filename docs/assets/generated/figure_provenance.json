@@ -1,0 +1,342 @@
+{
+  "kernel_path": "E3_miu_GNN.py",
+  "kernel_sha256": "12a0e4c8cb0367393fba4cd1a6b73e3cdddcea1c03de33ce94ab57050a05889c",
+  "kernel_lines": 87856,
+  "generator_sha256": "0bd966aeb9296b9a0a39ef2bba0bbf9245877e878063f2d6b72592aeb38a87aa",
+  "has_mlx": true,
+  "reused_mlx_parity": false,
+  "figures": {
+    "physics_self_tests": {
+      "file": "physics-self-tests.png",
+      "seed": 7,
+      "error_floor_for_display": 1e-19,
+      "panel_b_reference_targets": {
+        "float64": 1e-11,
+        "float32": 0.0001
+      },
+      "panel_a": [
+        {
+          "check": "O(3) Rotation: energy",
+          "error": 0.0,
+          "tolerance": 1e-10
+        },
+        {
+          "check": "O(3) Rotation: force",
+          "error": 8.673617379884035e-19,
+          "tolerance": 1e-08
+        },
+        {
+          "check": "O(3) Rotation: dipole",
+          "error": 2.168404344971009e-19,
+          "tolerance": 1e-08
+        },
+        {
+          "check": "O(3) Rotation: polarizability",
+          "error": 4.440892098500626e-16,
+          "tolerance": 1e-08
+        },
+        {
+          "check": "Parity Reflection: all tensors",
+          "error": 0.0,
+          "tolerance": 1e-08
+        },
+        {
+          "check": "Time Reversal: spin E & H_eff",
+          "error": 0.0,
+          "tolerance": 1e-10
+        },
+        {
+          "check": "QEq charge conservation",
+          "error": 0.0,
+          "tolerance": 1e-10
+        },
+        {
+          "check": "QEq stationarity residual",
+          "error": 1.1668443988810395e-13,
+          "tolerance": 1e-08
+        },
+        {
+          "check": "Conservative force FD",
+          "error": 1.3061433011551937e-11,
+          "tolerance": 1e-05
+        },
+        {
+          "check": "2D sheet stress FD",
+          "error": 6.1272783721810775e-12,
+          "tolerance": 1e-06
+        },
+        {
+          "check": "2x2 supercell (Q != 0)",
+          "error": 0.0,
+          "tolerance": 1e-10
+        },
+        {
+          "check": "Centrosymmetric SHG = 0",
+          "error": 2.686759603159556e-24,
+          "tolerance": 1e-12
+        },
+        {
+          "check": "SHG static Kleinman (w->0)",
+          "error": 8.470329472543003e-22,
+          "tolerance": 1e-12
+        },
+        {
+          "check": "Static-optical w->0 closure",
+          "error": 3.469446951953614e-18,
+          "tolerance": 1e-11
+        }
+      ],
+      "panel_b_mlx_parity": [
+        {
+          "suite": "Base PES (2D)",
+          "dtype": "float64",
+          "fwd_rel_err": 2.451210446671211e-15,
+          "grad_rel_err": 8.8602076783089935e-16
+        },
+        {
+          "suite": "Base PES (2D)",
+          "dtype": "float32",
+          "fwd_rel_err": 9.399877951984671e-07,
+          "grad_rel_err": 4.88082728070077e-07
+        },
+        {
+          "suite": "Joint QEq+Spin+FiLM",
+          "dtype": "float64",
+          "fwd_rel_err": 4.524827667611075e-15,
+          "grad_rel_err": 3.716276355420699e-12
+        },
+        {
+          "suite": "Joint QEq+Spin+FiLM",
+          "dtype": "float32",
+          "fwd_rel_err": 2.507614135232809e-06,
+          "grad_rel_err": 0.0023433401052930236
+        },
+        {
+          "suite": "Charge-Cond. PES",
+          "dtype": "float64",
+          "fwd_rel_err": 2.2411066940993952e-14,
+          "grad_rel_err": 5.454749617491297e-16
+        },
+        {
+          "suite": "Charge-Cond. PES",
+          "dtype": "float32",
+          "fwd_rel_err": 1.0339863803313983e-05,
+          "grad_rel_err": 2.507357338638768e-07
+        },
+        {
+          "suite": "Optics RPA+SHG+TRK",
+          "dtype": "float64",
+          "fwd_rel_err": 7.780453661005358e-13,
+          "grad_rel_err": 2.2562318888902964e-15
+        },
+        {
+          "suite": "Optics RPA+SHG+TRK",
+          "dtype": "float32",
+          "fwd_rel_err": 0.0003677722874320034,
+          "grad_rel_err": 1.6294333827156098e-06
+        }
+      ]
+    },
+    "optical_causal_dyson": {
+      "file": "optical-causal-kernel-and-dyson.png",
+      "dyson_curves": {
+        "Bare IPA ($D=0$)": {
+          "dc_re_xx": 5.498319666583269,
+          "peak_ev": 2.6,
+          "max_im": 23.589114631057548
+        },
+        "Dyson RPA ($D=0.08$)": {
+          "dc_re_xx": 3.8186340228136486,
+          "peak_ev": 4.17,
+          "max_im": 17.737101196981133
+        },
+        "Dyson RPA ($D=0.22$)": {
+          "dc_re_xx": 2.488343683680067,
+          "peak_ev": 4.94,
+          "max_im": 17.589368457738225
+        }
+      },
+      "subgap_loss_exact_obs": 0.0,
+      "subgap_loss_leaky_pred": 0.0996155581223452
+    },
+    "shg_bond_sectors": {
+      "file": "shg-bond-and-sectors.png",
+      "shg_2h_max_frob": 0.005331483838892675,
+      "shg_1t_max_frob": 3.262660851008069e-18,
+      "kleinman_mixed_at_dc": 0.00011740134591751441,
+      "parseval_max_error": 8.673617379884035e-19,
+      "sector_norms_at_dc": [
+        0.0029761622387748004,
+        0.01113508300068794,
+        5.625703798043683e-19,
+        7.217602960459494e-19,
+        5.99316486189922e-20
+      ]
+    },
+    "multisource_charge": {
+      "file": "multisource-alignment-and-charge.png",
+      "offset_alignment_ws2_mae": {
+        "sources": [
+          "C2DB",
+          "MPtrj",
+          "JARVIS",
+          "QPOD"
+        ],
+        "unshifted": [
+          0.0,
+          0.5866666666666666,
+          0.4033333333333333,
+          1.1266666666666667
+        ],
+        "ols_no_fallback": [
+          0.008902659377399758,
+          0.009334471933599486,
+          0.13493702105547517,
+          0.3877527855727013
+        ],
+        "hierarchical_with_default_shift": [
+          0.008902659377399758,
+          0.009334471933599486,
+          0.009146437106076377,
+          0.001329978592512715
+        ]
+      },
+      "charge_supercell_max_diff_ev": 1.1102230246251565e-16,
+      "charge_energy_span_ev": 0.18014655056169337
+    },
+    "dimensional_calibration": {
+      "file": "dimensional-mechanics-and-calibration.png",
+      "vacuum_spread_alpha_2d": 0.0,
+      "vacuum_spread_stiff_2d": 0.0,
+      "distorted_2d_min_mandel_eigs": [
+        9.225867118671903,
+        8.778576744545031,
+        9.43081326257954,
+        8.991352946017365,
+        8.770908448007464,
+        9.119701805557574,
+        8.702481057631113,
+        7.913330453339373,
+        8.413982145858713,
+        9.340735581013188,
+        8.876688647950461,
+        9.344956035527018
+      ],
+      "train_calibrated_tau": 0.4699999999999999,
+      "val_youden_at_tau_star": 0.8458333333333333
+    },
+    "architecture_scale": {
+      "file": "kernel-architecture-scale.png",
+      "current_total_lines": 87856,
+      "coverage_columns": [
+        "0D Mol",
+        "1D Wire",
+        "2D Sheet",
+        "3D Bulk",
+        "Torch AD",
+        "MLX Metal"
+      ],
+      "coverage": {
+        "pes_core (S1)": [
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native"
+        ],
+        "electrostatics_qeq (S1)": [
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native"
+        ],
+        "d4_dispersion (S1)": [
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Bridge"
+        ],
+        "spin_hamiltonian (S1)": [
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native"
+        ],
+        "elastic_mechanics (S2)": [
+          "N/A",
+          "Bridge",
+          "Native",
+          "Native",
+          "Native",
+          "Native"
+        ],
+        "static_em (S2)": [
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native"
+        ],
+        "linear_optics_rpa (S2)": [
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native"
+        ],
+        "exciton_bse (S2)": [
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native"
+        ],
+        "nonlinear_shg (S2)": [
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Native"
+        ],
+        "band_hamiltonian (S2)": [
+          "Bridge",
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Bridge"
+        ],
+        "epc_socket (S3)": [
+          "N/A",
+          "Native",
+          "Native",
+          "Native",
+          "Native",
+          "Bridge"
+        ]
+      },
+      "current_subsystems": {
+        "Core O(3) + QEq/DEQ/D4/Spin": 30865,
+        "Continuum Optics + Elasticity": 9935,
+        "Band Ham. + Live/Frozen Optics": 8877,
+        "EPC + Exact-AD Phonons": 6032,
+        "Apple Silicon MLX Engine": 6149,
+        "Data, Trainer & GUI/CLI": 25748,
+        "Inline Self-Tests": 250
+      },
+      "baseline_total_lines": null,
+      "baseline_subsystems": null
+    }
+  }
+}

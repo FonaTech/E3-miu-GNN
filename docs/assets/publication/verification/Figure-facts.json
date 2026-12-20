@@ -1,0 +1,101 @@
+{
+  "source": "E3_miu_GNN.py",
+  "sha256": "850188d25d3a9b0309f18ddee6360c6d58e460d0c748fc3d66cfbc9a8a7b4b5e",
+  "figures": [
+    {
+      "plate": "Shared features and staged physical observables",
+      "claims": [
+        "One local environment recurs on four parity channels.",
+        "Only charge and spin feed back in the depicted loop.",
+        "Both static response and Bloch states supply the last stage.",
+        "Force is the negative coordinate gradient of energy."
+      ],
+      "evidence": [
+        "BackboneState 11336–11343. Inversion of a polar vector changes its sign. A cross product of polar vectors is axial.",
+        "Analytic central well in registry.morse. Positive slope at the selected separation and a negative radial force.",
+        "ElectronPhononSocket 16358–16368. Diagram shows the wavevector bookkeeping, not a computed transition rate."
+      ]
+    },
+    {
+      "plate": "Screening, bound excitons and second-harmonic generation",
+      "claims": [
+        "Independent-particle approximation (IPA) and random phase approximation (RPA) use the same absorptive scale.",
+        "Bethe-Salpeter equation (BSE) gives bound peaks.",
+        "Optional electron-count bound on continuum weight.",
+        "Common scales for the synthetic optical fixture.",
+        "The blue shift is specific to the example.",
+        "Bound levels below a continuum.",
+        "Electronic and ionic terms are separate at zero frequency.",
+        "Opposite dipoles cancel under inversion."
+      ],
+      "evidence": [
+        "optical_reference.py. Common simulated scales, independent-particle peak and selected random phase approximation trace.",
+        "Bound pair in the Bethe-Salpeter picture. Discrete spectrum and pair contour are schematic.",
+        "coordinates.py. Shared top triangle and inverted or aligned bottom triangle. Electric-dipole selection rule only."
+      ]
+    },
+    {
+      "plate": "Bloch states, lattice vibrations and polar scattering",
+      "claims": [
+        "Same electronic states for optics and scattering.",
+        "The unit example is analytic.",
+        "Phonons use the conservative Hessian and the same reciprocal path.",
+        "The polar field is a separate mechanism."
+      ],
+      "evidence": [
+        "honeycomb_reference.py. Direct vertical gap at the zone corner. The optical sum samples the full zone.",
+        "Periodic Hessian. Opposite displacements at the zone centre. A scalar displacement per site in the unit example.",
+        "ElectronPhononSocket 16358–16386. Screened polar and short-range contributions are distinct."
+      ]
+    },
+    {
+      "plate": "Reference alignment and training-set calibration",
+      "claims": [
+        "Composition-dependent energy shifts.",
+        "Charge normalization per atom.",
+        "Balanced sampling requires observed classes.",
+        "Sparse masks select supervision.",
+        "Only training data determine an optional threshold."
+      ],
+      "evidence": [
+        "An additive constant has zero coordinate derivative at fixed composition.",
+        "Only observed targets enter the masked loss. A zero target can still be observed.",
+        "_gap_validation_report 58372–58406. Training balanced accuracy, fixed threshold in evaluation. Synthetic scores."
+      ]
+    },
+    {
+      "plate": "Observables and gradients across backends",
+      "claims": [
+        "One parameter state feeds either backend.",
+        "Solid arrows carry forward quantities.",
+        "Dashed paths return adjoints.",
+        "The bridge returns a VJP.",
+        "Archive compares two types of output for selected cases."
+      ],
+      "evidence": [
+        "Harmonic example in figure5.force_pair. Force loss differentiates the energy gradient again with respect to weights.",
+        "_MLXBridgeFunction 50161 and _MLXTrainingCall 50183. Frozen jobs and per-job vector-Jacobian products.",
+        "docs/MLX_BACKEND_AND_PARITY.md 104–111 and docs/assets/generated/figure_provenance.json. Four archived test families."
+      ]
+    },
+    {
+      "plate": "A common energy for atomic, electric and magnetic interactions",
+      "claims": [
+        "The visible layer numbers retain the physical arrangement in the supplied portrait.",
+        "The active terms feed one energy. Atomic and spin gradients have negative signs.",
+        "Charge equilibration constrains each structure to the specified total charge.",
+        "PME is optional and applies in suitable periodic geometries. D4 uses the equilibrated charges.",
+        "Global reversal leaves the spin energy invariant. An exchange-only pair illustrates the field direction.",
+        "The four conditioning signals feed three sets of coefficients. Gains multiply scalar or directional channels. Only scalar channels receive shifts.",
+        "The feedback cycle has a configured iteration count. It does not imply convergence.",
+        "The matrix and phonon curves use the same normalized example as the Bloch plate."
+      ],
+      "evidence": [
+        "Electrostatic conditions, charge conservation and dispersion. E3_miu_GNN.py lines 12390-12440, 41054-41097, 42261-42325.",
+        "TimeReversalSpinHamiltonian and effective_field. E3_miu_GNN.py lines 12122-12137, 42440-42558, 44985-45012.",
+        "Linear maps and feedback. E3_miu_GNN.py lines 10405-10409, 10972-10978, 11054-11070, 44304-44314, 44689-44761.",
+        "Total energy and derivatives. E3_miu_GNN.py lines 11927-11929, 32672-32684, 44865-44867, 44985-45016."
+      ]
+    }
+  ]
+}

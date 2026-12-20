@@ -1,405 +1,167 @@
-# Mixed-Granularity E(3)-mu-GNN
+# E(3)-mu-GNN
 
-E3-miu-GNN is a source-available research platform for learning atomistic energy
-surfaces together with electric, magnetic, and electronic response. It combines
-an E(3)-equivariant local graph representation with differentiable physical
-solvers, mixed-granularity feedback, and a mask-aware data/training system.
-The same model can be used from the GUI, command line, ASE, or headless Python
-and LLM workflows.
+**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
 
-> **Research status.** The three-layer architecture, canonical data pipeline,
-> training system, PyQt6 interface, and deterministic physics tests are
-> implemented. Reported dataset and short-run metrics are functional validation,
-> not a claim of a converged universal interatomic potential.
+[Advanced Release · Revised December 21, 2026](RELEASE_CANDIDATE_NOTES.md) · [Slides by Yufeng Zhan](docs/assets/publication/pdf/E3-miu-GNN-slides.pdf) · [Figure atlas](docs/assets/publication/pdf/E3-miu-GNN-atlas.pdf)
 
-![Mixed-granularity architecture](docs/assets/proposal/mixed-granularity-core.png)
+**A Unified Single-Backbone, Declarative Socket-v6 O(3)-Equivariant Graph Neural Network for 0D–3D Atomistic Mechanics, Electrostatics, Magnetism, Linear & Nonlinear Optics, Electronic Bands, and Electron-Phonon Coupling**
 
-*Figure 1. E(3)-mu-GNN atomic, domain-response, spin, and coupling architecture.*
+[![License](https://img.shields.io/badge/License-Research%20%26%20Non--Commercial%20v1.0-153B50.svg)](LICENSE)
+[![Backends](https://img.shields.io/badge/Backends-PyTorch%20%7C%20Apple%20MLX%20Metal-18757E.svg)](docs/MLX_BACKEND_AND_PARITY.md)
+[![Dimensionality](https://img.shields.io/badge/Domains-0D%20%7C%201D%20%7C%202D%20%7C%203D-4B987B.svg)](docs/PHYSICS.md)
 
-## Core capabilities
+`E3-miu-GNN` is an energy- and causality-constrained atomistic research platform implemented in a self-contained single-file runtime kernel (`E3_miu_GNN.py`, 87,856 lines; paired with the 19,403-line standalone regression suite `tests/test_kernel_regression.py`). One shared parity-aware O(3)-equivariant backbone (`UniversalL1Potential` + `BackboneState` + `EquivariantEdgeReadout`) drives **11 declarative physics sockets** across three ordered execution stages — spanning conservative potential energy surfaces, 0D–3D electrostatics and dispersion, magnetism, 2D/3D elasticity, frequency-resolved linear/nonlinear optical spectra (IPA, RPA, BSE, SHG), real-space electronic band Hamiltonians, exact-autodiff phonons, and electron-phonon coupling — with verified numerical parity across **PyTorch** and a native **Apple Silicon MLX Metal GPU** engine.
 
-The project combines three physical layers and the tooling needed to train and
-evaluate them:
+![Four atomic environments enter a shared backbone that supplies energy, response and electron-phonon calculations.](docs/assets/proposal/socket-v6-unified-backbone.png)
 
-- **Layer 1 — local atomic representation:** scalar, polar-vector, axial-vector,
-  symmetric-traceless $`L=2`$, and configurable $`L=3`$ channels with explicit
-  O(3) parity handling.
-- **Layer 2 — domain response:** differentiable constrained QEq, periodic
-  Ewald/PME through `torch-pme`, Thole-damped self-consistent polarization,
-  molecular DFT-D4, dipoles, polarizabilities, charges, C6, and Born effective
-  charges.
-- **Layer 3 — magnetic response:** geometry-conditioned Heisenberg exchange,
-  traceless single-ion anisotropy, Dzyaloshinskii–Moriya interaction,
-  magnetic moments, and effective spin fields, with capability gating when a
-  selected dataset or architecture does not activate a term.
-- **Cross-granularity feedback:** bounded FiLM modulation from charge,
-  electrostatic-potential, and spin invariants, with label-aware activity masks
-  that keep inactive L2/L3 mechanisms out of L1-only foundation graphs.
-- **Training and evaluation:** mask-aware mixed-label objectives, group-safe
-  fixed splits, staged Base/Response/Joint training, normalized multi-task
-  checkpoint selection, conservative cell-strain stress, BEC sum-rule and
-  coupling constraints, live plots, memory diagnostics, safe checkpoints, and
-  dataset-aware Auto Research with one-factor screening, physical-group
-  refinement, and independent confirmation.
-- **Data tooling:** canonical and Composite ragged HDF5, deterministic tier
-  construction, strict validation, provenance records, source-specific masks,
-  and rights-aware Hugging Face staging with Dataset Viewer tables.
+**One backbone across dimensions.** The planes show how the same atomic sites contribute to scalar, polar vector, axial vector and tensor channels. The gold loop carries a bounded update from the charge and spin calculations back to the shared features. The response stage supplies both electronic band states and the static response needed for polar electron-phonon coupling.
 
-## Architecture at a glance
+---
 
-The model follows a mixed-granularity path rather than treating every physical
-quantity as one undifferentiated scalar correction:
-
-1. **Layer 1** builds parity-aware equivariant local atomic features and a
-   short-range energy.
-2. **Layer 2** turns shared features into charge, electrostatic, polarization,
-   dispersion, and electric-response quantities using differentiable physical
-   solvers.
-3. **Layer 3** predicts geometry-conditioned spin interactions and magnetic
-   response while preserving time-reversal symmetry.
-4. **FiLM feedback** sends charge, potential, and spin invariants back into the
-   atomic representation, allowing domain and magnetic state to refine local
-   messages.
-
-The energy-producing branches are assembled before forces, stress, and response
-derivatives are evaluated. An optional electronic branch leaves this energy
-path and provides auxiliary supervision:
+## Architecture at a Glance
 
 ```mermaid
 flowchart LR
-    A[Structure and physical state] --> G[Neighbor graph]
-    G --> L1["Layer 1: parity-aware O(3) features"]
-    L1 --> PES[Short-range energy]
-    L1 --> R["Layer 2 response heads"]
-    R --> Q["QEq / PME / polarization / D4"]
-    R --> S["Layer 3 spin Hamiltonian"]
-    R --> W["Optional electronic Hamiltonian head"]
-    W --> WA["WALoss: training auxiliary"]
-    Q --> C[Charge and potential invariants]
-    S --> C2[Spin invariants]
-    C --> F[Bounded FiLM feedback]
-    C2 --> F
-    F --> L1
-    PES --> H[Effective Hamiltonian]
-    Q --> H
-    S --> H
-    H --> O[Energy, forces, stress, response, spin field]
+    IN["0D-3D Structures\nMolecule / Wire / 2D Sheet / 3D Bulk\nZ, R, cell, pbc, Q_tot, E_ext, S"] --> BB["Unified O(3) BackboneState\nUniversalL1Potential + Q/N charge_head\n+ EquivariantEdgeReadout (s, v, a, t2, t3)"]
+
+    subgraph S1["Stage 1: Conservative Energy Ledger"]
+        direction TB
+        E1["pes_core (E, F, 1D/2D/3D Stress, Binding)"]
+        E2["electrostatics_qeq (0D/1D/2D ew3dc/3D Ewald)"]
+        E3["polarization_deq (Thole Induced Dipoles)"]
+        E4["d4_dispersion (Molecular & Periodic D4)"]
+        E5["spin_hamiltonian (J, Di, Exchange-Odd DMI)"]
+    end
+
+    subgraph S2["Stage 2: Causal Response & Electronic Structure"]
+        direction TB
+        R1["elastic_mechanics (Mandel PSD + Schur HVP)"]
+        R2["static_em (Dipole, Electronic & Ionic Alpha, BEC)"]
+        R3["linear_optics_rpa (Prior, Retarded Poles, TRK, Dyson)"]
+        R4["exciton_bse (Transverse Congruence + Scissors)"]
+        R5["nonlinear_shg (Kleinman, Bond SHG, SO(3) 5-Sector)"]
+        R6["band_hamiltonian (Real-Space H/S, SOC, Liouville)"]
+    end
+
+    subgraph S3["Stage 3: Coupled Lattice Dynamics"]
+        Q1["epc_socket + ExactADSupercellEngine\n(3-Center Pulay + Metal-Gated Frohlich)"]
+    end
+
+    BB --> S1
+    BB --> S2
+    S1 -.->|"Bounded TR-Even FiLM Feedback"| BB
+    S1 --> Q1
+    R6 --> Q1
+    R2 -->|"Static response for polar coupling"| Q1
+    S1 --> ENG["Dual Backend Execution\nPyTorch Autograd  <===>  Apple MLX Metal GPU"]
+    S2 --> ENG
+    S3 --> ENG
 ```
 
-### Optional electronic alignment (WALoss)
+### Major Capabilities in the Unified Socket-v6 Kernel
 
-When paired, gauge-aligned orbital/Wannier labels are available, the Response
-features can also predict a fixed-dimension real-symmetric electronic
-Hamiltonian. WALoss compares it in the reference eigenspace,
+- **Unified 0D–3D Mechanics & Intensive Charge Conditioning**: `PeriodicGeometry` projects stresses (`stress`, `stress_sheet`, `stress_wire`) and susceptibilities onto canonical periodic measures ($`1, L, A, V`$), guaranteeing exact **vacuum-padding invariance** for 2D sheets. Intensive $`Q_{\mathrm{tot}}/N`$ conditioning (`condition_charge`, auto-enabled whenever charged rows appear) preserves exact supercell extensivity ($`E(2\times 2, 4Q)/4 = E(1\times 1, Q)`$ to machine precision).
+- **Dimension-Complete Stage-1 Physics**: Helmert-projected differentiable QEq (0D Gaussian open Green's function, 1D wire Ewald, 2D Yeh–Berkowitz `ew3dc`, 3D Ewald/PME), symmetric-solve Thole induced polarization, molecular & periodic DFT-D4 dispersion sharing QEq charges, time-reversal-even spin Hamiltonians with exchange-odd DMI, and bounded label-aware FiLM feedback.
+- **Causal Linear & Nonlinear Optical Kernel (`UniversalOpticalKernel` v12)**: Shared `UnifiedElectronicPrior` (dual SOC/no-SOC axes + Drude metal gate), retarded continuum threshold oscillators (`_retarded_threshold`, exact Kramers–Kronig & UHP complex broadening $`z=\omega+i\eta`$), all-electron TRK f-sum $`L_8`$ oscillator budget, paired bare-IPA $`\to`$ Dyson local-field RPA screening with modal vertices, excitonic BSE congruence, and parity-odd SHG with exact centrosymmetric cancellation, static Kleinman symmetry, exchange-odd bond polarizability, $`E^{\pm 2}`$ virtual moments, and orthogonal $\mathrm{SO}(3)$ 5-sector loss.
+- **Elastic Stability & Internal-Ion Relaxation**: `ElasticMechanicsSocket` guarantees mechanically positive-definite 2D/3D Mandel stiffness ($`\mathbf{C}_{\mathrm{Mandel}} \succ 0`$) anchored to PES strain curvature with internal-ion Schur-complement / Krylov HVP relaxation.
+- **Quantum Electronic Bands, First-Principles Optics & Exact-AD EPC**: Real-space equivariant $`H(\mathbf{R}), S(\mathbf{R})`$ with SOC (`BandHamiltonianSocket`), Kubo–Greenwood & Aversa–Sipe baselines with complex Liouville local fields (`BandOpticalBaselineSolver`, `CollectiveOpticalResidues`), image-resolved supercell block-Lanczos phonons (`ExactADSupercellEngine`, `CoupledForceConstants`), metal-gated polar Fröhlich EPC (`ElectronPhononSocket`), and memory-bounded `QuantumWindowEngine`.
+- **Multi-Source 0D–3D Generalization Contract**: Default-on hierarchical empirical-Bayes energy reference offset alignment (`"__default_shift__"` fallback for unseen elements), Response metal/insulator class balancing with single-class `w_zero_gap` circuit breaker, zero-leakage train-calibrated gap thresholds, smooth `asinh(x/50)` binding and rank-resolved ionic polarizability losses, and universal `DatasetAdapter` (`e3mu-hdf5-v1`, `e3mu-composite-hdf5-v1`, `Mixed2DArchive`, `extXYZ`, ASE `.traj`, Parquet).
+- **Native Apple Silicon MLX Metal GPU Engine (`MLXEngine`)**: Dual backend executing FP32 on Metal GPU (with `MLX_ENABLE_TF32=0` M5 NAX precision guard and custom Metal kernels) and FP64 on MLX CPU through `_MLXBridgeFunction` with verified forward and second-order VJP parity.
 
-```math
-\widetilde H=(U^*)^\dagger\widehat H U^*,
-\qquad
-\mathcal L_{\mathrm{WA}}
-=\lambda_{\mathrm d}\mathcal L_{\mathrm{diag}}
-+\lambda_{\mathrm o}\mathcal L_{\mathrm{off}}.
-```
+---
 
-The diagonal and strict-off-diagonal terms respectively track orbital-energy
-error and reference-state mixing. This branch is auxiliary: it is not the
-classical-spin Hamiltonian and does not enter $`E_{\mathrm{tot}}`$. The current
-Neo tiers do not contain these optional labels, while their energy, force,
-stress, electric-response, and spin targets remain usable. The full physical
-derivation and data contract are in [Physical mechanisms](docs/PHYSICS.md),
-[the paper](docs/PAPER.md), and [Datasets](docs/DATASETS.md).
+## Deterministic Verification and Dual-Backend Parity
 
-## Effective Hamiltonian
+The [measurement record](docs/assets/generated/figure_provenance.json) identifies the release kernel and the [plotting script](docs/assets/scripts/generate_kernel_figures.py) by their SHA-256 digests.
 
-The implemented model assembles
+- **Float64 invariants (`seed = 7`)**: O(3) rotation error `0`–`4.44e-16`, reflection `0`, time reversal `0`, QEq charge conservation `0`, QEq stationarity `1.17e-13`, conservative force FD `1.31e-11`, 2D sheet stress FD `6.13e-12 N/m`, $`2\times 2`$ charged supercell `0`, centrosymmetric SHG `2.69e-24` (1T vs 2H monolayer: `3.3e-18` vs `5.3e-03`), static Kleinman `8.47e-22`, static-optical $`\omega\to 0`$ closure `3.47e-18`, SO(3) 5-sector Parseval error `8.67e-19`.
+- **PyTorch and MLX on Apple M5 Max** with `MLX_ENABLE_TF32=0` gave relative discrepancies of $`5.5\times 10^{-16}`$–$`3.7\times 10^{-12}`$ in FP64 and $`2.5\times 10^{-7}`$–$`2.3\times 10^{-3}`$ in FP32. The [backend comparison](docs/MLX_BACKEND_AND_PARITY.md) identifies the two FP32 values above the plotted target.
+- **Built-in verification suites**: Fast core self-test (`self-test --quick`) inside `E3_miu_GNN.py` paired with 255 extracted checks and helpers in `tests/test_kernel_regression.py`, including `_optical_forward_self_checks` (`115/115` FP64, `102/102` FP32), `_strain_consistency_self_checks` (`75/75`), `test_static_optical_closure` (`14/14`), and `_shg_bond_self_checks` (`12/12`).
 
-```math
-E_{\mathrm{tot}} =
-E_{\mathrm{short}} + E_{\mathrm{QEq}} + E_{\mathrm{PME}}
-+ E_{\mathrm{D4}} + E_{\mathrm{spin}} + E_{\mathrm{resp}},
-```
+![Deterministic Float64 physics checks and PyTorch vs Apple Silicon MLX parity](docs/assets/generated/physics-self-tests.png)
 
-with electric response
+![Causal continuum threshold kernel, Dyson local-field screening, TRK budget, and sub-gap excess window](docs/assets/generated/optical-causal-kernel-and-dyson.png)
 
-```math
-E_{\mathrm{resp}}
-= -\boldsymbol{\mu}_{\mathrm{permanent}}\cdot\boldsymbol{\mathcal E}
-- \frac{1}{2}\boldsymbol{\mathcal E}^{\mathsf T}
-\boldsymbol{\alpha}\boldsymbol{\mathcal E}.
-```
+![Kernel subsystem breakdown and Socket Registry v6 0D-3D / dual-backend coverage matrix](docs/assets/generated/kernel-architecture-scale.png)
 
-Forces and spin fields remain derivatives of the same energy:
+> [!IMPORTANT]
+> Deterministic tests verify structural symmetries, conservation laws, causal closures, and backend parity. Short smoke baselines and open empirical validation boundaries are reported transparently in [Implementation status](IMPLEMENTATION_STATUS.md) and [Training and validation](docs/TRAINING_AND_VALIDATION.md); they must not be interpreted as finished production accuracy claims across all 96 elements.
 
-```math
-\mathbf F_i=-\frac{\partial E_{\mathrm{tot}}}{\partial \mathbf R_i},
-\qquad
-\boldsymbol\sigma=\frac{1}{V}\mathrm{sym}
-\frac{\partial E_{\mathrm{tot}}}{\partial\boldsymbol\varepsilon},
-\qquad
-\mathbf H_i^{\mathrm{eff}}=-\frac{\partial E_{\mathrm{spin}}}{\partial \mathbf S_i},
-\qquad
-Z^{*}_{i,\alpha\beta}=\frac{\partial \mu_\alpha}{\partial R_{i\beta}}.
-```
+---
 
-## Quick start
+## Quick Start
 
-Python 3.10 or newer is recommended.
+The verification commands generate temporary examples and run without the [Neo Tiny archive](datasets/README.md).
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+# On Apple Silicon (especially M5+ NAX GPUs), pin full FP32 precision before Python starts:
+export MLX_ENABLE_TF32=0
 
-pytest -q
-python E3_miu_GNN.py self-test
-python E3_miu_GNN.py gui
+# Run the fast built-in Float64 core physics verification suite
+python3 E3_miu_GNN.py self-test --quick
+
+# Run the extended physics checks and the data pipeline tests
+python3 tests/test_kernel_regression.py --pipeline
+
+# Regenerate all six figures and their numerical records
+python3 docs/assets/scripts/generate_kernel_figures.py \
+  --kernel E3_miu_GNN.py \
+  --out-dir build/verification-figures
 ```
 
-The GUI is the default research workflow for dataset inspection, architecture
-selection, training, live plots, solver residuals, memory monitoring, and
-Auto Research.
+---
 
-![PyQt6 research studio](docs/assets/gui/qt-research-studio.png)
+## Paper and Technical Documentation Map
 
-## Command-line workflows
+Every part of the implementation-aligned manuscript links to a deeper technical monograph:
 
-Inspect and validate a canonical dataset:
-
-```bash
-python Datasets_Preparation.py dataset-summary path/to/data.h5
-python Datasets_Preparation.py dataset-validate path/to/data.h5 --output validation.json
-```
-
-Train and evaluate:
-
-```bash
-python E3_miu_GNN.py train \
-  --dataset path/to/data.h5 \
-  --mode joint \
-  --device auto \
-  --epochs 50 \
-  --out-ckpt model.pt
-
-python E3_miu_GNN.py evaluate \
-  model.pt path/to/data.h5 \
-  --split test \
-  --output test_metrics.json
-```
-
-Canonical HDF5 training and evaluation stream structures and labels by
-default. Exact neighbor topology is cached once in a read-only, memory-mapped
-layout, CPU assembly is bounded to a two-batch prefetch window, and only the
-current batch is transferred to the accelerator. SE, Plus, and Max use lossless
-packed HDF5 arrays; contiguous rows are fetched as a batch and Composite caches
-use the same source-, selection-, cutoff-, and backend-keyed exact topology
-format. Use `--no-stream-hdf5` only for materialized debug comparisons; legacy
-extXYZ input is still parsed into memory. Measured
-Tiny RAM and I/O trade-offs are reported in
-[Training and validation](docs/TRAINING_AND_VALIDATION.md#memory-behavior).
-
-Convert an extXYZ file into the canonical schema:
-
-```bash
-python Datasets_Preparation.py dataset-extxyz \
-  input.extxyz.gz output.h5
-```
-
-Convert an older self-contained Composite file from embedded Parquet to the
-training-optimized packed layout without overwriting the source:
-
-```bash
-python Datasets_Preparation.py dataset-composite-pack-omat \
-  neo_plus_l1_l2_l3.h5 \
-  --output neo_plus_l1_l2_l3_packed.h5
-```
-
-Build and locally verify the Hugging Face Dataset Viewer tables without
-duplicating the complete HDF5 training rows:
-
-```bash
-python Datasets_Preparation.py dataset-viewer-build \
-  Datasets/Neo --verify-hf-datasets --overwrite
-```
-
-Run `python E3_miu_GNN.py --help` for training, evaluation, self-test, and GUI
-commands. Run `python Datasets_Preparation.py --help` for offline dataset,
-release-staging, and VASP data-generation commands. Legacy `dataset-*` and
-`vasp-*` invocations through `E3_miu_GNN.py` are lazily forwarded.
-
-### Model API and automation
-
-The repository includes a stable headless package for human scripts, ASE,
-workflow engines, and LLM agents:
-
-```bash
-python -m pip install -e .
-e3mu --pretty inspect model.pt
-e3mu predict model.pt POSCAR --properties energy,forces,stress --output prediction.json
-```
-
-```python
-from ase.io import read
-from e3mu import E3MUCalculator
-
-atoms = read("POSCAR")
-atoms.calc = E3MUCalculator("model.pt", device="auto", model_mode="auto")
-energy = atoms.get_potential_energy()
-forces = atoms.get_forces()
-stress = atoms.get_stress()  # fully periodic cells; use a stress-trained checkpoint
-```
-
-Checkpoint inspection reports the trained inference mode, supported elements,
-active physics, trusted outputs, and explicit limitations before a calculation
-runs. Versioned JSON schemas and LLM function contracts are stored in
-[`coupling/`](coupling/README.md). See the [API reference](docs/API.md),
-[interface guide](docs/INTERFACES.md), and [coupling guide](docs/COUPLING.md).
-The portable agent skill is in [`skills/e3-miu-gnn/`](skills/e3-miu-gnn/SKILL.md);
-runtime-specific install locations are listed in the interface guide.
-
-### Phonon workflow
-
-Launch the finite-displacement Phonopy interface with:
-
-```bash
-python Verify_Program_Phonon.py
-```
-
-Native mixed-granularity checkpoints default to `full_coupled`, so enabled
-QEq, PME, polarization, D4, FiLM, and available spin terms contribute to the
-same conservative energy used for forces. The interface also provides a
-`ground_only` comparison mode, unit-cell charge scaling, external fields,
-frozen ASE/VASP spin states, equilibrium-force subtraction, and CPU/MPS/CUDA
-device selection. SevenNet TorchScript exports remain ground-only by design.
-
-## Dataset access and policy
-
-The GitHub repository includes the Tiny file for a quick start. Small,
-Standard, Large, and release metadata are hosted in the
-[FonaTech/E3-miu-GNN Hugging Face dataset](https://huggingface.co/datasets/FonaTech/E3-miu-GNN).
-Neo uses two self-contained HDF5 layouts. Canonical Tiny, Small, Standard, and
-Large files use `e3mu-hdf5-v1` with root groups `structures/`, `labels/`,
-`masks/`, and `metadata/`. Composite SE, Plus, and Max files use
-`e3mu-composite-hdf5-v1`: the same four groups embed the complete Neo response
-payload, while `selection/`, `sources/omat24/packed/`, and
-`atomic_reference/` store a deterministic OMat24 foundation and its exact
-provenance. Missing labels are never fabricated, and incompatible absolute
-energy references are not silently mixed.
-
-The Hugging Face repository also exposes bounded real-structure previews and
-complete tier, label, and source summary tables. These Parquet views support
-browser inspection; the self-contained HDF5 files remain authoritative for
-training.
-
-| File/tier | Schema | Embedded Neo response | OMat24 foundation | Total structures | Total atoms | On-disk size | Status / intended use |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Tiny | canonical | 5,780 | 0 | 5,780 | 394,755 | 20.011 MiB | Fast functional checks; [GitHub](https://github.com/FonaTech/E3-miu-GNN/blob/main/Datasets/Neo/canonical/neo_tiny_l1_l2_l3.h5) |
-| Small | canonical | 16,703 | 0 | 16,703 | 1,069,318 | 51.218 MiB | Development experiments; [Hugging Face](https://huggingface.co/datasets/FonaTech/E3-miu-GNN/blob/main/canonical/neo_small_l1_l2_l3.h5) |
-| Standard | canonical | 46,414 | 0 | 46,414 | 2,316,736 | 0.120772 GiB | Portable mixed-granularity training; [Hugging Face](https://huggingface.co/datasets/FonaTech/E3-miu-GNN/blob/main/canonical/neo_mixed_l1_l2_l3.h5) |
-| SE | composite | Standard: 46,414 | 559,279 | 605,693 | 12,767,209 | 0.690297 GiB | Compact foundation; exact `1/180` Max selector |
-| Large | canonical | 613,267 | 0 | 613,267 | 17,760,024 | 1.219244 GiB | Trajectory-rich response training; [Hugging Face](https://huggingface.co/datasets/FonaTech/E3-miu-GNN/blob/main/canonical/neo_large_l1_l2_l3.h5) |
-| Plus | composite | Large: 613,267 | 25,206,004 | 25,819,271 | 488,227,614 | 38.237181 GiB | Quarter-scale material-family foundation |
-| Max | composite | Large: 613,267 | 100,670,282 | 101,283,549 | 1,899,323,661 | 128.559024 GiB | Full deduplicated OMat24 foundation |
-
-These are the seven supported tiers. Tiny $`\subset`$ Small $`\subset`$
-Standard; Large follows a separate, trajectory-rich construction policy rather
-than being a simple next nested sample.
-
-All Composite variants preserve source float64 geometry and labels without
-quantization. `selection/source_order`, `row_index`, `source_row_index`,
-`split_code`, and `atom_count` map each foundation record to the packed arrays.
-Copying one Composite `.h5` is sufficient for training; the original OMat24
-Parquet tree is not required. Plus and Max embed complete Large, whereas SE
-embeds complete Standard. Max removes 154,252 duplicate
-configuration IDs before selecting its 100,670,282 OMat24 records.
-
-Every one of these seven files omits the optional `wavefunction_dim` attribute
-(interpreted as no WALoss payload) and has no `orbital_hamiltonian` or
-`orbital_eigenvectors` dataset. Their existing energy, force, stress, response,
-and spin labels remain fully usable, but none can activate WALoss without
-separately collected and gauge-aligned electronic labels.
-
-The 2026-07-25 Tiny-Large revision adds raw non-OMat24 stress supervision from
-MPtrj and JARVIS-DFPT. Standard contains 22,873 stress records, including 112
-records with matched BEC and clamped-ion piezoelectric tensors and 12,000 with
-matched spin states. Large contains 505,848 stress records, including the same
-112 L2 records and 72,929 spin-conditioned L3 records. No paired
-target-minus-reference magnetoelastic labels have been fabricated; that loss
-remains disabled until the constrained-spin DFT campaign is completed. The
-current Plus and Max binaries embed this enriched Large payload. Their combined
-stress counts are 25,711,852 and 101,176,130, respectively; each retains the
-112 matched L2 records and 72,929 spin-conditioned L3 records from Large.
-
-Large-scale pretraining is currently in progress. The present release provides
-the architecture, training system, datasets, and validation tools; validated
-pretrained checkpoints will be published in a later project version.
-
-The software research license does not relicense dataset components. In particular,
-the archive-level redistribution terms for the transformed `BEC/H2O`,
-`BEC/MAPbI3`, and `BEC/dimer` records remain under review. Read
-[Dataset and licensing](docs/DATASETS.md) before redistributing a binary.
-
-## Verified behavior
-
-The current source tree passes its regression suite and deterministic physics
-self-test. The checked invariants include:
-
-- rotation and reflection behavior of energy, force, dipole, and
-  polarizability;
-- invariance of spin energy and odd transformation of the effective spin field
-  under simultaneous spin reversal;
-- graph-wise charge conservation and QEq stationarity;
-- conservative forces against finite differences;
-- conservative stress, clamped-ion piezoelectric response, stress-component
-  closure, and full-coupled magnetoelastic response against affine finite
-  differences;
-- differentiable QEq, PME, polarization, D4, FiLM, and Layer-3 losses;
-- WALoss reference-basis invariance, separate diagonal/off-diagonal
-  normalization, differentiability without a predicted eigensolver, paired
-  masks, and separation from the classical-spin Hamiltonian;
-- HDF5 mask semantics, group-safe splits, checkpoint round trips, and VASP
-  magnetic mapping.
-
-![Physics self-test margins](docs/assets/generated/physics-self-tests.png)
-
-Short benchmark values, dataset limitations, and memory measurements are
-reported in [Training and validation](docs/TRAINING_AND_VALIDATION.md). They
-must not be interpreted as production accuracy claims.
-
-## Paper and technical documentation
-
-The Markdown manuscript describes the implemented E(3)-GNN system. Each paper
-part maps to a deeper user or developer reference:
-
-| Manuscript part | Technical document |
+| Topic / Subsystem | Technical Document |
 | --- | --- |
-| Full paper | [Paper](docs/PAPER.md) |
-| Scientific background and scope | [Scientific background](docs/SCIENTIFIC_BACKGROUND.md) |
-| Three-layer network and coupling | [Architecture](docs/ARCHITECTURE.md) |
-| Hamiltonians and physical mechanisms | [Physics](docs/PHYSICS.md) |
-| Neo composition, schema, and rights | [Datasets](docs/DATASETS.md) |
-| Optimization, validation, and measured results | [Training and validation](docs/TRAINING_AND_VALIDATION.md) |
-| Installation and reproducibility | [Reproducibility](docs/REPRODUCIBILITY.md) |
-| Mathematical definitions and code map | [Formula reference](docs/FORMULAE.md) |
-| Python and ASE API | [Public API](docs/API.md) |
-| Human, script, and agent interfaces | [Interface guide](docs/INTERFACES.md) |
-| Phonopy, SevenNet-style, and workflow coupling | [Coupling](docs/COUPLING.md) |
-| Research license, commercial authorization, and official sources | [Licensing rationale (Chinese)](docs/LICENSE_RATIONALE.md) |
+| Full implementation-aligned manuscript | [Paper (`docs/PAPER.md`)](docs/PAPER.md) |
+| Live verification & empirical status matrix | [Implementation status (`IMPLEMENTATION_STATUS.md`)](IMPLEMENTATION_STATUS.md) |
+| Scientific motivation and theoretical scope | [Scientific background (`docs/SCIENTIFIC_BACKGROUND.md`)](docs/SCIENTIFIC_BACKGROUND.md) |
+| Unified single backbone & Socket Registry v6 | [Architecture (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) |
+| 0D–3D mechanics, electrostatics, D4, elasticity & spin | [Physics (`docs/PHYSICS.md`)](docs/PHYSICS.md) |
+| Complete mathematical catalog (Formulas 1–32) | [Formula reference (`docs/FORMULAE.md`)](docs/FORMULAE.md) |
+| **NEW** Causal optics, Dyson screening, TRK, BSE & SHG | [Optical & nonlinear response (`docs/OPTICAL_RESPONSE.md`)](docs/OPTICAL_RESPONSE.md) |
+| **NEW** Real-space bands, Liouville optics, phonons & EPC | [Quantum band & EPC (`docs/QUANTUM_BAND_AND_EPC.md`)](docs/QUANTUM_BAND_AND_EPC.md) |
+| **NEW** Multi-source alignment, $`Q/N`$ charge & calibration | [Multi-source & calibration (`docs/MULTISOURCE_AND_CALIBRATION.md`)](docs/MULTISOURCE_AND_CALIBRATION.md) |
+| **NEW** Native Apple Silicon MLX engine & backend parity | [MLX backend & parity (`docs/MLX_BACKEND_AND_PARITY.md`)](docs/MLX_BACKEND_AND_PARITY.md) |
+| **NEW** Concept figures & Nano Banana Pro prompt book | [Concept figure prompt book (`docs/assets/proposal/CONCEPT_FIGURE_PROMPTS.md`)](docs/assets/proposal/CONCEPT_FIGURE_PROMPTS.md) |
+| **NEW** Print vector PDFs, SVGs, 12-page Atlas & 15-slide deck | [Publication figure suite (`docs/assets/publication/README.md`)](docs/assets/publication/README.md) ([Atlas PDF](docs/assets/publication/pdf/E3-miu-GNN-atlas.pdf), [Slides PDF](docs/assets/publication/pdf/E3-miu-GNN-slides.pdf)) |
+| Cross-granularity FiLM & inter-socket coupling | [Coupling (`docs/COUPLING.md`)](docs/COUPLING.md) |
+| Neo 7-tier, Mixed2D, quantum & extXYZ schemas | [Datasets (`docs/DATASETS.md`)](docs/DATASETS.md) |
+| Staged training, validation scales & verified checks | [Training and validation (`docs/TRAINING_AND_VALIDATION.md`)](docs/TRAINING_AND_VALIDATION.md) |
+| Complete `ModelConfig`, `TrainConfig` & Python API | [API reference (`docs/API.md`)](docs/API.md) |
+| Tensor contracts, GUI Socket panels & ASE/SevenNet I/O | [Interface guide (`docs/INTERFACES.md`)](docs/INTERFACES.md) |
+| Environment pinning, self-tests & figure scripts | [Reproducibility (`docs/REPRODUCIBILITY.md`)](docs/REPRODUCIBILITY.md) |
+| Research license, commercial authorization & official sources | [Licensing rationale (Chinese)](docs/LICENSE_RATIONALE.md) |
 
-## Repository layout
+---
+
+## Repository Layout
 
 ```text
-E3_miu_GNN.py                 Single executable training implementation
-e3mu/                         Public Python, ASE, and JSON API
+E3_miu_GNN.py                 Single executable Socket-v6 runtime kernel (87,856 LOC)
+tests/test_kernel_regression.py  Companion physics and pipeline suite (19,403 LOC)
+tests/test_release.py            Pytest checks for the full command-line report
+e3mu/                         Public Python, ASE, and JSON API (Torch & MLX)
 coupling/                     Versioned schemas and integration examples
 skills/e3-miu-gnn/            LLM-callable workflow skill
-tests/                        Regression and physics tests
-docs/PAPER.md                 Markdown manuscript
-docs/*.md                     Technical and API documentation
-docs/assets/                  Architecture figures and measured plots
-Datasets/Neo/*.md             Dataset card, schema, provenance, and rights docs
+RELEASE_CANDIDATE_NOTES.md    Release-candidate changelog, pruning & verification summary
+IMPLEMENTATION_STATUS.md      Subsystem verification & boundary matrix
+docs/PAPER.md                 Implementation-aligned Markdown manuscript
+docs/*.md                     Technical monographs, formula map, and API guides
+docs/assets/generated/        Live 300-DPI Matplotlib physics figures & provenance JSON
+docs/assets/proposal/         6 integrated 2K PNG concept illustrations & prompt book
+docs/assets/publication/      Print 180 mm vector PDFs, SVGs, 12-page Atlas, 15-slide deck & anchor audits
+docs/assets/scripts/          Reproducible Matplotlib figure generation script
+datasets/                     Neo Tiny source counts and checksum (HDF5 omitted)
 requirements.txt              Complete research environment
 pyproject.toml                Installable package and `e3mu` entry point
 ```
+
+---
 
 ## Acknowledgements
 

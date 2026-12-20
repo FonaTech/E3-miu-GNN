@@ -34,7 +34,7 @@ def _common_inference(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("checkpoint")
     parser.add_argument("structure")
     parser.add_argument("--index", default="0", help="ASE index expression, for example 0 or :")
-    parser.add_argument("--device", default="auto", choices=("auto", "cpu", "mps", "cuda"))
+    parser.add_argument("--device", default="auto", choices=("auto", "cpu", "mps", "cuda", "mlx"))
     parser.add_argument("--model-mode", default="auto", choices=MODEL_MODES)
     parser.add_argument("--total-charge", type=float, default=0.0)
     parser.add_argument(
@@ -81,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate_parser.add_argument("dataset")
     evaluate_parser.add_argument("--split", choices=("train", "val", "test", "all"), default="test")
     evaluate_parser.add_argument("--batch-size", type=int, default=4)
-    evaluate_parser.add_argument("--device", choices=("auto", "cpu", "mps", "cuda"), default="auto")
+    evaluate_parser.add_argument("--device", choices=("auto", "cpu", "mps", "cuda", "mlx"), default="auto")
     evaluate_parser.add_argument("--output")
 
     phonon_parser = subparsers.add_parser("phonon", help="Run the Phonopy finite-displacement workflow")
