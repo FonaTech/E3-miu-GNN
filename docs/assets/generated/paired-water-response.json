@@ -1,0 +1,39 @@
+{
+  "script_sha256": "1ac0d0c5d3c00eac8ce8bcbc74951798de15b968ddcab4a7bb71c8ad5b44bf60",
+  "source": "Ang Gao and Richard C. Remsing, SCFNN, CC BY 4.0, https://zenodo.org/records/5521328",
+  "collection": "Neo Tiny, https://huggingface.co/datasets/FonaTech/E3-miu-GNN",
+  "sample": "Pairs with the same physical group, cell, ordered species and positions",
+  "convention": "Row lattice vectors, reduced endpoint difference in [-1/2, 1/2)",
+  "pairs": 127,
+  "fields": [
+    {
+      "field_V_per_angstrom": 0.1,
+      "pairs": 54,
+      "axial_branch_translations": 3,
+      "median_delta_dipole_z_e_angstrom": 0.6934606833939998,
+      "secant_quartiles_e_angstrom2_per_V": [
+        6.803910691502502,
+        6.9346068339399975,
+        7.078474118074998
+      ]
+    },
+    {
+      "field_V_per_angstrom": 0.2,
+      "pairs": 73,
+      "axial_branch_translations": 3,
+      "median_delta_dipole_z_e_angstrom": 1.3846542955999,
+      "secant_quartiles_e_angstrom2_per_V": [
+        6.7693664050099995,
+        6.923271477999499,
+        7.127644306799994
+      ]
+    }
+  ],
+  "example": {
+    "field_V_per_angstrom": 0.1,
+    "reduced_zero": 0.463966652485747,
+    "reduced_applied": -0.4910125166840964,
+    "subtraction": -0.9549791691698434,
+    "principal_difference": 0.04502083083015662
+  }
+}

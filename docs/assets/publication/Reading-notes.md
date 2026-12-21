@@ -4,24 +4,52 @@
 
 ## Shared features and staged physical observables
 
-Spatial inversion reverses the polar vector at the gold site in the upper plane. The axial vector below keeps its direction because both factors in the cross product change sign. The filled point lies to the right of the energy minimum at the open circle. The radial force is the negative slope of the energy curve, so a positive slope indicates attraction. The arrow connects the initial and final Bloch states in two different valleys of the electronic band structure. A phonon carries the difference in crystal momentum up to a reciprocal lattice vector. The name miu, pronounced mu, refers to the mixture of local bonding, charge redistribution and spin interactions.
+[Diagram](pdf/Figures/socket-v6-unified-backbone.pdf) · [Figure caption](Captions.md#shared-features-and-staged-physical-observables)
+
+Spatial inversion reverses the polar vector at the gold site and preserves the axial vector below it. Each factor in the cross product changes sign. The [angular sweep](../../ARCHITECTURE.md#a-bend-at-fixed-bond-lengths) holds two bond lengths fixed and follows the polar and rank-two features through the next interaction.
+
+The filled point on the energy curve lies to the right of the minimum. A positive slope gives a negative radial force, directed toward shorter separation. In the scattering plot, the arrow connects two valleys in the electronic dispersion. A phonon carries the difference in crystal momentum up to a reciprocal lattice vector.
 
 ## Screening, bound excitons and second-harmonic generation
 
-The bare and screened spectra share the same axes, with the independent-particle reference in pale blue. In this example, local-field screening shifts the dominant peak to higher photon energy and reduces its height. An excited electron can bind to the hole it leaves in the valence band of a crystal. The Bethe–Salpeter equation describes how this attraction produces discrete absorption peaks below the continuum edge. The coral arrows mark local second-order dipoles that reinforce each other in the structure on the left. On the right, inversion partners produce opposite dipoles that cancel the bulk electric-dipole contribution to the second harmonic. The screening curves come from the project simulation. The electron–hole pair and the local dipoles are schematic.
+[Diagram](pdf/Figures/optical-dyson-bse-shg-pipeline.pdf) · [Figure caption](Captions.md#screening-bound-excitons-and-second-harmonic-generation)
+
+The bare and screened spectra share a photon energy axis. In the [two-pole calculation](../../OPTICAL_RESPONSE.md#screening-a-pair-of-transitions) the local field shifts weight toward the higher resonance. At the intermediate screening strength the two peaks exchange their order in height.
+
+An excited electron can bind to the hole left in the valence band. A bound state gives a discrete absorption peak below the continuum when its optical matrix element is finite. The [electron–hole calculation](../../OPTICAL_RESPONSE.md#bound-electronhole-pairs) distinguishes these bright states from states that carry no optical weight.
+
+The coral arrows show local second-order dipoles. Their vector sum survives in the structure on the left. On the right, inversion partners have opposite dipoles. The [two coordination environments](../../OPTICAL_RESPONSE.md#second-harmonic-generation) test this cancellation at every incident energy.
 
 ## Bloch states, lattice vibrations and polar scattering
 
-Matching colours identify corresponding wavevectors on the path through the first Brillouin zone and the band plot. The gold arrow marks a transition at fixed wavevector, while the optical sum includes transitions throughout the zone. Energy curvature under atomic displacements determines the force constants. The sublattices move in opposite directions in this zone-centre optical mode. Rigid translation gives a zero-frequency acoustic mode. A polar vibration produces a long-range electric field that mobile carriers, shown in gold, can screen. The short-range deformation potential contributes separately to electron–phonon coupling. The band and phonon curves use a normalized honeycomb model. The polar interaction is a separate physical example.
+[Diagram](pdf/Figures/quantum-band-epc-supercell.pdf) · [Figure caption](Captions.md#bloch-states-lattice-vibrations-and-polar-scattering)
+
+Matching colors identify wave vectors on the path through the first Brillouin zone and the band plot. The gold arrow marks a vertical transition at fixed wave vector. The optical sum includes transitions throughout the zone. The [chain calculation](../../REPRODUCIBILITY.md#electronic-and-acoustic-dispersion-in-a-chain) shows the different effects of overlap and lattice translation on the two dispersions.
+
+The sublattices move in opposite directions in the zone-center optical mode. A rigid translation gives a zero-frequency acoustic mode. The lower right diagram shows a polar vibration producing an electric field that mobile carriers can screen. The [scattering amplitude](../../QUANTUM_BAND_AND_EPC.md#the-macroscopic-electric-field) sums the screened polar interaction and the short-range deformation potential before taking the squared magnitude.
 
 ## Reference alignment and training-set calibration
 
-At fixed composition, the reference correction has the same value for all configurations of the atoms. Shifting the energy curve vertically preserves its slope and the atomic forces. The switches reproduce the target mask for the bulk crystal. An observed target enters the loss through a closed switch even if its value is zero. Missing targets stop at open switches. The upper plot marks the threshold that maximizes balanced accuracy among the candidates on the training set. The score distributions change in the held-out set below, but the threshold stays fixed. The score distributions come from a synthetic calibration example. The masks illustrate target availability in each archive.
+[Diagram](pdf/Figures/multisource-0d-3d-contract.pdf) · [Figure caption](Captions.md#reference-alignment-and-training-set-calibration)
+
+At fixed composition the elemental correction has the same value for all configurations. Translating the energy curve vertically preserves its slope and the atomic forces. The [composition experiment](../../MULTISOURCE_AND_CALIBRATION.md#a-controlled-test-with-an-unseen-element) isolates the portion of this shift that transfers to an element absent from a source.
+
+The switches reproduce the target mask of the bulk crystal. A closed switch passes an observation to the loss even if its value is zero. The upper plot marks the threshold of maximum balanced accuracy in a synthetic training population. The [score distributions](../../MULTISOURCE_AND_CALIBRATION.md#worked-calibration-experiment) change in the held-out sample below, while the vertical threshold stays fixed.
 
 ## Observables and gradients across backends
 
-On both backends, the lower curve gives the force from the negative slope of the energy curve above it. The force loss requires mixed derivatives of energy in positions and model weights. The gold point marks the gradient of the loss at the output of the forward calculation. MLX computes a vector–Jacobian product for each active job and returns the summed parameter gradients to PyTorch. Circles mark observables and squares mark parameter gradients. For each archived test case, the comparison uses matched inputs on both backends and checks each error against its own tolerance. The archived tests cover potential energy, joint charge and spin, charge-conditioned energy and optical response.
+[Diagram](pdf/Figures/mlx-metal-dual-backend.pdf) · [Figure caption](Captions.md#observables-and-gradients-across-backends)
+
+The lower curve gives the force from the negative slope of the energy curve above it. A force loss requires mixed energy derivatives in positions and model weights. The [copper calculation](../../MLX_BACKEND_AND_PARITY.md#independent-perturbation-of-one-weight) varies one weight and measures the resulting change in the force loss independently.
+
+The gold point marks the loss derivative at the output. Apple MLX computes a vector–Jacobian product for each active calculation and returns the summed parameter gradients to PyTorch. Circles mark observables and squares mark parameter gradients. The [comparison](../../MLX_BACKEND_AND_PARITY.md#geometries-and-objectives) uses identical physical inputs on both paths.
 
 ## A common energy for atomic, electric and magnetic interactions
 
-Charge equilibration redistributes charge among the atoms while preserving the total charge specified for their structure. For the neutral pair shown here, electric field lines cross each equipotential at right angles. For this ferromagnetic exchange pair, the teal field at each site points along the coral spin on the neighbouring site. Reversing both spins reverses both fields. The exchange energy depends on their unchanged dot product. Charge, potential, squared spin length and pair alignment are unchanged by spin reversal. Each block learns a gain and shift for scalar features and a common gain for the directional features of each channel. After a fixed number of updates, the model sums the active energy contributions before calculating forces and fields.
+[Diagram](pdf/Figures/mixed-granularity-charge-spin-film.pdf) · [Figure caption](Captions.md#a-common-energy-for-atomic-electric-and-magnetic-interactions)
+
+Charge equilibration redistributes charge among the atoms at fixed total charge. For the neutral pair shown here, electric field lines cross each equipotential at right angles. The [neutral-pair solution](../../COUPLING.md#a-neutral-pair-in-a-uniform-field) shows how the charge transfer depends on the potential difference and the hardness in the neutral direction.
+
+For this ferromagnetic pair the teal field at each site points along the coral spin on the neighboring site. Reversing both spins reverses both fields and preserves the dot product that sets the exchange energy. Reversing only one spin changes the sign of the pair alignment.
+
+Charge, potential, squared spin length and alignment enter the atomic update. The model learns a gain and a shift for scalar features and one gain per directional channel. After the specified updates, the model differentiates the sum of active energy contributions. The [four-site calculation](../../REPRODUCIBILITY.md#full-matrices-and-perturbation-size) shows how the alignment input changes both forces and electric response.

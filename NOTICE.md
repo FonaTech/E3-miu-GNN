@@ -66,22 +66,15 @@ continues to apply. In particular:
 - The transformed `BEC/H2O`, `BEC/MAPbI3`, and `BEC/dimer` records remain
   blocked from public redistribution until archive-level rights are confirmed.
 
-These are existing project provenance records, not a fresh archive-level
-rights audit. See [docs/DATASETS.md](docs/DATASETS.md) and the upstream notices
-for the exact data version before publishing any dataset binary. The older
-`Datasets/Neo/LICENSES_AND_ATTRIBUTION.md` ledger referenced by project
-documentation is not included in this local snapshot.
+The [source ledger](https://huggingface.co/datasets/FonaTech/E3-miu-GNN/blob/main/LICENSES_AND_ATTRIBUTION.md) gives the attribution and distribution conditions for each collection. The [dataset guide](docs/DATASETS.md) describes the corresponding physical quantities.
 
 ## Data, checkpoints, and output files
 
-The Advanced-Release snapshot omits the mixed Neo Tiny HDF5 file. The
-[dataset inventory](datasets/README.md) records its source counts and checksum.
-This snapshot retains model checkpoints and results under `models/`.
-Their presence does not grant redistribution rights
-or place them under the root software license. Raw source archives, HDF5
-corpora, checkpoints, VASP outputs, POTCAR files, and other external material
-require their own applicable rights and notices. No new permission for those
-materials is granted here.
+The [dataset inventory](datasets/README.md) records the Neo Tiny source counts.
+The [models](models/) directory contains checkpoints and numerical results.
+Raw source archives, HDF5 corpora, checkpoints, VASP outputs, POTCAR files and
+other external material retain their own applicable rights and notices.
+The root software license grants no additional rights to these materials.
 
 ## Dependencies
 
@@ -92,9 +85,8 @@ In particular, [PyQt6 is offered under GPLv3 or Riverbank commercial terms,
 not LGPL](https://www.riverbankcomputing.com/software/pyqt/intro). A combination
 subject to GPL cannot also be distributed with this project's non-commercial
 restriction. Resolve the applicable permissions or replace incompatible
-components before distributing such a combination. This change does not
-establish that the current GUI or a bundled environment has been cleared for
-distribution. A project commercial agreement cannot grant Riverbank's rights.
+components before distributing such a combination. A project commercial
+agreement cannot grant Riverbank's rights.
 
 ## Research results
 

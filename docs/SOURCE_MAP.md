@@ -2,7 +2,7 @@
 
 **Yufeng Zhan and Guohua Hu**
 
-[Browse the kernel by physical process](../kernel/README.md) · [Open the complete implementation](../E3_miu_GNN.py) · [Read the model equations](FORMULAE.md)
+[Research documentation](README.md) · [Browse the kernel by physical process](../kernel/README.md) · [Open the complete implementation](../E3_miu_GNN.py) · [Read the model equations](FORMULAE.md)
 
 The [command line](../e3mu/cli.py), [Python interface](../e3mu/api.py) and [ASE calculator](../e3mu/calculator.py) load the same computational kernel. Its source resides in `E3_miu_GNN.py`. The `kernel/` directory divides the file at complete Python definitions. A class stays together with its methods, and a decorated function stays together with its decorators.
 
@@ -43,6 +43,7 @@ E3-miu-GNN/
 ├── tools/
 │   └── split_kernel.py               Rebuild and compare the source excerpts
 ├── docs/
+│   ├── README.md                     Research questions, calculations and reading guide
 │   ├── SOURCE_MAP.md                 Repository and source locations
 │   ├── WHY_E3_MIU_GNN.md             Name, symmetry and mixed granularity
 │   ├── PAPER.md                      Research article
@@ -63,17 +64,24 @@ E3-miu-GNN/
 │   ├── LICENSE_RATIONALE.md          Licensing rationale in Chinese
 │   ├── licensing/                    Licensing history and historical MIT text
 │   └── assets/
+│       ├── gui/                      Desktop training on twelve argon structures
 │       ├── proposal/                 Six diagrams used by the technical articles
 │       ├── publication/
 │       │   ├── README.md             Figure and slide index
 │       │   ├── Captions.md           Captions for the six figures
 │       │   ├── Reading-notes.md      Physical interpretation of individual details
 │       │   ├── svg/                  Vector drawings
-│       │   ├── pdf/                  Slide deck, atlas and individual Figures/
+│       │   ├── pdf/                  Article, slide deck, atlas and individual Figures/
 │       │   └── slides/               Individual presentation pages in PNG format
-│       ├── generated/                Numerical figures and figure_provenance.json
+│       ├── generated/                Numerical figures, measured arrays and units
 │       └── scripts/
 │           ├── generate_kernel_figures.py   Numerical examples and execution plan
+│           ├── measure_angular.py           Angle sweep at fixed bond lengths
+│           ├── measure_reciprocity.py       Spin, electric and mechanical derivatives
+│           ├── measure_relaxation.py        Modes under strain and electric field
+│           ├── measure_cluster.py           Validation and radial forces in argon
+│           ├── measure_quantum.py           Chain dispersion and polar screening
+│           ├── measure_water_response.py    Periodic dipoles at fixed geometry
 │           └── plot_neo_coverage.py         Structure counts and observed labels
 ├── IMPLEMENTATION_STATUS.md          Numerical tests and conditions
 ├── pyproject.toml                    Package metadata, dependencies and entry points
@@ -90,7 +98,7 @@ E3-miu-GNN/
 
 ## Tracing a calculation
 
-The [first calculation](../README.md#installation-and-first-calculation) starts with a checkpoint and [four positions](../coupling/cu4.xyz). The [calculator](../e3mu/calculator.py) converts the input geometry to an atomic graph. The [message-passing block](../kernel/03_backbone/05_interaction.py) updates the tensor features at each site. The [coupled model](../kernel/11_energy/10_coupled_model.py) evaluates the active energy contributions and differentiates the result.
+In the [first calculation](../README.md#installation-and-first-calculation), a checkpoint specifies the interactions among the copper atoms at [four positions](../coupling/cu4.xyz). The [calculator](../e3mu/calculator.py) builds the atomic graph on which the [message-passing block](../kernel/03_backbone/05_interaction.py) updates each site's features. The [coupled model](../kernel/11_energy/10_coupled_model.py) differentiates the sum of the active energy contributions to obtain the forces.
 
 For a spectral calculation, the [electronic prior](../kernel/05_response/01_electronic_prior.py) sets the transition thresholds. The [optical kernel](../kernel/05_response/04_optical_kernel.py) constructs the response at the requested photon energies. The [band solver](../kernel/08_screening/06_baseline.py) provides a complementary calculation from orbital matrix elements.
 
