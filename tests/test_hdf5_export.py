@@ -96,6 +96,26 @@ def test_metadata_and_conditioning_inputs(tmp_path, chunk):
     assert rows[0].cell is None and "source" not in rows[0].properties
 
 
+@pytest.mark.parametrize("chunk", [None, 2])
+def test_mixed_energy_references_match_before_and_after_export(tmp_path, chunk):
+    rows = [structure(i) for i in range(13)]
+    rows[3].properties["energy_reference"] = "DFT"
+    rows[6].properties["energy_reference"] = "DFT"
+    rows[9].properties["energy_reference"] = ""
+    rows[12].properties["energy_reference"] = "   "
+    rows[1].properties["energy_reference"] = "held-out"
+    train = [row for row in rows if row.properties["split"] == "train"]
+    expected = core._fit_config_reference_offsets(train, [18], [0.])
+    assert set(expected) == {"DFT"}
+    path = export(rows, tmp_path / "references.h5", chunk)
+    saved, plan = read_all(path)
+    assert [saved[i].properties["energy_reference"] for i in (0, 9, 12)] == [""] * 3
+    assert saved[1].properties["energy_reference"] == "held-out"
+    assert core._fit_hdf5_reference_offsets(plan, [18], [0.]) == expected
+    reloaded = [saved[i] for i in plan.train_indices]
+    assert core._fit_config_reference_offsets(reloaded, [18], [0.]) == expected
+
+
 @pytest.mark.parametrize("chunk", [None, 1, 2])
 def test_late_orbitals_and_sparse_optical_labels(tmp_path, chunk):
     rows = [structure(i) for i in range(4)]

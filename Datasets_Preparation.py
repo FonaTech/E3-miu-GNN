@@ -299,12 +299,12 @@ def _hdf5_metadata_row(cfg: Configuration, index: int) -> Dict[str, str]:
         "group_id": group, "parent_id": parent, "sample_id": sample,
         "split": stable_split(group), "response_family_id": parent,
         "perturbation_id": sample, "domain": "periodic" if any(cfg.pbc) else "molecular",
-        "energy_reference": "unknown", "provenance_id": "unknown",
-        "dataset_role": "unknown", "curriculum_role": "all",
+        "provenance_id": "unknown", "dataset_role": "unknown", "curriculum_role": "all",
         "config_type": str(cfg.config_type or ""),
         "stress_method_id": method, "stress_convention": "unknown",
     }
     row = {name: text(name, defaults.get(name, "")) for name in HDF5_METADATA_FIELDS}
+    row["energy_reference"] = row["energy_reference"].strip()
     row["split"] = row["split"].strip().lower()
     if row["split"] not in ("train", "val", "test"):
         raise ValueError(f"Invalid split {row['split']!r} for {sample}")
