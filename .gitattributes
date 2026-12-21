@@ -1,2 +1,6 @@
 # Preserve the byte offsets in PDF cross-reference tables on every platform.
 *.pdf binary
+
+# The source browser stores byte-exact excerpts, including the original line endings.
+E3_miu_GNN.py text eol=lf
+kernel/**/*.py text eol=lf

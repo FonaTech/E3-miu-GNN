@@ -1,10 +1,10 @@
 {
   "schema": "e3mu-task-v1",
   "action": "predict",
-  "checkpoint": "model_base.pt",
-  "structure": "mp-2998_BaTiO3.cif",
+  "checkpoint": "models/base model with E-MAE 0.1428eV_atoms.pt",
+  "structure": "coupling/cu4.xyz",
   "options": {
-    "device": "auto",
+    "device": "cpu",
     "model_mode": "auto",
     "properties": ["energy", "forces"],
     "spin_policy": "auto",

@@ -1,165 +1,101 @@
-# Multi-Source 0D–3D Generalization, Reference Alignment, and Calibration Contract
+# Combining energy references and calibrating electronic response
 
-**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
+**Yufeng Zhan and Guohua Hu**
 
-Real-world atomistic training corpora rarely originate from a single quantum-chemistry code, pseudopotential set, exchange-correlation functional, charge state, or periodic dimensionality. A single training run in `E3-miu-GNN` may combine 0D charged organic molecules (`QM7-X`), 1D nanoribbons, 2D layered sheets (`C2DB`, `QPOD`, `MC2D`, `2DMatPedia`), and 3D periodic bulk trajectories (`MPtrj`, `JARVIS-DFT`, `OMat24`, `SCFNN`, `DeepSPIN`).
+Two electronic-structure calculations can agree on the forces in a crystal and assign different zeros to its total energy. The crystal can also appear as a primitive cell in one archive and a supercell in another. These differences call for separate treatments. A composition-dependent shift aligns the energies. Charge per atom specifies the charge state independently of the cell size.
 
-This document specifies the **data-to-physics generalization contract** implemented across the unified Socket-v6 kernel (`E3_miu_GNN.py`), covering multi-reference energy alignment, intensive charge conditioning, dimensional unit projection, sparse-target class balancing, zero-leakage threshold calibration, and smooth auxiliary loss scaling.
+![Archive labels, reference alignment, charge per atom, selective supervision and threshold calibration.](assets/proposal/multisource-0d-3d-contract.png)
 
-![Four archives feed aligned energy references, per-atom charge conditioning, mask-aware supervision and one-way threshold transfer.](assets/proposal/multisource-0d-3d-contract.png)
+*Physical inputs and measured targets.* The horizontal lines represent energy references. The squares identify available target values. The final decision boundary comes from the training split and stays fixed during evaluation.
 
-**Calibration without validation leakage.** Only observed targets enter the loss. The curves on the right show the class distributions of the metal score in the synthetic calibration example. The vertical line marks the decision threshold fitted on training scores and held fixed for evaluation.
+## Aligning energies at fixed composition
 
----
+The [reference fit](../kernel/02_archives/01_energy_references.py#L77) groups training structures by `energy_reference`. A group can distinguish methods within one archive. In a structure $`g`$ with $`N_g`$ atoms, let $`n_{gZ}`$ count atoms of element $`Z`$. Define the fraction $`x_{gZ}=n_{gZ}/N_g`$ and the energy per atom $`y_g=E_g/N_g`$.
 
-## 1. Architectural Pipeline of the Multi-Source Contract
-
-```mermaid
-flowchart LR
-    subgraph Sources["Heterogeneous 0D-3D Archives"]
-        S0["0D Molecules\nQM7-X, charged ions"]
-        S1["1D Wires\nNanoribbons"]
-        S2["2D Sheets\nC2DB, QPOD, MC2D"]
-        S3["3D Bulk\nMPtrj, JARVIS, OMat24"]
-    end
-
-    S0 --> AD["DatasetAdapter\nHDF5 / Composite / extXYZ / .traj / Parquet"]
-    S1 --> AD
-    S2 --> AD
-    S3 --> AD
-
-    AD --> ALIGN["Hierarchical Empirical-Bayes\nReference Offset Alignment\n(__default_shift__ fallback)"]
-    AD --> CHG["Auto Intensive Charge\nConditioning (Q / N)"]
-    AD --> BAL["Stratified Subsampling &\nResponse Metal/Insulator\nClass Balancing"]
-
-    ALIGN --> KERN["Unified Socket-v6 Kernel\nMask-Aware Routing & 0D-3D Units"]
-    CHG --> KERN
-    BAL --> KERN
-
-    KERN --> CAL["Train-Split Gap Threshold\nCalibration (tau*)"]
-    CAL -->|"One-way threshold\n(zero validation leakage)"| VAL["Held-Out Validation &\nWeight-Independent Score"]
-```
-
----
-
-## 2. Hierarchical Multi-Reference Energy Offset Alignment
-
-### 2.1 The Cross-Functional Energy-Zero Problem
-
-Different DFT codes (VASP PAW-PBE, GPAW, Quantum ESPRESSO, FHI-aims) and pseudopotential libraries assign arbitrary per-element absolute energy zeros that can differ by $`0.5\text{–}10\;\mathrm{eV/atom}`$ even when their forces, stresses, and relative formation energies are mutually consistent. Treating all sources as sharing one global atomic reference vector either forces the short-range PES to absorb unphysical step discontinuities or requires excluding entire datasets from energy supervision.
-
-### 2.2 Empirical-Bayes Shrinkage with Unseen-Element Fallback (`_solve_reference_offset_table`)
-
-`TrainConfig.fit_energy_reference_offsets` defaults to `True`. Whenever two or more distinct source identities with valid energy labels appear in the training split (across both HDF5 streaming and extXYZ/ASE inputs), the trainer fits a hierarchical per-source atomic energy correction table $`\Delta E_{s, Z}`$ around the global atomic baseline $`E_Z^{(0)}`$:
-
-1. **Source mean shift ($`\bar{\delta}_s`$)**: Computed as the mean per-atom energy residual of source $`s`$ over its training structures after subtracting $`E_Z^{(0)}`$.
-2. **Ridge-regularized element deviations**: For each element $`Z`$ present in source $`s`$, solve the shrunken normal system around the source mean:
+A row of $`X_s`$ contains the fractions in one training structure from reference $`s`$. The vector $`b`$ contains the shared elemental energies. For the $`m_s`$ observations from that reference, the mean residual estimates the common change in energy zero,
 
 ```math
-\left(\mathbf{N}_s + \lambda_s \mathbf{I}\right) \left(\boldsymbol{\Delta}_s - \bar{\delta}_s \mathbf{1}\right)
-= \mathbf{r}_s - \mathbf{N}_s \left(\bar{\delta}_s \mathbf{1}\right),
+d_s=\frac{1}{m_s}\sum_{g\in s}\left(y_g-x_g^{\mathsf T}b\right).
 ```
 
-where $`\mathbf{N}_s = \sum_{g \in s} \mathbf{c}_g \mathbf{c}_g^{\mathsf{T}}`$ is the stoichiometry Gram matrix of training graphs in source $`s`$, $`\mathbf{r}_s`$ is the residual right-hand side, and $`\lambda_s > 0`$ prevents collinear or rare stoichiometries from blowing up individual element offsets.
-3. **Zero-shot unseen-element fallback (`"__default_shift__"`)**: For any element $`Z`$ absent from source $`s`$ during training (e.g., an out-of-distribution chemistry evaluated at inference or held-out validation), `UniversalL1Potential.reference_energy_delta` falls back to the source's stored `"__default_shift__"` ($`\bar{\delta}_s`$) rather than zero.
-
-Crucially, source offsets are pure **composition-dependent additive constants**: their coordinate and strain derivatives vanish identically, so conservative forces $`-\partial E / \partial \mathbf{R}`$, stresses, and harmonic force constants remain completely unaffected while multi-source absolute energies align smoothly onto one physical surface.
-
-![Multi-source alignment, charge conditioning, and smooth auxiliary scaling](assets/generated/multisource-alignment-and-charge.png)
-
----
-
-## 3. Intensive Supercell-Invariant Charge Conditioning (`condition_charge`)
-
-In corpora containing mixed oxidation states, doped 2D slabs, or charged molecular ions ($`Q_{\mathrm{tot}} \neq 0`$), a pure short-range PES that ignores net total charge is mathematically underdetermined even when QEq is disabled (such as during the Base stage).
-
-- **Automatic activation (`ModelConfig.condition_charge: Optional[bool] = None`)**: When left as `None`, the trainer scans the training dataset; if any training structure carries a finite non-zero total charge ($`|Q| > 10^{-6}`$), `condition_charge` automatically enables itself. Users can also force it explicitly (`True` or `False`).
-- **Intensive per-atom scaling ($`Q / N`$)**: Rather than feeding extensive total charge $`Q`$ into the short-range backbone (which would violate size extensivity upon supercell replication), `UniversalL1Potential` injects the intensive normalized density
+The second step estimates elemental corrections $`u_s`$ around the shifted reference. For elements represented in the training rows the system is
 
 ```math
-\bar{q}_g = \frac{Q_g}{N_g}
+(X_s^{\mathsf T}X_s+\lambda_s I)u_s
+=X_s^{\mathsf T}\left[y_s-X_s(b+d_s\mathbf 1)\right].
 ```
 
-into the initial scalar node embedding through a dedicated zero-initialized linear projection (`charge_head`).
-- **Exact physical invariants**:
-  1. For neutral structures ($`Q_g = 0`$), the perturbation is identically zero, preserving exact backwards compatibility with neutral checkpoints.
-  2. Under $`k_1 \times k_2 \times k_3`$ supercell replication with $`N \to K N`$ and $`Q \to K Q`$, the intensive input $`\bar{q}_g = (K Q)/(K N) = Q/N`$ is strictly invariant, guaranteeing $`E(K\text{-supercell}, K Q) = K \, E(1\text{-cell}, Q)`$ to machine precision (verified in Figure panel **b** above and in [physics-self-tests.png](assets/generated/physics-self-tests.png)).
-  3. The same intensive embedding is mirrored identically inside `MLXEngine` on Apple Silicon Metal GPU.
+The solver uses a small ridge when the number of samples is at least twice the number of represented elements. For smaller groups the ridge increases the influence of the common shift. A single observation determines only $`d_s`$. The [energy readout](../kernel/11_energy/01_potential.py) stores the following values.
 
----
+| Information available | Atomic reference used for element $`Z`$ |
+| --- | --- |
+| Element represented in the fitted group | $`b_Z+d_s+u_{sZ}`$ |
+| Element absent from a fitted group | $`b_Z+d_s`$, using `__default_shift__` |
+| No fitted entry for the group | $`b_Z`$ |
 
-## 4. Dimensional Generality (0D–3D) and Rank-Resolved Units
+At fixed composition, the change in total energy is a constant. Its derivatives with respect to displacement and strain vanish. The [HDF5](../kernel/02_archives/01_energy_references.py#L122) and [in-memory](../kernel/02_archives/01_energy_references.py#L191) readers both form their normal equations from per-atom energies and elemental fractions.
 
-Every structure carries an explicit lattice rank $`d \in \{0, 1, 2, 3\}`$ computed by `PeriodicGeometry` from its periodic boundary conditions (`pbc`) and non-degenerate lattice vectors:
+## A controlled test with an unseen element
 
-| Rank $`d`$ | Domain Label | Canonical Measure $`M_d`$ | Conservative Stress Observable | Linear Polarizability / Optical Reduced Unit |
-| --- | --- | --- | --- | --- |
-| `0` | `molecule` | $`1`$ | N/A | $`\mathrm{\AA}^3`$ (extensive molecular polarizability) |
-| `1` | `wire` | Length $`L`$ ($`\mathrm{\AA}`$) | `stress_wire` ($`\mathrm{eV/\AA}`$) | $`\mathrm{\AA}^2`$ (polarizability per unit length) |
-| `2` | `sheet` | Area $`A = \|\mathbf{a}_1 \times \mathbf{a}_2\|`$ ($`\mathrm{\AA}^2`$) | `stress_sheet` ($`\mathrm{N/m}`$) | $`\mathrm{\AA}`$ (2D sheet polarizability $`\alpha_{\mathrm{2D}}`$) |
-| `3` | `crystal` | Volume $`V = |\det\mathbf{C}|`$ ($`\mathrm{\AA}^3`$) | `stress` ($`\mathrm{eV/\AA}^3`$) | Dimensionless $`\boldsymbol{\varepsilon} - \mathbf{I}`$ |
+The [numerical example](assets/scripts/generate_kernel_figures.py) generates synthetic energies for four reference groups. Each group contains 120 compositions of silicon, sulfur, molybdenum and tungsten, with tungsten excluded from groups C and D. The energy noise has a standard deviation of 0.03 eV per atom. The random seed is 42.
 
-### Vacuum-Padding Invariance and Rank-Resolved Finalization
+![Reference errors on synthetic tungsten disulfide, a charge-conditioned supercell and derivatives of transformed labels.](assets/generated/multisource-alignment-and-charge.png)
 
-Because `UniversalOpticalKernel.project` and `PeriodicGeometry.measure` normalize every observable strictly by the periodic subspace measure $`M_d`$ rather than the full 3D simulation box volume, changing the out-of-plane vacuum height $`L_z`$ of a 2D sheet (from $`12\;\mathrm{\AA}`$ to $`32\;\mathrm{\AA}`$) produces **zero drift** in both `static_polarizability_reduced` and `stiffness_sheet`, eliminating the $`1/L_z`$ dilution artifact of naive 3D susceptibility formulas.
+*Sensitivity to reference choice, cell replication and target scale.* The first panel evaluates one tungsten disulfide composition under each synthetic reference. Its vertical axis is linear below 0.001 eV per atom and logarithmic above that value. The second compares a primitive cell with four repetitions. The last shows how the transformed target changes with the magnitude of the original value.
 
-At unit finalization, `polarizability_asinh_scales` applies distinct, physically matched scales by tensor kind (`static`, `ionic`, `relaxed`) and periodic dimension $`d \in \{0, 1, 2, 3\}`$ — including an enlarged 2D ionic scale ($`s_{\mathrm{ionic}, 2\mathrm{D}} = 5.0\;\mathrm{\AA}`$ instead of $`1.0`$) so high-dielectric ionic monolayers retain informative gradients rather than saturating inside the logarithmic asymptote of $`\mathrm{asinh}(x / s)`$.
+| Absolute error on WS₂ in eV per atom | Source C | Source D |
+| --- | ---: | ---: |
+| Shared reference | 0.40333 | 1.12667 |
+| Fitted sulfur reference, zero tungsten shift | 0.13606 | 0.38577 |
+| Fitted sulfur reference, common source shift for tungsten | 0.01027 | 0.00065 |
 
-![0D-3D dimensional invariance, elastic Mandel PSD guard, and zero-leakage calibration](assets/generated/dimensional-mechanics-and-calibration.png)
+The last two rows use identical sulfur coefficients. The difference isolates the treatment of tungsten. The [numerical record](assets/generated/figure_provenance.json) includes all four groups and the unrounded residuals.
 
----
+## Charge and cell replication
 
-## 5. Class Balancing, Stratified Sampling, and Zero-Leakage Calibration
+The [local charge descriptor](../kernel/03_backbone/07_readout.py#L70) contains $`(Q_g/N_g,1)`$. A learned linear map adds these two components to the scalar features before the local energy readout. With `condition_charge=None`, the trainer checks the training charges for a magnitude above $`10^{-6}`$ elementary charges.
 
-### 5.1 Response-Stage Metal/Insulator Class Balancing & Single-Class Guard
+Replicating both the cell and its charge $`m`$ times leaves $`mQ_g/(mN_g)`$ unchanged. Every repeated neighbourhood receives the same descriptor. With equivalent periodic environments, the total local energy scales by $`m`$. The independent [charge-equilibration solve](PHYSICS.md#electrostatics-and-polarization) constrains the sum of the site charges to the specified total.
 
-In heterogeneous 2D and 3D materials archives, metals and semiconductors often occur in heavily skewed ratios (or a specific response subset may be predominantly metallic or predominantly insulating). Left unbalanced, Response-stage optimization can collapse the Drude metal gate (`zero_gap_logit`) toward the majority class.
+The charge example uses a two-atom periodic sheet and a two-by-two supercell. The model has fixed, nonzero charge weights and runs in double precision. Across 21 charges from −2 to +3 elementary charges per primitive cell, the largest difference between $`E_1(Q)`$ and $`E_4(4Q)/4`$ was 1.11 × 10⁻¹⁶ eV.
 
-- **Balanced epoch sampling (`HDF5StreamPlan.gap_classes`, `ipa_gap_classes`)**: During the `response` and `joint` stages, the sampler explicitly tracks metallic ($`E_g = 0`$) versus gapped ($`E_g > 0`$) populations across both the primary gap axis and the independent IPA gap axis (`_shared_gap_axis`), constructing balanced sampling weights so both classes appear consistently in every epoch.
-- **Single-class `w_zero_gap` circuit breaker (`_training_gap_counts`)**: If a specialized dataset genuinely contains only one class (e.g., an all-molecular insulating QM7-X corpus or an all-metallic alloy archive), forcing a binary metal/insulator cross-entropy loss with zero negative examples causes unbounded logit drift. The trainer inspects `_training_gap_counts` on the active training split and automatically disarms `w_zero_gap` when either class count is zero, keeping the architecture universally safe for homogeneous and mixed datasets alike.
+## Supervision with sparse labels
 
-### 5.2 Zero-Leakage Train-Calibrated Gap Threshold (`gap_threshold_mode="calibrated"`)
+The [batch sampler](../kernel/15_execution/02_sampling.py) groups observations by force, stress and response coverage. When both gap classes are present, the [joint ordering](../kernel/17_interfaces/03_sheet_training.py#L56) puts one member of each class into as many batches as the available observations permit. The remaining structures fill the open positions. The sampler preserves the selected observations within the epoch.
 
-Evaluating metal false-negative rate (`zero_gap_fnr`) and insulator false-positive rate (`pos_gap_fpr`) requires a decision threshold $`\tau \in (0, 1)`$ on the predicted metallic probability $`p_{\mathrm{metal}} = \sigma(\text{zero\_gap\_logit})`$.
-
-Previously, tuning $`\tau`$ on validation predictions introduced optimistic validation leakage. In the unified kernel:
-
-1. At the end of each epoch, the trainer computes the optimal Youden-$`J`$ threshold
+Masks enter the loss at the level of the observed components. Each [auxiliary loss](../kernel/13_training/08_optical_losses.py#L214) applies its physical scale before the Huber reduction. For a target $`y`$, a smooth compression has the form
 
 ```math
-\tau^* = \arg\max_{\tau \in (0, 1)} \left[\mathrm{TPR}_{\mathrm{train}}(\tau) - \mathrm{FPR}_{\mathrm{train}}(\tau)\right]
+f_s(y)=s\,\operatorname{asinh}(y/s),\qquad
+f'_s(y)=\frac{1}{\sqrt{1+(y/s)^2}}.
 ```
 
-strictly on **training-split predictions** (never touching validation labels).
-2. The resulting frozen scalar $`\tau^*`$ is stored on `UnifiedElectronicPrior` (`set_calibration`) and serialized into the checkpoint, then applied unchanged to held-out validation and test splits (or overridden via `gap_threshold_mode="fixed"`, `gap_fixed_threshold=0.5`).
+The loss compares $`f_s(\widehat y)`$ with $`f_s(y)`$. Near zero the slope approaches one. Large values retain a finite influence that decreases smoothly with magnitude. The binding energy scale is 50 meV Å⁻². The [polarizability scales](../kernel/13_training/05_force_weights.py#L144) follow the physical units of each periodic rank.
 
-### 5.3 Decoupled Force-Strata Weighting & Stratified Rare-Target Subsampling
+| Reduced response | Molecule (Å³) | Wire (Å²) | Sheet (Å) | Bulk (dimensionless) |
+| --- | ---: | ---: | ---: | ---: |
+| Electronic | 10 | 5 | 10 | 5 |
+| Ionic | 10 | 5 | 5 | 2 |
+| Relaxed | 25 | 15 | 5 | 8 |
 
-- **Decoupled `stratify_force_weights: Optional[bool]`**: Batch sampling (`balance_force_stress_batches`) and per-sample loss reweighting (`stratify_force_weights`) are cleanly separated so rare high-force/stress frames can be surfaced in batches without distorting global unweighted force MAE statistics unless explicitly requested.
-- **Stratified subsampling (`subset_fraction < 1.0`)**: When subsampling large archives for rapid prototyping or Auto Research, rare response targets (e.g., SHG, BSE, BEC, stiffness, binding energy) are preserved proportionally by stratum rather than dropped by uniform random subsampling.
-- **Dead-parameter freezing during optimization**: Inside `_train_dual_layer_impl`, legacy or inactive heads whose sockets are dormant in the current stage have `requires_grad` temporarily frozen during optimizer stepping (without mutating `__init__`, so eval/self-check autograd probes remain intact).
+## Selecting a metal threshold on the training split
 
----
+The electronic prior predicts a probability $`p`$ for the zero-gap class. A decision threshold $`\tau`$ assigns that class when $`p\ge\tau`$. The continuous probability also enters the intraband optical response. Classification and spectral weighting use the same probability for different purposes.
 
-## 6. Smooth Auxiliary Losses and Physical Stability Guards
+The [calibration routine](../kernel/13_training/07_elastic_losses.py#L606) evaluates 71 thresholds from 0.15 to 0.85 on the training split. It maximizes balanced accuracy, which orders the candidates in the same way as Youden's statistic,
 
-Several auxiliary physical targets exhibit heavy tails or strict positive-definiteness invariants that destabilize raw quadratic losses:
+```math
+J(\tau)=\mathrm{TPR}(\tau)-\mathrm{FPR}(\tau),
+\qquad
+\mathrm{BA}(\tau)=\frac{1+J(\tau)}{2}.
+```
 
-| Target / Mechanism | Implemented Safeguard | Physical Rationale |
-| --- | --- | --- |
-| **Areal binding energy (`binding_energy_areal`)** | Smooth $`\mathrm{asinh}(x / 50)`$ Huber/MSE residual (`w_binding_energy_areal`) | Replaces the legacy discontinuous $`|y_{\mathrm{ref}}| \le 150\;\mathrm{meV/\AA}^2`$ hard filter cliff; retains smooth, bounded gradients for strongly bound layered materials while staying linear near van der Waals energies ($`10\text{–}40\;\mathrm{meV/\AA}^2`$). |
-| **2D elastic stiffness (`stiffness_sheet`)** | Softplus-floored Mandel PSD projection (`C_mandel > 0`) + per-sample loss cap + PES curvature anchor (`w_elastic_consistency`, `_optical_sample_cap`) | Guarantees positive elastic strain energy $`\frac{1}{2}\boldsymbol{\varepsilon}^{\mathsf{T}}\mathbf{C}\boldsymbol{\varepsilon} > 0`$ for every predicted sheet, while preventing outlier DFT stiffness labels from overwhelming the shared backbone. |
-| **Ionic & relaxed polarizability** | Dimension-specific $`\mathrm{asinh}(x / s_d)`$ (`s=5.0` for 2D ionic) + `IonicPolarizabilityHead` Gram PSD factorization $`\mathbf{L}\mathbf{L}^{\mathsf{T}}`$ | Ensures positive-semidefinite lattice polarizability across 0D–3D while avoiding gradient saturation on high-permittivity polar sheets. |
-| **Dynamic BSE frequency grid** | Adapts BSE quadrature range per structure from predicted excitonic / QP edge | Prevents wasted frequency points deep below the gap or truncated peaks in wide-gap insulators (e.g., hBN, oxides). |
-| **Sub-gap interband absorption** | Detached trapezoidal excess integral subtracting observed finite-$`\eta`$ tail (`_subgap_interband_absorption_loss`, 3D $`\varepsilon - 1`$ normalized) | Suppresses unphysical sub-gap leakage in insulators without fighting the finite broadening tail of DFT reference spectra. |
-| **Non-finite recovery** | Automatic step rollback and learning-rate decay (`nonfinite_recovery_attempts=3`, `nonfinite_lr_decay=0.25`) + corrupted sample skipping (`skip_bad_samples=True`) | Keeps multi-day mixed-corpus runs resilient against isolated malformed archive rows. |
+The true-positive rate (TPR) measures the fraction of zero-gap structures classified as metallic. The false-positive rate (FPR) measures the fraction of positive-gap structures assigned to that class. In a tie, the routine minimizes false positives for gaps below 0.25 eV. It then favours proximity to 0.5 and finally the larger threshold.
 
----
+The [training loop](../kernel/15_execution/03_training_loop.py) fits the threshold when both classes occur in the training records. It stores the threshold with the model and applies it unchanged to the validation records. With a single training class it disables the classification loss. The fixed-threshold option uses `gap_fixed_threshold`.
 
-## 7. Quick-Reference Configuration Summary
+![Response to vacuum height, calculated sheet stiffness and a classifier evaluated on independent scores.](assets/generated/dimensional-mechanics-and-calibration.png)
 
-Users migrating from earlier single-source configurations generally **do not need to modify existing training scripts** to benefit from this contract — the most impactful protections are either enabled by default or auto-detected from dataset contents:
+*Boundary conditions and classification.* Nine cell heights from 12 to 32 Å give the same reduced electronic polarizability and in-plane stiffness in the illustrated sheet calculation. The middle panel shows the smallest Mandel eigenvalue for each of twelve distorted sheets at fixed model weights. A multiplication sign with a count identifies overlapping points. The final panel uses synthetic scores for 300 zero-gap and 900 positive-gap training examples. The fitted threshold of 0.47 gives $`J=0.8458`$ on 80 zero-gap and 240 positive-gap validation examples.
 
-- **Default-on**: `fit_energy_reference_offsets=True`, `gap_threshold_mode="calibrated"`, `balance_force_stress_batches=True`, smooth `asinh(x/50)` binding loss, 2D ionic `asinh` scale `5.0`, single-class `w_zero_gap` guard, and dead-parameter freezing during training.
-- **Auto-detected**: `condition_charge=None` (auto-enables whenever non-zero `total_charge` is present in training data) and `stratify_force_weights=None`.
-- **Opt-in physics upgrades**: `optical_sum_budget`, `shg_bond_response`, `shg_virtual_moments`, `shg_irrep_loss`, `ipa_modal_screening`, `linear_normalize_multipoles`, `shg_normalize_multipoles`, `w_ipa`, and `bse_resonant_reference` (documented in [OPTICAL_RESPONSE.md](OPTICAL_RESPONSE.md) and [API.md](API.md)).
+The [training guide](TRAINING_AND_VALIDATION.md) describes model selection. The [reproducibility guide](REPRODUCIBILITY.md#calculations-behind-the-figures) gives the commands for the calculations above.

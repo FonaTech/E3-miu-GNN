@@ -1,162 +1,76 @@
-# Architecture
+# Architecture of E3-miu-GNN
 
-**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
+**Yufeng Zhan and Guohua Hu**
 
-`E3-miu-GNN` implements a **Unified Single-Backbone, Declarative Socket-v6** equivariant atomistic architecture inside `E3_miu_GNN.py` (87,856-line runtime kernel; companion regression suite in `tests/test_kernel_regression.py`). Rather than maintaining separate Layer-1 ground-state and Layer-2 response message-passing stacks (`BackupGroundModel` in earlier 2026 releases), the current kernel computes **one shared O(3)-equivariant `BackboneState`** (`UniversalL1Potential` + `EquivariantEdgeReadout` + lightweight `EquivariantAdapter`) and dispatches **11 declarative `PhysicsSocket` modules** across 3 ordered execution stages over 0D molecules, 1D wires, 2D sheets, and 3D crystals.
+A molecule and a periodic crystal can share the same local bonding geometry. Their long-range electrostatic interactions differ because the crystal repeats in space. E3-miu-GNN separates these two pieces of information. Its graph encodes a neighbourhood in three-dimensional space, and its cell geometry specifies the periodic images and the normalization of physical observables.
 
-![Four atomic environments enter a shared backbone that supplies energy, response and electron-phonon calculations.](assets/proposal/socket-v6-unified-backbone.png)
+[Source map](SOURCE_MAP.md) · [Kernel by physical process](../kernel/README.md) · [Derivation of E(3) equivariance](WHY_E3_MIU_GNN.md)
 
-**One backbone across dimensions.** The planes show how the same atomic sites contribute to scalar, polar vector, axial vector and tensor channels. The gold loop carries a bounded update from the charge and spin calculations back to the shared features. The response stage supplies both electronic band states and the static response needed for polar electron-phonon coupling.
+![Four atomic environments enter a shared backbone that supplies energy, response and electron–phonon calculations.](assets/proposal/socket-v6-unified-backbone.png)
 
-The [original mixed-granularity diagram](assets/proposal/mixed-granularity-core.png) shows the earlier design.
+*Shared representation across dimensions.* The four planes show the scalar, polar vector, axial vector and second-rank tensor features at the same sites. The gold loop carries information from charge and spin calculations back to the atomic graph.
 
----
+## Atomic representation
 
-## 1. Unified Backbone & Declarative Socket Registry v6
+[AtomicData](../kernel/01_foundations/04_graphs.py) stores the species and coordinates of each atom, together with the neighbour indices and periodic translation of each edge. [PeriodicGeometry](../kernel/04_geometry/01_geometry.py) constructs the subspace spanned by the periodic lattice vectors. The rank of this subspace determines the physical measure.
 
-```mermaid
-flowchart TB
-    IN["0D-3D Atomistic Batch\nZ, R, cell, pbc, Q_tot, E_ext, S"] --> GEO["PeriodicGeometry\nRank d in {0,1,2,3}, P_par, P_perp, Measure M_d"]
-    IN --> CHG["Intensive Charge Input\nQ / N -> charge_head (auto when Q != 0)"]
-    GEO --> L1["UniversalL1Potential\nShared O(3)-Equivariant Message Passing\n(s, v, a, t2, optional t3)"]
-    CHG --> L1
-    L1 --> EER["EquivariantEdgeReadout\nParity-Split Bond Features"]
-    L1 --> BS["BackboneState\nSingle Shared Representation"]
-    EER --> BS
+| Structure | Periodic directions | Mechanical normalization |
+| --- | ---: | --- |
+| Molecule | 0 | Atomic forces |
+| Wire | 1 | Energy derivative per repeat length |
+| Sheet | 2 | Energy derivative per in-plane area |
+| Crystal | 3 | Energy derivative per cell volume |
 
-    BS --> AD["EquivariantAdapter\nLightweight Response Bottleneck\n(No Second MPNN Stack)"]
+The [default backbone](../kernel/03_backbone/README.md) uses relative displacements, including lattice translations, and separates features by angular order and inversion parity. Each interaction combines a radial function with selected contractions of the neighbouring tensors. Shared scalar gates preserve the orientation of each tensor under a change of frame.
 
-    subgraph S1["Stage 1: Conservative Energy & Long-Range Feedback"]
-        direction LR
-        P1["pes_core\nShort-range E + Binding"]
-        P2["electrostatics_qeq\n0D/1D/2D ew3dc/3D Ewald QEq"]
-        P3["polarization_deq\nThole Induced Dipoles"]
-        P4["d4_dispersion\nMolecular & Periodic D4"]
-        P5["spin_hamiltonian\nJ, Di, Exchange-Odd DMI"]
-    end
+[BackboneState](../kernel/04_geometry/02_state.py) holds the node features and bond geometry of one evaluation. The base configuration carries `s`, `v`, `a` and `t2`. The two-dimensional training preset also carries `t3`. Modules that use the same state can read these features without constructing a separate atomic representation.
 
-    subgraph S2["Stage 2: Mechanical, Optical & Electronic Response"]
-        direction LR
-        R1["elastic_mechanics\n2D/3D Mandel Stiffness + PSD"]
-        R2["static_em\nDipole, Electronic & Ionic Alpha"]
-        R3["linear_optics_rpa\nIPA / Dyson RPA / Drude"]
-        R4["exciton_bse\nBSE Exciton Ladder"]
-        R5["nonlinear_shg\nRank-3 SHG + Kleinman + Bond"]
-        R6["band_hamiltonian\nReal-Space H(R), S(R) + SOC"]
-    end
+Spatial inversion transforms the entire specimen. The setting `e3mu_use_parity` separates features with opposite inversion parity. Reversing a directed edge exchanges the two endpoints of the same physical bond. The setting `enable_parity_split` resolves the symmetric and antisymmetric parts used by two-centre orbital matrices and exchange-odd magnetic interactions.
 
-    subgraph S3["Stage 3: Coupled Lattice Dynamics"]
-        Q1["epc_socket\n3-Center Short + Polar Frohlich EPC"]
-    end
+## Execution by physical dependency
 
-    BS --> S1
-    AD --> S2
-    BS --> R6
-    S1 -.->|"Bounded FiLM Feedback\n(charge, potential, TR-even spin)"| L1
-    R6 -->|"Distillation / Liouville Baseline"| R3
-    R6 --> Q1
-    R2 -->|"Static response for polar coupling"| Q1
-    S1 -->|"ExactADSupercellEngine /\nCoupledForceConstants"| Q1
+The [registry](../kernel/11_energy/01_potential.py) binds eleven physics modules, called sockets, to a common model. The [execution plan](../kernel/04_geometry/03_registry.py) orders the active calculations. It adds an induced-polarization step, `polarization_deq`, which shares the static response interface.
 
-    S1 --> E["Single Unified Energy Ledger\n_hamiltonian_energy(E_tot)"]
-    E --> D["Exact Autograd Derivatives\nForces, 1D/2D/3D Stress, BEC, H_eff, Hessians"]
-```
-
----
-
-## 2. Core Data Structures and Backbone Components
-
-### 2.1 `PeriodicGeometry` (0D–3D Canonical Subspace Representation)
-
-Every graph in a mixed-dimensional batch is classified into rank $`d \in \{0, 1, 2, 3\}`$ (`molecule`, `wire`, `sheet`, `crystal`) directly from its `pbc` flags and non-degenerate lattice vectors. `PeriodicGeometry` provides:
-
-- Canonical orthogonal projectors $`\mathbf{P}_{\parallel}`$ (spanning periodic directions) and $`\mathbf{P}_{\perp} = \mathbf{I} - \mathbf{P}_{\parallel}`$ (out-of-plane / non-periodic directions).
-- Canonical conjugate measure $`M_d`$: $`1`$ (0D), wire length $`L`$ (1D), sheet area $`A`$ (2D), or cell volume $`V`$ (3D).
-- Strain-conjugate projection `.project_stress` and rank-2 subspace projection `.project_tensor`, guaranteeing exact vacuum-padding invariance for 2D sheets and 1D wires.
-
-### 2.2 `UniversalL1Potential`, `BackboneState`, and `EquivariantEdgeReadout`
-
-The single O(3)-equivariant interaction backbone builds explicit parity-separated irreducible tensor channels on every atom:
-
-| Field in `BackboneState` | Representation | Parity ($`\mathbf{r} \mapsto -\mathbf{r}`$) | Time Reversal ($`\mathbf{S} \mapsto -\mathbf{S}`$) |
+| Stage | Socket | Physical operation | Implementation |
 | --- | --- | --- | --- |
-| `s` | Scalar ($`L=0, +`$) | Even | Even |
-| `v` | Polar vector ($`L=1, -`$) | Odd | Even |
-| `a` | Axial vector ($`L=1, +`$) | Even | Even (geometric) |
-| `t2` | Traceless symmetric rank-2 ($`L=2, +`$) | Even | Even |
-| `t3` *(optional, `e3mu_use_l3`)* | Traceless symmetric rank-3 ($`L=3, -`$) | Odd | Even |
+| Energy | `pes_core` | Local bonding energy, stress and areal binding | [PESCoreSocket](../kernel/04_geometry/05_energy_sockets.py) |
+| Energy | `electrostatics_qeq` | Constrained charge distribution and electrostatic energy | [ElectrostaticsQEqSocket](../kernel/04_geometry/05_energy_sockets.py) |
+| Energy | `d4_dispersion` | Charge-dependent dispersion for isolated and periodic systems | [D4DispersionSocket](../kernel/04_geometry/05_energy_sockets.py) |
+| Energy | `spin_hamiltonian` | Exchange, single-ion anisotropy and spin–orbit interactions | [SpinHamiltonianSocket](../kernel/05_response/06_response_sockets.py) |
+| Response | `elastic_mechanics` | Elastic stiffness and internal relaxation | [ElasticMechanicsSocket](../kernel/04_geometry/05_energy_sockets.py) |
+| Response | `static_em` | Dipole and static electronic and ionic response | [StaticEMSocket](../kernel/04_geometry/05_energy_sockets.py) |
+| Response | `band_hamiltonian` | Hamiltonian and overlap blocks, Bloch bands and transition amplitudes | [BandHamiltonianSocket](../kernel/09_hamiltonian/03_band_socket.py) |
+| Response | `linear_optics_rpa` | Independent-particle and screened optical spectra | [LinearOpticsRPASocket](../kernel/05_response/06_response_sockets.py) |
+| Response | `exciton_bse` | Bound electron–hole excitations | [ExcitonBSESocket](../kernel/05_response/06_response_sockets.py) |
+| Response | `nonlinear_shg` | Second-harmonic generation | [NonlinearSHGSocket](../kernel/05_response/06_response_sockets.py) |
+| Scattering | `epc_socket` | Electron–phonon matrix elements and linewidths | [ElectronPhononSocket](../kernel/05_response/06_response_sockets.py) |
 
-Key backbone capabilities added in the unified kernel:
+The stages specify a calculation order. The atomic, electric and magnetic branches in the [coupling diagram](COUPLING.md) all contribute to the first stage. The second stage supplies the electronic states and dielectric response used in the third.
 
-- **Smooth $`C^2`$ radial cutoff (`cutoff_c2=True`)** and configurable RBF basis (`rbf_type`, `pes_moment_cutoff`).
-- **Continuous chemistry embeddings (`enable_continuous_chem`, `chem_max_z=96`)** with optional training-time alchemical augmentation (`chem_aug_prob`, `chem_aug_noise_std`, `chem_aug_mix_max`).
-- **Intensive charge conditioning (`condition_charge`)**: Injects $`Q_{\mathrm{tot}}/N`$ into initial scalar embeddings via a zero-initialized projection, preserving exact supercell extensivity and backwards compatibility with neutral checkpoints (see [MULTISOURCE_AND_CALIBRATION.md](MULTISOURCE_AND_CALIBRATION.md)).
-- **`EquivariantEdgeReadout`**: Extracts learnable last-layer parity-split bond features (`edge_s`, `edge_s_anti`, `edge_v`, `edge_v_sym`, `edge_a`, `edge_a_sym`, `edge_t2`, `edge_t2_sym`, `edge_t3`, `edge_t3_anti`) directly from the final node representation and reverse-edge topology (`edge_rev_index`), serving `BandHamiltonianSocket`, `ElectronPhononSocket`, `SpinHamiltonianSocket`, and `UniversalRank3Residue` in one pass.
-- **`EquivariantAdapter`**: Lightweight response bottleneck over `BackboneState` that mixes invariant scalar channels and outputs per-channel multiplicative tensor scales without duplicating message-passing layers.
+## A single energy for forces and effective fields
 
----
-
-## 3. Declarative Socket Registry v6 (`SocketRegistry` & `_SocketPlan`)
-
-All physical heads and solvers inherit from `PhysicsSocket` and register metadata via `SocketUISpec` (socket ID, stage, target observables, supported 0D–3D domains, prerequisite sockets, UI controls, and loss-weight bindings). `SocketRouter` automatically resolves each socket into one of three declarative states from dataset masks and configuration: `AUTO_ACTIVE`, `OPTIONAL_COMPAT`, or `UNAVAILABLE`.
-
-`_SocketPlan` compiles the dependency DAG into a pure-metadata execution order (retaining no parameters, devices, or autograd tapes) across three stages:
-
-| Stage | Socket ID | Class | Depends On | Primary Observables & Physics |
-| :---: | --- | --- | --- | --- |
-| 1 | `pes_core` | `PESCoreSocket` | — | Short-range PES energy, forces, 1D/2D/3D stresses, areal binding energy |
-| 1 | `electrostatics_qeq` | `ElectrostaticsQEqSocket` | `pes_core` | Helmert-projected QEq charges (`0D` open Gaussian, `1D` wire Ewald, `2D` Yeh–Berkowitz `ew3dc`, `3D` Ewald/PME) |
-| 1 | `polarization_deq` *(plan stage)* | Thole DEQ sublayer | `electrostatics_qeq` | Exact symmetric-solve Thole induced dipoles & polarization energy |
-| 1 | `d4_dispersion` | `D4DispersionSocket` | `polarization_deq` | Charge-dependent DFT-D4 dispersion (molecular `tad-dftd4` & periodic lattice D4) |
-| 1 | `spin_hamiltonian` | `SpinHamiltonianSocket` | `pes_core` | Heisenberg $`J_{ij}`$, traceless anisotropy $`\mathbf{D}_i`$, exchange-odd axial DMI, $`\mathbf{m}_i`$, $`\mathbf{H}_i^{\mathrm{eff}}`$ |
-| 2 | `elastic_mechanics` | `ElasticMechanicsSocket` | `pes_core` | 2D/3D Mandel stiffness (`stiffness_sheet`), Mandel PSD guard, Schur/Krylov/adjoint strain consistency |
-| 2 | `static_em` | `StaticEMSocket` | `pes_core`, (`band_hamiltonian`) | Zero-field dipole, electronic static $`\boldsymbol{\alpha}_\infty = \mathbf{L}\mathbf{L}^{\mathsf{T}}`$, ionic & relaxed polarizability, BEC |
-| 2 | `linear_optics_rpa` | `LinearOpticsRPASocket` | `pes_core`, `static_em` | `UnifiedElectronicPrior`, causal continuum poles, TRK budget, bare IPA, Dyson local-field RPA, Drude intraband |
-| 2 | `exciton_bse` | `ExcitonBSESocket` | `linear_optics_rpa` | Transverse-congruence BSE exciton ladder, rigid-scissors frames, exciton binding energy |
-| 2 | `nonlinear_shg` | `NonlinearSHGSocket` | `linear_optics_rpa` | Rank-3 parity-odd SHG, exact static Kleinman limit, exchange-odd bond polarizability, $`E^{\pm 2}`$ moments, SO(3) 5-sector loss |
-| 2 | `band_hamiltonian` | `BandHamiltonianSocket` | `pes_core` | Real-space $`H(\mathbf{R}), S(\mathbf{R})`$, SOC, Bloch bands, band distillation, Kubo–Greenwood / Aversa–Sipe / Liouville optics |
-| 3 | `epc_socket` | `ElectronPhononSocket` | `band_hamiltonian`, `static_em` | Three-centre short-range EPC + metal-gated polar Fröhlich coupling + `ExactADSupercellEngine` phonons |
-
-![A pair representation supplies electronic bands and supercell phonons that meet at a scattering vertex.](assets/proposal/quantum-band-epc-supercell.png)
-
-**Shared electronic states.** The same Bloch states determine the optical transitions and the electronic part of the scattering vertex. The normalized honeycomb example uses one reciprocal-space path for the electronic bands and phonon frequencies. The lower right sketch illustrates how mobile carriers screen the electric field of a polar vibration.
-
----
-
-## 4. Single Energy Ledger and Derivative Interface
-
-All Stage-1 energy contributions combine in exactly one function, `_hamiltonian_energy`:
+The [energy function](../kernel/04_geometry/03_registry.py) adds the active contributions from short-range bonding, local charging, Coulomb interactions, dispersion, magnetism and electric response,
 
 ```math
-E_{\mathrm{tot}}
-= E_{\mathrm{PES}}
-+ E_{\mathrm{QEq, local}}
-+ E_{\mathrm{Coulomb/Ewald}}
-+ E_{\mathrm{D4}}
-+ E_{\mathrm{spin}}
-+ E_{\mathrm{resp}},
+E_{\mathrm{tot}}=
+E_{\mathrm{short}}+E_{\mathrm{charge,local}}+E_{\mathrm{Coulomb}}
++E_{\mathrm{disp}}+E_{\mathrm{spin}}+E_{\mathrm{field}}.
 ```
 
-guaranteeing that forces, 1D/2D/3D stresses, Born effective charges, piezoelectric tensors, magnetoelastic stresses, elastic stiffness Hessians, and dynamical matrices are exact derivatives of one conservative energy surface without double-counting field-charge work (`_permanent_field_energy`, `_induced_energy`).
+With charge conditioning enabled, the [local readout](../kernel/11_energy/01_potential.py) adds a projection of $`(Q/N,1)`$ to the scalar features before evaluating the atomic energy. A second path updates the atomic graph using [site-resolved charge, potential and spin information](COUPLING.md). The model differentiates the final energy with respect to positions and spins.
 
-![The atomic representation supplies charge and spin calculations. Bounded feedback returns to the shared features, while forces, force constants and effective fields follow from one energy.](assets/proposal/mixed-granularity-charge-spin-film.png)
+## Electronic and vibrational states
 
-**Coupled contributions to a single energy.** The layer numbers identify the atomic, electric and magnetic contributions within the energy stage. The gold path returns charge, potential and spin information to the shared features through feature-wise linear modulation (FiLM). The model differentiates the total energy in position and spin coordinates to obtain forces, force constants and effective fields.
+The real-space Hamiltonian and overlap matrices encode the orbital environment. Their Bloch sums determine the electronic states. On a parallel path, derivatives of the energy in a supercell give real-space force constants. The [scattering calculation](QUANTUM_BAND_AND_EPC.md) combines both sets of states with a change in the electronic Hamiltonian along a vibrational mode.
 
----
+![A bond representation supplies electronic bands and supercell phonons that meet at a scattering vertex.](assets/proposal/quantum-band-epc-supercell.png)
 
-## 5. Dual-Backend Execution & Subsystem Composition
+*Electronic and vibrational states.* The upper path follows orbital blocks to electronic bands and optical transitions. The lower path follows displacements to phonon modes. The normalized honeycomb model illustrates the two dispersions. The polar interaction represents a separate material response.
 
-`MixedGranularityE3GNN` executes natively in PyTorch (CPU / CUDA / MPS) and transparently binds to **`MLXEngine`** on Apple Silicon unified memory (Metal GPU FP32 + native CPU FP64) through `_MLXBridgeFunction` with verified forward and second-order gradient parity (see [MLX_BACKEND_AND_PARITY.md](MLX_BACKEND_AND_PARITY.md)).
+## Source organization and execution
 
-![Kernel subsystem architecture breakdown and 11-socket 0D-3D / dual-backend coverage matrix](assets/generated/kernel-architecture-scale.png)
+The executable [kernel](../E3_miu_GNN.py) and its [source excerpts](SOURCE_MAP.md#kernel-directory-tree) contain the same definitions in the same order. The [PyTorch and MLX implementations](MLX_BACKEND_AND_PARITY.md) share checkpoint parameters. The ground-state TorchScript export uses the parity setting stored in the checkpoint.
 
----
+![Source lines in each topic and direct dependencies read from the execution plan.](assets/generated/kernel-architecture-scale.png)
 
-## 6. Checkpoint Compatibility & Schema Versioning
-
-The unified kernel maintains strict forward-compatible state-dict migration (`_load_from_state_dict`) across every versioned module:
-
-- `UniversalOpticalKernel` (`_version = 12`), `UniversalRank3Residue` (`_version = 3` / `4` with `shg_bond_response`), `StaticEMSocket` (`_version = 2`), `BandHamiltonianSocket` (`_version = 6`), `ElectronPhononSocket` (`_version = 8`), and `GUI_CONFIG_VERSION = 6`.
-- Opt-in physics upgrades (`condition_charge`, `shg_bond_response`, `shg_virtual_moments`, `ipa_modal_screening`, `optical_sum_budget`, `linear/shg_normalize_multipoles`) initialize cleanly to identity/zero perturbations when loading earlier checkpoints, preserving exact backward reproducibility while allowing seamless warm-start upgrades.
-- Legacy fixed-dimension `WavefunctionHamiltonianHead` (`WALoss`) remains supported via `ModelConfig.legacy_wf_head=True` without colliding with `BandHamiltonianSocket`.
+*Source organization and calculation routes.* The bars count source lines in the seventeen sections of the [kernel index](../kernel/README.md). Each matrix row names an operation and its stage. Teal cells identify required predecessors. Gold cells impose an order when both operations are active. For example, the dispersion calculation requires the charge solution and follows induced polarization when present. Shared backbone inputs are implicit. The [numerical comparison](MLX_BACKEND_AND_PARITY.md) reports forward and gradient differences for individual calculations.

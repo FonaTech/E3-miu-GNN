@@ -1,98 +1,94 @@
-# Cross-Granularity Coupling, Label-Aware Gating, and Socket Orchestration
+# Charge and spin feedback in the atomic graph
 
 **E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
 
-This document details how physical states exchange information across atomic, electrostatic, magnetic, optical, and lattice-dynamical scales inside the Socket-v6 `E3-miu-GNN` kernel (`E3_miu_GNN.py`) without breaking O(3) symmetry, time-reversal invariance, or conservative energy-derivative consistency.
+Two atoms can have the same nearest neighbours and experience different electric potentials. The difference enters the local interaction through the charge and potential at each site. Magnetic order provides a second route through the alignment of adjacent spins. This exchange between physical descriptions gives [*miu* its meaning](WHY_E3_MIU_GNN.md).
 
----
+![Charge equilibration and a spin Hamiltonian supply four scalar inputs to the graph. The model differentiates the resulting energy with respect to positions and spins.](assets/proposal/mixed-granularity-charge-spin-film.png)
 
-## 1. Closed-Loop Stage-1 FiLM Feedback
+*Electric and magnetic contributions to a common energy.* Charge equilibration (QEq) constrains the sum of the site charges. The magnetic branch calculates exchange, anisotropy and, when enabled, the Dzyaloshinskii–Moriya interaction (DMI). Feature-wise linear modulation (FiLM) returns scalar information from both branches to the graph.
 
-![The atomic representation supplies charge and spin calculations. Bounded feedback returns to the shared features, while forces, force constants and effective fields follow from one energy.](assets/proposal/mixed-granularity-charge-spin-film.png)
+## From a graph to its local fields
 
-**Coupled contributions to a single energy.** Layer 1 (atomic interactions), Layer 2 (QEq, long-range electrostatics, and DFT-D4), and Layer 3 (time-reversal-even spin Hamiltonian) assemble into one total energy before differentiation, while bounded FiLM feedback returns charge, potential, and spin invariants to the shared backbone.
-
-When `ModelConfig.enable_film=True` and `coupling_iterations > 1`, the kernel runs a bounded self-consistent feedback loop between the shared `UniversalL1Potential` backbone and Stage-1 electrostatic/magnetic solvers (`_SocketPlan.energy_feedback`):
-
-```mermaid
-sequenceDiagram
-    participant BB as UniversalL1Potential (BackboneState)
-    participant QEq as ElectrostaticsQEqSocket
-    participant Spin as SpinHamiltonianSocket
-    participant FiLM as Parity-Safe FiLM Generator
-    participant Resp as Stage-1 DEQ/D4 & Stage-2/3 Sockets
-
-    BB->>QEq: Initial chi, hardness (Q/N conditioned)
-    BB->>Spin: Initial scalar, polar, axial, t2 features
-    loop Up to coupling_iterations (stop if max |Delta q| < coupling_tol)
-        QEq-->>FiLM: Equilibrium q_i, electrostatic potential phi_i
-        Spin-->>FiLM: TR-even invariants ||S_i||^2 and mean(S_i . S_j)
-        FiLM-->>BB: Bounded scale (1 + 0.25 tanh gamma) & scalar bias beta
-        BB->>BB: Recompute modulated O(3) interaction layers
-        BB->>QEq: Updated chi, hardness
-        BB->>Spin: Updated J_ij, D_i, DMI
-    end
-    BB->>Resp: Converged BackboneState + converged charges q*
-```
-
-### 1.1 Parity-Safe and Time-Reversal-Even Condition Vector
-
-Raw spin vectors $`\mathbf{S}_i`$ are axial and time-reversal-odd, so injecting them directly into invariant scalar gates would violate both O(3) equivariance and time-reversal symmetry ($`\mathbf{S}_i \mapsto -\mathbf{S}_i`$). Instead, the FiLM condition vector at atom $`i`$ uses strictly invariant, time-reversal-even scalars:
+The [first evaluation](../kernel/11_energy/10_coupled_model.py) computes atomic features, local energies, site charges and magnetic observables for the active interactions. With feedback enabled, a site receives its previous charge $`q_i`$ and potential $`\phi_i`$, its squared spin length and a measure of neighbouring spin alignment. In the smooth-cutoff model the latter is
 
 ```math
-\mathbf{c}_i = \left[
-\tanh(q_i),\;
-\tanh\!\left(\frac{\phi_i}{10}\right),\;
-\|\mathbf{S}_i\|^2,\;
-\frac{1}{|\mathcal{N}(i)|}\sum_{j\in\mathcal{N}(i)} \mathbf{S}_i \cdot \mathbf{S}_j
-\right].
+m_i=\frac{\sum_j f_c(r_{ij})\,\mathbf S_i\cdot\mathbf S_j}
+{\sqrt{1+\left(\sum_j f_c(r_{ij})\right)^2}} .
 ```
 
-### 1.2 Bounded Multiplicative Tensor Modulation
+The cutoff $`f_c`$ reduces the contribution of a neighbour continuously as it leaves the interaction region. Earlier checkpoints with discrete neighbour counts use the arithmetic mean of the pairwise dot products.
 
-Every atomic interaction block modulates scalar channels with bounded scale and bias, while higher-order geometric tensors receive **strictly multiplicative** bounded scaling (never an additive bias that would break rotational or inversion equivariance):
+Define $`b_c(x)=x/\sqrt{1+(x/c)^2}`$. In the internal units of the model, the four inputs are
 
 ```math
-\mathbf{s}_i \leftarrow \left[1 + 0.25\tanh\boldsymbol{\gamma}_i^{(s)}\right]\odot\mathbf{s}_i + \boldsymbol{\beta}_i^{(s)},
+\mathbf c_i =
+\left(
+  a_i^{\mathrm{el}}\tanh q_i,\,
+  a_i^{\mathrm{el}}\tanh(\phi_i/10),\,
+  a_i^{\mathrm{mag}} b_4(\mathbf S_i\cdot\mathbf S_i),\,
+  a_i^{\mathrm{mag}} b_4(m_i)
+\right).
 ```
 
+The activity factors $`a^{\mathrm{el}}`$ and $`a^{\mathrm{mag}}`$ select the electric and magnetic contributions for each structure. Reversing every spin leaves the two spin inputs unchanged. Their values also survive a reflection, since a pair of axial vectors contributes two determinant factors.
+
+## Modulation of the atomic features
+
+Each [interaction block](../kernel/03_backbone/06_propagation.py) maps the four inputs to three arrays $`g_s,h_s,g_t`$, one entry per feature channel. In an active block the scalar $`s`$ and each directional feature $`X`$ update as
+
 ```math
-\mathbf{X}_i^{(L)} \leftarrow \left[1 + 0.25\tanh\boldsymbol{\gamma}_i^{(L)}\right]\odot\mathbf{X}_i^{(L)},
+\begin{aligned}
+s &\leftarrow \bigl(1+0.25\tanh g_s\bigr)s+b_5(h_s),\\
+X &\leftarrow \bigl(1+0.25\tanh g_t\bigr)X,
+\qquad X\in\{\mathbf v,\mathbf a,T^{(2)},T^{(3)}\}.
+\end{aligned}
+```
+
+The directional gain is shared across the components and tensor orders of a channel. A rotation or reflection therefore commutes with modulation. When both mechanisms are inactive, the projected coefficients vanish and the features pass through unchanged.
+
+## Feedback steps and residuals
+
+Setting `enable_film=True` enables feedback when the calculation uses response terms and at least one relevant physical mechanism. After the initial evaluation, the model performs `max(1, coupling_iterations)` updates. The base configuration specifies two updates. Each updates the graph, local energy, charge distribution and magnetic observables.
+
+The next charge input averages the previous input and the new solution with equal weights. With `periodic_charge_flow` active, the potential uses the same averaging rule. Other configurations use the latest potential. The model tracks changes in charge and magnetic moment for each structure. Their larger mean change gives `coupling_residual`. The number of updates stays fixed throughout a calculation.
+
+The model retains the derivative path through the updates when evaluating forces, stress, dipoles and effective magnetic fields. Direct response fitting can truncate the gradient through earlier feedback states with `response_phantom_gradient`.
+
+## Isolating the effect of spin alignment
+
+The [four-site example](REPRODUCIBILITY.md#spin-and-displacement-reciprocity) holds all positions and the applied field fixed. Reversing the second spin preserves its length and changes its alignment with its neighbours. Reversing all four spins preserves every pairwise dot product.
+
+The [model constructor](../kernel/11_energy/10_coupled_model.py#L26-L30) initializes the two spin columns of the modulation weights to zero. With fixed nonzero exchange and anisotropy parameters, reversing one spin changes the energy while the site charges stay fixed. A second calculation assigns nonzero coefficients only to the spin-alignment column of these two inputs. All other parameters remain the same.
+
+| Site | Change in charge on reversing spin 2, in elementary charges |
+| ---: | ---: |
+| 1 | $`+4.08528\times10^{-6}`$ |
+| 2 | $`+1.78337\times10^{-5}`$ |
+| 3 | $`-1.01518\times10^{-5}`$ |
+| 4 | $`-1.17672\times10^{-5}`$ |
+
+The unrounded changes sum to $`4.61\times10^{-19}`$ elementary charges. With all spins reversed, the charges, forces and energy are unchanged and the effective magnetic fields reverse. The [test](../tests/test_euclidean_symmetry.py) uses double precision and the same total charge in every solve.
+
+## Mechanical and magnetic response
+
+The [energy function](../kernel/04_geometry/03_registry.py) combines short-range bonding, local charging, Coulomb interactions, dispersion, spin interactions and field response. Changing a spin can also change the local features. Both the explicit spin interaction and its effect on the other energy terms contribute to the effective field.
+
+```math
+\mathbf F_i=-\nabla_{\mathbf r_i}E_{\mathrm{tot}},
 \qquad
-\mathbf{X}^{(L)} \in \{\mathbf{v}, \mathbf{a}, \mathbf{T}^{(2)}, \mathbf{T}^{(3)}\}.
+\mathbf H^{\mathrm{eff}}_j=-\nabla_{\mathbf S_j}E_{\mathrm{tot}} .
 ```
 
-With `ModelConfig.film_zero_field=True` (default), the zero-field equilibrium state ($`q_i^{(0)}, \phi_i^{(0)}`$) anchors the FiLM loop before external-field perturbations are differentiated, keeping finite-field dipole and polarizability derivatives well-conditioned. Optional fixed-point regularization is controlled by `TrainConfig.w_coupling_consistency`.
+For a twice continuously differentiable energy, the force response to a spin component equals the corresponding field response to a displacement. The [mixed derivative experiment](REPRODUCIBILITY.md#spin-and-displacement-reciprocity) probes this relation with independent central differences.
 
----
+## Connections to response calculations
 
-## 2. Label-Aware Mechanism Activity Masks
+| Quantity from the energy calculation | Use in a subsequent calculation |
+| --- | --- |
+| Equilibrated charges | Charge-dependent dispersion coefficients and electric response |
+| Ground-state energy curvature | Force constants, phonon modes and internal-strain relaxation |
+| Atomic tensors and bond features | [Optical residues](OPTICAL_RESPONSE.md) and [real-space orbital matrices](QUANTUM_BAND_AND_EPC.md) |
+| Static dielectric response and Born effective charges | Long-range part of polar electron–phonon scattering |
 
-In heterogeneous multi-source batches, one mini-batch may mix pure ground-state PES rows (from `MPtrj`/`OMat24`) with electrostatic, optical, or magnetic rows (from `QM7-X`, `C2DB`, `DeepSPIN`). With `TrainConfig.label_aware_coupling=True` (default), each physical mechanism $`m \in \{\text{electric}, \text{polarization}, \text{dispersion}, \text{spin}\}`$ evaluates a per-graph binary activity mask:
-
-```math
-a_g^{(m)} = \mathbb{1}\!\left[
-\bigvee_{t \in \mathcal{T}_m} m_{g,t} > 0
-\;\lor\;
-\text{non-zero external field, net charge, or active spin state on graph } g
-\right].
-```
-
-During training:
-
-- Inactive graphs receive exact **identity FiLM modulation** ($`\boldsymbol{\gamma} = \mathbf{0}, \boldsymbol{\beta} = \mathbf{0}`$) and zero energy contribution from dormant Stage-1 mechanisms.
-- A Joint batch containing only PES labels therefore executes purely along the conservative `pes_core` path without gradient interference from unobserved heads.
-- During explicit inference (`training=False`), all enabled sockets execute coupled by default unless explicitly toggled off via `use_response_terms`, `use_domain_terms`, `use_polarization_terms`, `use_dispersion_terms`, or `use_spin_terms`.
-
----
-
-## 3. Inter-Socket Physical Couplings Across Stages 1–3
-
-Beyond Stage-1 FiLM feedback, Socket Registry v6 enforces explicit physical consistency links across stages:
-
-1. **Charge-to-Dispersion Coupling (`electrostatics_qeq` $`\to`$ `d4_dispersion`)**: Both molecular (`tad-dftd4`) and periodic lattice D4 dispersion (`_periodic_d4_energy`) consume the exact same QEq atomic charges $`q_i^*`$, keeping electrostatics and van der Waals polarizability thermodynamically unified.
-2. **PES-to-Elasticity Coupling (`pes_core` $`\leftrightarrow`$ `elastic_mechanics`)**: During training, `w_elastic_consistency` periodically anchors the fast `ElasticMechanicsSocket` Mandel stiffness tensor against exact conservative strain derivatives of the PES — including internal-ion Schur-complement / Krylov HVP relaxation (`elastic_ion_mode="auto"`, `elastic_cg_max_iter=16`) so the elastic head cannot drift away from the underlying potential energy surface.
-3. **Optics-to-Static Closure (`linear_optics_rpa` $`\leftrightarrow`$ `static_em`)**: The zero-frequency limit of the causal RPA susceptibility closes identically onto `static_polarizability_reduced`, while `IonicPolarizabilityHead` adds the positive-semidefinite lattice contribution anchored to Born effective charges and harmonic stiffness (`w_ionic_anchor`, `ionic_closure`).
-4. **Band-to-Optics Coupling (`band_hamiltonian` $`\to`$ `linear_optics_rpa` / `nonlinear_shg`)**: When `band_hamiltonian` is active, Bloch band gaps and metallic probabilities distill into `UnifiedElectronicPrior` (`w_band_distillation`), and optional microscopic Kubo–Greenwood / Aversa–Sipe / Liouville baselines (`enable_band_optical_baseline`, `optical_band_inline`) fuse with `UniversalOpticalKernel` (`optical_delta_mode="residual"`).
-5. **PES + Band + Static-EM to Electron-Phonon Coupling (`Stage 1 + Stage 2` $`\to`$ `epc_socket`)**: `ElectronPhononSocket` couples exact supercell harmonic phonon modes (`ExactADSupercellEngine` / `CoupledForceConstants`), Bloch orbital displacement derivatives (`compute_bloch_gS_jvp`), Born effective charges $`Z^*`$, high-frequency screening $`\boldsymbol{\alpha}_\infty^{\mathrm{red}}`$, and the `UnifiedElectronicPrior` metal probability $`p_{\mathrm{metal}}`$ (`frohlich_metal_gate`).
-6. **Phantom-Gradient Efficiency (`ModelConfig.response_phantom_gradient=True`)**: Avoids unrolling expensive inner fixed-point iterations when differentiating through converged response states while preserving exact implicit/equilibrium gradients across both PyTorch and MLX.
+The [execution plan](ARCHITECTURE.md) makes these dependencies explicit. The [data interface](INTERFACES.md) distinguishes the activity of a physical mechanism from the availability of a reference label.

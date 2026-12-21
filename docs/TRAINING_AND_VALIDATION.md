@@ -1,130 +1,117 @@
-# Training, Calibration, and Validation
+# Training and evaluating E3-miu-GNN
 
-**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
+**Yufeng Zhan and Guohua Hu**
 
-This guide documents the staged training protocols, multi-source generalization safeguards, weight-independent validation metrics, and live deterministic verification results of the unified Socket-v6 `E3-miu-GNN` kernel (`E3_miu_GNN.py`).
+A force constrains how the energy changes under a displacement. A spectrum constrains the time-dependent response to a field. The trainer lets these measurements update different parts of the same model. The training mode selects the parameters that can change, and the target masks select the observations that contribute to each loss.
 
----
+## A complete calculation on a small dataset
 
-## 1. Staged Training Workflows (`_M2D_MODES`)
+This example creates twelve isolated four-atom clusters, fits a model and evaluates two held-out structures. A Lennard–Jones potential supplies all energies and forces. Its well depth is 0.01 eV, its length parameter is 3.4 Å and the cutoff is 5 Å. These parameters define a synthetic numerical exercise.
 
-To train conservative potential energy surfaces jointly with higher-order electrostatic, elastic, optical, electronic-band, and electron-phonon observables without destabilizing shared backbone features, the trainer supports five structured modes:
+Run the following Python code from the repository root after [installation](../README.md#installation-and-first-calculation). The random displacements define independent samples of the same local distortion problem. Each frame carries an explicit partition and group identifier.
 
-```mermaid
-flowchart LR
-    P["Stage 0 (Optional)\npretrain / ipa_pretrain\nMass PES or Bare-IPA Warmup"] --> B["Stage 1: Base\nConservative PES (E, F, 1D/2D/3D Stress)\n+ Auto Q/N Charge & Reference Offsets"]
-    B --> R["Stage 2: Response\nOptics (IPA/RPA/BSE/SHG), Elasticity,\nQEq/DEQ/D4/Spin + Class Balancing"]
-    R --> J["Stage 3: Joint / Full Chain\nJoint Ground + Response Fine-Tuning\n(lr_ground = 0.1x, PES anchor 2.5x)"]
-    J --> CAL["Zero-Leakage Train Calibration\ntau* = argmax Youden-J on Train Split"]
-    CAL --> EVAL["Held-Out Validation\nWeight-Independent Score S_val"]
+```python
+from pathlib import Path
+import numpy as np
+from ase import Atoms
+from ase.calculators.lj import LennardJones
+from ase.io import write
+
+out = Path("build/cluster-example")
+out.mkdir(parents=True, exist_ok=True)
+rng = np.random.default_rng(7)
+frames = []
+for i in range(12):
+    sites = np.array([[0, 0, 0], [1, 1, 0], [1, 0, 1], [0, 1, 1]]) * 2.7
+    atoms = Atoms("Ar4", positions=sites + rng.normal(0, 0.09, sites.shape))
+    atoms.info["group_id"] = f"cluster-{i}"
+    atoms.info["split"] = "train" if i < 8 else "val" if i < 10 else "test"
+    atoms.calc = LennardJones(epsilon=0.01, sigma=3.4, rc=5.0)
+    atoms.get_potential_energy()
+    atoms.get_forces()
+    frames.append(atoms)
+write(out / "clusters.extxyz", frames)
 ```
 
-| Mode (`TrainConfig.mode`) | Active Focus | Key Stabilization Controls |
+The following commands fit the ground-state model on eight structures. Two validation structures determine which checkpoint to retain. The last command reads the remaining two structures from the test partition.
+
+```bash
+run=build/cluster-example
+python3 E3_miu_GNN.py train --mode base --dataset "$run/clusters.extxyz" \
+  --out-ckpt "$run/model.pt" --device cpu --seed 7 --epochs 50 --ema-decay 0.9 \
+  --channels 8 --interactions 2 --radial-basis 4 --batch-size 4 \
+  --no-epoch-plots --no-sevennet
+python3 E3_miu_GNN.py evaluate "$run/model.pt" "$run/clusters.extxyz" \
+  --device cpu --mode base --split test --output "$run/test.json"
+```
+
+The evaluation file `build/cluster-example/test.json` reports two structures and eight atoms. Its `metrics` section separates total energy in eV, energy per atom in eV and force components in eV Å⁻¹. The [training log](../kernel/15_execution/03_training_loop.py) records the group split and the quantities used for model selection.
+
+## Choosing a training mode
+
+The `train` command accepts three modes. With `--base-ckpt`, the trainer transfers compatible parameters from a saved checkpoint and initializes the optimizer for the new fit.
+
+| Mode | Parameters updated | Typical observations |
 | --- | --- | --- |
-| `pretrain` | Foundation mass PES (`OMat24` / large trajectories) | `fit_energy_reference_offsets=True`, Huber force/stress losses |
-| `base` | Conservative `pes_core` (energy, forces, 1D/2D/3D stresses, binding) | Auto `condition_charge`, `balance_force_stress_batches=True`, decoupled `stratify_force_weights` |
-| `response` | Frozen or warm-started ground branch + Stage-2 response sockets | `warmup_freeze_epochs`, Response metal/insulator class balancing, single-class `w_zero_gap` circuit breaker, `w_optical_ipa_pretrain`, `optical_sample_loss_cap=20.0` |
-| `joint` / `full_chain` | End-to-end coupled optimization across all active sockets | `joint_lr_ground_scale=0.1`, `joint_pes_anchor_multiplier=2.5`, `label_aware_coupling=True`, `w_elastic_consistency=0.05` (ramped), dead-parameter freezing for inactive sockets |
+| `base` | Ground-state representation and its active readouts | Energy, force, stress, sheet stiffness and binding energy |
+| `response` | Active response and interaction modules with ground-state parameters held fixed | Charge, dipole, spin, dielectric and optical response |
+| `joint` | Both branches, subject to the chosen initial freeze interval | Combined mechanical and response data |
 
----
+For a response fit, pass the trained ground-state checkpoint to `--base-ckpt`. When this argument is absent, the response fit holds a newly initialized ground branch fixed. In joint training the default ground learning rate is 0.1 times the main learning rate. The factor `joint_pes_anchor_multiplier=2.5` scales the configured weights on energy, forces and bulk, sheet and wire stresses.
 
-## 2. Multi-Source Generalization & Calibration Safeguards
+The graphical interface's `full_chain` workflow runs the stages in order. The [sheet training adapter](../kernel/17_interfaces/03_sheet_training.py) maps the older `train-2d` choices `pretrain` and `ground` to `base`. The [API reference](API.md) lists the model and training settings, including the differences between the default angular channels and the sheet preset.
 
-For complete derivations and diagnostic figures, see [MULTISOURCE_AND_CALIBRATION.md](MULTISOURCE_AND_CALIBRATION.md). Every training run benefits automatically from:
+## Sources and target coverage
 
-1. **Hierarchical empirical-Bayes energy reference offsets (`fit_energy_reference_offsets=True`)**: Aligns multi-code DFT archives (`C2DB`, `MPtrj`, `JARVIS`, `QPOD`, `OMat24`) around a shared elemental prior with `"__default_shift__"` zero-shot transfer to unseen elements, without altering conservative forces or stresses.
-2. **Auto-detected intensive charge conditioning (`condition_charge=None`)**: Automatically activates `UniversalL1Potential.charge_head` on $`Q_{\mathrm{tot}}/N`$ whenever training data contain non-zero net charges, maintaining exact supercell extensivity.
-3. **Response metal/insulator class balancing & single-class guard**: Balances metallic vs insulating structures across both primary and IPA gap axes (`HDF5StreamPlan.gap_classes`, `ipa_gap_classes`) and automatically disarms `w_zero_gap` via `_training_gap_counts` if a dataset contains only one class.
-4. **Zero-leakage train-calibrated gap threshold (`gap_threshold_mode="calibrated"`)**: Fits the optimal Youden-$`J`$ threshold $`\tau^*`$ strictly on training-split predictions and freezes it onto `UnifiedElectronicPrior` before evaluating validation/test `zero_gap_fnr` and `pos_gap_fpr`.
-5. **Smooth bounded auxiliary objectives**: Uses smooth $`\mathrm{asinh}(x/50)`$ areal binding-energy residuals (eliminating the legacy $`|y|\le 150`$ discontinuity), 2D ionic polarizability $`\mathrm{asinh}(x/5.0)`$ gradient retention, softplus Mandel PSD stiffness protection, detached tail-subtracted sub-gap absorption loss (`_subgap_interband_absorption_loss`), and optional orthogonal $\mathrm{SO}(3)$ 5-sector SHG loss (`shg_irrep_loss=True`).
-6. **Stratified subsampling & resilient stepping**: Preserves rare response targets under `subset_fraction < 1.0`, freezes unused legacy parameters during optimization, skips malformed archive rows (`skip_bad_samples=True`), and recovers from transient non-finite gradients via step rollback (`nonfinite_recovery_attempts=3`, `nonfinite_lr_decay=0.25`).
+The [group split](../kernel/02_archives/07_model_selection.py) keeps related structures together. For a trajectory, assign the same group to frames of the same physical parent. For screening by structure type, the sheet reader can reserve an entire prototype for evaluation. Check the train, validation and test group lists before fitting source references.
 
-![Four archives feed aligned energy references, per-atom charge conditioning, mask-aware supervision and one-way threshold transfer.](assets/proposal/multisource-0d-3d-contract.png)
+The [calibration procedure](MULTISOURCE_AND_CALIBRATION.md) fits the energy zero of each reference and selects a decision threshold for zero-gap structures. A training set containing only one gap class supplies no contrast for the classifier. In that case the trainer sets its classification weight to zero and retains applicable energy-gap losses.
 
-**Calibration without validation leakage.** Only observed targets enter the loss. The curves on the right show the class distributions of the metal score in the synthetic calibration example. The vertical line marks the decision threshold fitted on training scores and held fixed for evaluation.
+The [batch sampler](../kernel/15_execution/02_sampling.py) distributes sparsely labelled structures across batches. Force weighting is a separate option. During a joint fit, inspect the number of observed components for each target together with the mean error. Two datasets can have the same number of structures and very different coverage of atomic forces or electric response.
 
-![Multi-source reference alignment, intensive charge conditioning, and smooth auxiliary scaling](assets/generated/multisource-alignment-and-charge.png)
+## How the trainer selects a checkpoint
 
----
-
-## 3. Weight-Independent Validation Score (`VALIDATION_MAE_SCALES`)
-
-Model selection, early stopping, and Auto Research rank candidates strictly by the weight-independent normalized validation score so reducing a training loss weight can never artificially inflate checkpoint rank:
+The [selection routine](../kernel/13_training/01_configuration.py#L558) averages a set of dimensionless error terms. For an ordinary mean absolute error (MAE), the contribution is the error divided by a fixed scale. For a set $`\mathcal T`$ of such terms the score is
 
 ```math
 S_{\mathrm{val}}
-= \frac{1}{|\mathcal{T}_{\mathrm{active}}|}
-\sum_{t \in \mathcal{T}_{\mathrm{active}}}
-\frac{\mathrm{MAE}_t}{s_t}.
+=\frac{1}{\lvert\mathcal T\rvert}
+\sum_{t\in\mathcal T}\frac{\mathrm{MAE}_t}{s_t}.
 ```
 
-Selected characteristic scales $`s_t`$ from `VALIDATION_MAE_SCALES` in `E3_miu_GNN.py`:
+The fitting weights affect the parameter updates. The selection score uses the [reference scales](../kernel/13_training/01_configuration.py#L290) for each observable. The default `validation_task_scope="observed"` includes eligible observed targets. The `supervised` scope restricts the comparison to tasks selected for training.
 
-| Target Family | Representative Keys | Scale $`s_t`$ | Units |
+| Observable | Reference scale | Unit |
+| --- | ---: | --- |
+| Energy per atom | 0.05 | eV per atom |
+| Force component | 0.05 | eV Å⁻¹ |
+| Bulk, sheet and wire stress | 0.10 each | eV Å⁻³, N m⁻¹ and eV Å⁻¹ respectively |
+| Sheet stiffness | 5.0 | N m⁻¹ |
+| Areal binding energy | 5.0 | meV Å⁻² |
+| Dipole and polarizability | 1.0 each | e Å and Å³ respectively |
+| Atomic charge and Born effective charge | 0.10 each | Elementary charge |
+| Effective magnetic field | 0.01 | eV per unit spin |
+| Electronic band energy | 0.05 | eV |
+| Real-space Hamiltonian entry | 0.02 | eV |
+| Electron–phonon coupling magnitude | 5.0 | meV |
+| Phonon energy | 2.0 | meV |
+
+Some spectra have separate robust selection terms. When present, each replaces the corresponding raw MAE in the average. The trainer handles errors of different periodic ranks in their own units. Each epoch records the actual `selection_terms` used for checkpoint selection and early stopping.
+
+## Earlier calculations with reference data
+
+The [archived training report](https://github.com/FonaTech/E3-miu-GNN/blob/1f690647205e914f655842ab8f727eb9ec908981/docs/TRAINING_AND_VALIDATION.md#L266-L277) gives the following held-out errors for short fits. The first experiment measured molecular properties. The periodic experiments measured Born effective charges and dipoles.
+
+| Reference set | Held-out sample | Epochs | Reported mean absolute errors |
 | --- | --- | ---: | --- |
-| Conservative PES | `energy`, `forces` | `0.05`, `0.05` | eV/atom, eV/Å |
-| Dimensional Stress | `stress`, `stress_sheet`, `stress_wire` | `0.10`, `0.10`, `0.10` | eV/Å³, N/m, eV/Å |
-| Elasticity & Binding | `stiffness_sheet`, `binding_energy_areal`, `elastic_pes_discrepancy` | `5.0`, `5.0`, `0.10` | N/m, meV/Å², relative |
-| Static & Ionic EM | `dipole`, `polarizability`, `static/ionic/relaxed_polarizability_reduced`, `charges`, `bec` | `1.0`, `1.0`, `1.0`, `0.10`, `0.10` | $`e\mathrm{\AA}`$, $`\mathrm{\AA}^3`$, reduced, $`e`$, $`e`$ |
-| Optical Spectra | `ipa_spectrum_mae`, `rpa_spectrum_mae`, `bse_spectrum_mae`, `shg_spectrum_mae` | `0.50`, `0.50`, `1.00`, `0.25` | reduced optical units |
-| Electronic Gap & Metal Gate | `band_gap`, `gap_pos_mae`, `optical_binding`, `zero_gap_fnr`, `pos_gap_fpr`, `gap_brier` | `0.50`, `0.50`, `0.25`, `0.15`, `0.15`, `0.10` | eV / probability |
-| Spin & Magnetoelastic | `magnetic_moments`, `effective_field`, `magnetoelastic_stress` | `1.0`, `0.01`, `0.02` | $`\mu_B`$, eV, eV/Å³ |
-| Quantum Band & EPC | `band_eigenvalues_ev`, `hamiltonian_realspace_ev`, `epc_g_mev`, `phonon_freq_mev`, `dynamical_relative` | `0.05`, `0.02`, `5.0`, `2.0`, `0.20` | eV, eV, meV, meV, relative |
+| QM7-X | 8 test molecules | 12 | Energy 1.907 eV per molecule, dipole 0.1313 e Å per component, polarizability 0.7217 Å³ per component, charge 0.0949 e per atom and atomic polarizability 0.3089 Å³ per component |
+| Born effective charges | 4 validation cells, 768 atoms | 2 | 0.2156 e per component |
+| Self-consistent field neural network data | 4 validation cells, 768 atoms | 20 | Dipole 2.435 e Å per component. The zero prediction gave 2.972 e Å per component. |
 
----
+The molecular fit used zero weights on forces and dispersion coefficients. Its charge-equilibration solve applied a mean stability shift of 14.39 eV on the test set. Retain this shift alongside the charge error when comparing fits.
 
-## 4. Deterministic Physics & Cross-Backend Verification Results
+![Process memory and Metal Performance Shaders allocations over five epochs.](assets/generated/memory-profile.png)
 
-The tables summarize the [diagnostic measurements](assets/generated/figure_provenance.json) for the release kernel. Each listed tolerance applies to the figure diagnostic in its row.
+*Memory use during force and response fitting.* The [five-epoch run](https://github.com/FonaTech/E3-miu-GNN/blob/1f690647205e914f655842ab8f727eb9ec908981/docs/TRAINING_AND_VALIDATION.md#L342-L345) used Apple Metal Performance Shaders (MPS) with energy, force, dipole and polarizability targets. Resident process memory increased by 16.3 MiB between epochs one and five. Active MPS tensor allocation after cleanup stayed near 30.8 MiB.
 
-### 4.1 Float64 Deterministic Symmetry, Conservation & Closure Checks (`seed = 7`)
-
-| Verification Check | Measured Error | Acceptance Threshold | Status |
-| --- | ---: | ---: | :---: |
-| O(3) Rotation: energy | `0` (exact) | `1e-10` | PASS |
-| O(3) Rotation: force | `8.67e-19` | `1e-08` | PASS |
-| O(3) Rotation: dipole | `2.17e-19` | `1e-08` | PASS |
-| O(3) Rotation: polarizability | `4.44e-16` | `1e-08` | PASS |
-| Parity Reflection: energy / force / dipole / polarizability | `0` (exact) | `1e-08` | PASS |
-| Time Reversal: spin energy & effective field | `0` (exact) | `1e-10` | PASS |
-| QEq charge conservation ($`\sum_i q_i - Q`$) | `0` (exact) | `1e-10` | PASS |
-| QEq stationarity residual | `1.17e-13` | `1e-08` | PASS |
-| Conservative force finite difference | `1.31e-11` | `1e-05` | PASS |
-| 2D sheet stress finite difference (`N/m`) | `6.13e-12` | `1e-06` | PASS |
-| 2×2 charged supercell extensivity ($`Q \neq 0`$) | `0` (exact) | `1e-10` | PASS |
-| Centrosymmetric SHG inversion cancellation | `2.69e-24` | `1e-12` | PASS |
-| SHG static Kleinman symmetry ($`\omega \to 0`$) | `8.47e-22` | `1e-12` | PASS |
-| Static-optical $`\omega \to 0`$ interband closure | `3.47e-18` | `1e-11` | PASS |
-
-### 4.2 PyTorch vs Apple Silicon MLX Parity (Apple M5 Max, `MLX_ENABLE_TF32=0`)
-
-| Physics Suite | FP64 Forward | FP64 VJP Grad | FP32 Metal Forward | FP32 Metal VJP Grad |
-| --- | ---: | ---: | ---: | ---: |
-| Base PES (2D sheet) | `2.45e-15` | `8.86e-16` | `9.40e-07` | `4.88e-07` |
-| Joint QEq + Spin + FiLM | `4.52e-15` | `3.72e-12` | `2.51e-06` | `2.34e-03` |
-| Charge-Conditioned PES ($`Q \neq 0`$) | `2.24e-14` | `5.45e-16` | `1.03e-05` | `2.51e-07` |
-| Optics RPA + SHG + TRK | `7.78e-13` | `2.26e-15` | `3.68e-04` | `1.63e-06` |
-
-Two single-precision (FP32) measurements exceed the common reference line of `1e-4` in the figure. The relative errors reach `2.34e-03` for the joint charge and spin gradient with FiLM and `3.68e-04` for the optical forward pass. The regression suite evaluates each observable against the tolerance defined for that calculation.
-
-### 4.3 Extended regression checks
-
-The [companion suite](../tests/test_kernel_regression.py) adds optical, strain, carrier, checkpoint and data pipeline tests to the quick physics checks. The [reproducibility guide](REPRODUCIBILITY.md) describes both entry points.
-
-![Float64 deterministic symmetry checks and PyTorch vs Apple Silicon MLX parity](assets/generated/physics-self-tests.png)
-
----
-
-## 5. Short Functional Baselines and Memory Profile
-
-To distinguish functional pipeline baselines from full-scale production potentials, the repository retains its documented short held-out smoke benchmarks and Apple MPS memory audit:
-
-| Dataset & Split | Short Smoke Scope | Held-Out Smoke Result |
-| --- | --- | --- |
-| QM7-X (8 test molecules) | 12 epochs; energy, dipole, polarizability, charge, atomic $`\alpha`$ | Energy `1.907 eV/sys`; dipole `0.1313 eÅ`; $`\alpha`$ `0.7217 Å³`; charge `0.0949 e`; atomic $`\alpha`$ `0.3089 Å³` |
-| BEC (4 val cells / 768 atoms) | 2 epochs | BEC MAE `0.2156 e/component` |
-| SCFNN (4 val cells / 768 atoms) | 20 epochs | Dipole MAE `2.435 eÅ` vs zero baseline `2.972 eÅ` |
-
-During a 5-epoch Apple MPS audit with energy, force, dipole, and polarizability supervision, process RSS rose by only `16.3 MiB` from epoch 1 to epoch 5 while active MPS tensors remained near `30.8 MiB` after cleanup, confirming bounded autograd graph memory.
-
-![Memory profile](assets/generated/memory-profile.png)
+The [reproducibility guide](REPRODUCIBILITY.md) gives the current symmetry and derivative tests. The [backend comparison](MLX_BACKEND_AND_PARITY.md) evaluates identical parameters in PyTorch and MLX.

@@ -1,68 +1,62 @@
-# Implementation Status
+# Numerical tests of E3-miu-GNN
 
-**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
+**Yufeng Zhan and Guohua Hu**
 
-**Last updated:** December 2026
+The [E(3) construction](docs/WHY_E3_MIU_GNN.md) fixes how a force, a spin and a response tensor transform when the reference frame changes. The calculations below test these laws in the [Socket-v6 implementation](kernel/README.md). A second set of tests probes the common energy by varying a spin or an atomic position independently.
 
-**Authoritative implementation:** `E3_miu_GNN.py` (87,856-line Socket-v6 runtime kernel + 19,403-line standalone regression suite `tests/test_kernel_regression.py`)
+[Reproduction commands](docs/REPRODUCIBILITY.md) · [Physical modules](docs/ARCHITECTURE.md#execution-by-physical-dependency) · [Numerical record](docs/assets/generated/figure_provenance.json)
 
-This page records the exact verification state of every subsystem in `E3-miu-GNN`, separating **structurally proven and deterministically verified capabilities** from **empirical multi-material predictive accuracy** that depends on large-scale training campaigns.
+## Spatial symmetry and time reversal
 
----
+The [two-site calculation](kernel/15_execution/06_self_tests.py) uses a neutral iron pair with non-collinear spins in a uniform electric field. Each spatial transformation acts on the positions, field and spins. The error is the largest absolute component of the difference between the recomputed observable and its transformed value.
 
-## 1. Socket Registry v6 Capability Matrix
+| Observable | Unit | Rotation about the third axis by 0.71 rad | Reflection |
+| --- | --- | ---: | ---: |
+| Energy | eV | 0 | 0 |
+| Force | eV Å⁻¹ | 8.67 × 10⁻¹⁹ | 0 |
+| Dipole | e Å | 2.17 × 10⁻¹⁹ | 0 |
+| Polarizability | Å³ | 4.44 × 10⁻¹⁶ | 0 |
 
-| Stage | Socket / Subsystem | Status | Deterministic Verification | Empirical Calibration Status |
-| :---: | --- | --- | --- | --- |
-| Core | `UniversalL1Potential` + `BackboneState` + `EquivariantEdgeReadout` + `EquivariantAdapter` | Implemented & verified | O(3) rotation error $`0`$–$`4.4\times 10^{-16}`$; parity reflection exact $`0`$; 2×2 supercell $`Q\neq 0`$ error exact $`0`$ | Short smoke baselines + active multi-source campaigns |
-| 1 | `pes_core` (`PESCoreSocket`, 0D–3D stresses, areal binding, `condition_charge`) | Implemented & verified | Force FD exact $`0`$; 2D sheet stress FD $`6.1\times 10^{-12}\;\mathrm{N/m}`$; smooth `asinh(x/50)` binding loss | Production pretraining in progress |
-| 1 | `electrostatics_qeq` (0D Gaussian, 1D wire, 2D `ew3dc`, 3D Ewald/PME) | Implemented & verified | Charge conservation exact $`0`$; QEq stationarity residual $`1.2\times 10^{-13}`$ | Functional baselines; full hardness calibration ongoing |
-| 1 | `polarization_deq` (Thole symmetric-solve induced dipoles) | Implemented & verified | Exact equilibrium derivative & PSD stability shift | Functional baselines on molecular/bulk dipoles |
-| 1 | `d4_dispersion` (molecular `tad-dftd4` & periodic lattice D4) | Implemented & verified | Shares QEq charges; periodic lattice D4 & MLX bridge verified | Functional verification complete |
-| 1 | `spin_hamiltonian` ($`J_{ij}, \mathbf{D}_i`$, exchange-odd DMI) + FiLM coupling | Implemented & verified | Time-reversal spin energy & $`\mathbf{H}^{\mathrm{eff}}`$ error exact $`0`$ | Direct $`J, D_i`$, DMI labels absent in portable Neo tiers |
-| 2 | `elastic_mechanics` (2D/3D Mandel stiffness + PSD guard + Schur/Krylov strain consistency) | Implemented & verified | 75/75 strain-consistency checks PASS; Mandel PSD eigenvalues strictly $`> 0`$ (`7.91–9.43 N/m` across distorted sheets); vacuum spread $`0`$ | Active 2D stiffness training campaigns |
-| 2 | `static_em` (zero-field dipole, electronic $`\mathbf{L}\mathbf{L}^{\mathsf{T}}`$, ionic & relaxed $`\boldsymbol{\alpha}`$) | Implemented & verified | Static-optical $`\omega \to 0`$ closure error $`3.5\times 10^{-18}`$ (14/14 checks PASS); 2D vacuum spread exact $`0`$ | Active 2D/3D polarizability training |
-| 2 | `linear_optics_rpa` (`UniversalOpticalKernel` v12: prior, causal poles, TRK budget, bare IPA, Dyson RPA, Drude) | Implemented & verified | 115/115 FP64 & 102/102 FP32 optical self-checks PASS; exact sub-gap transparency & Loewner bound $`\mathbf{A}_{\mathrm{scr}}(0)\preceq \mathbf{A}(0)`$ | Active 2D optical training campaigns (`Mixed2DArchive`) |
-| 2 | `exciton_bse` (transverse congruence, dynamic BSE grid, rigid-scissors frames) | Implemented & verified | PSD residue congruence & binding-energy anchor verified | Active 2D excitonic training campaigns |
-| 2 | `nonlinear_shg` (`UniversalRank3Residue`, exchange-odd bond polarizability, $`E^{\pm 2}`$ moments, SO(3) 5-sector basis) | Implemented & verified | 12/12 SHG bond checks PASS; centrosymmetric SHG $`2.7\times 10^{-24}`$ (1T monolayer $`3.3\times 10^{-18}`$ vs 2H $`5.3\times 10^{-3}`$); static Kleinman $`8.5\times 10^{-22}`$; Parseval error $`8.7\times 10^{-19}`$ | Active 2D SHG training campaigns |
-| 2 | `band_hamiltonian` + `BandOpticalBaselineSolver` + `CollectiveOpticalResidues` | Implemented & verified | Real-space Hermiticity, O(3) orbital block covariance, covariant velocities, Kubo–Greenwood/Aversa–Sipe & Liouville checks verified | No aligned $`H(\mathbf{R}), S(\mathbf{R})`$ labels in portable Neo tiers yet |
-| 3 | `epc_socket` + `ExactADSupercellEngine` + `CoupledForceConstants` + `QuantumWindowEngine` | Implemented & verified | Two-JVP Pulay overlap derivatives, block Lanczos signed phonon modes, LO–TO splitting, metal-gated Fröhlich verified | Dedicated EPC dataset benchmarks pending |
-| Engine | Apple Silicon `MLXEngine` (Metal GPU FP32 + CPU FP64, `_MLXBridgeFunction`) | Implemented & verified | FP64 forward/grad parity $`5.5\times 10^{-16}`$–$`3.7\times 10^{-12}`$; FP32 Metal parity $`2.5\times 10^{-7}`$–$`2.3\times 10^{-3}`$ (`MLX_ENABLE_TF32=0`) | Two FP32 results exceed the plotted target |
-| Trainer | Multi-source 0D–3D P0–P3 calibration contract | Implemented & verified | Hierarchical offset alignment (`__default_shift__` reduces unseen-element error from $`1.13`$ to $`0.0013\;\mathrm{eV/atom}`$); zero-leakage train-calibrated $`\tau^*`$; single-class `w_zero_gap` circuit breaker | Default-on across HDF5, Composite, Mixed2D, extXYZ, `.traj`, Parquet |
+These values were measured in double precision on the CPU with seed 7. Reversing both spins at fixed geometry preserved the energy and reversed the nonzero effective field. Both residuals were zero in this calculation.
 
----
+A [periodic four-site test](tests/test_euclidean_symmetry.py) follows a bond through a cell boundary. It transforms the lattice and compares scalar, polar, axial and symmetric traceless features after three interactions. The test covers translation, rotation, reflection, inversion and a translated improper rotation. It repeats the calculation with and without feedback, at maximum angular orders two and three.
 
-## 2. Verification of the release kernel
+## Mixed magnetic and mechanical response
 
-The [figure generator](docs/assets/scripts/generate_kernel_figures.py) records the residuals and backend comparisons in [figure_provenance.json](docs/assets/generated/figure_provenance.json).
+A displacement changes the magnetic environment of a neighbouring atom. The same interaction changes the force when that neighbour's spin varies. For a twice continuously differentiable energy the two responses are equal.
 
-![Deterministic Float64 physics checks and PyTorch vs MLX Metal GPU parity](docs/assets/generated/physics-self-tests.png)
+| Perturbation in a neutral four-site iron cluster | Response in eV Å⁻¹ per unit spin |
+| --- | ---: |
+| Vary the second spin along $`y`$ and measure the first force along $`x`$ | 3.0839087978 × 10⁻⁵ |
+| Displace the first atom along $`x`$ and measure the second effective field along $`y`$ | 3.0839088054 × 10⁻⁵ |
 
-### Key Measured Float64 Invariants (`seed = 7`)
+The absolute difference is 7.59 × 10⁻¹⁴ eV Å⁻¹ per unit spin for charge and potential feedback. With additional [spin-alignment feedback](docs/COUPLING.md#isolating-the-effect-of-spin-alignment), the response becomes −3.72118 × 10⁻⁴ in the same units. The two estimates then differ by 2.98 × 10⁻¹⁴. The [calculation](docs/REPRODUCIBILITY.md#spin-and-displacement-reciprocity) specifies the model parameters, geometry and independent perturbations.
 
-- **O(3) spatial equivariance**: energy `0`, force `8.67e-19`, dipole `2.17e-19`, polarizability `4.44e-16`, reflection (all tensors) `0`.
-- **Time reversal & electrostatics**: spin energy & $`\mathbf{H}^{\mathrm{eff}}`$ `0`, QEq charge conservation `0`, QEq stationarity residual `1.17e-13`.
-- **Conservative derivatives & extensivity**: force FD `1.31e-11`, 2D sheet stress FD `6.13e-12 N/m`, $`2\times 2`$ charged supercell ($`Q \neq 0`$) `0` (and `1.11e-16 eV` across $`Q \in [-2, +3]`$ with seeded `charge_head`).
-- **Optical & nonlinear closures**: centrosymmetric SHG `2.69e-24`, static Kleinman ($`\omega \to 0`$) `8.47e-22`, static-optical $`\omega \to 0`$ closure `3.47e-18`, SO(3) 5-sector Parseval identity `8.67e-19`.
+## Conservation, derivatives and optical response
 
-### Key PyTorch vs Apple Silicon MLX Parity (Apple M5 Max, `MLX_ENABLE_TF32=0`)
+| Calculation | Measured absolute residual | Quantity compared |
+| --- | ---: | --- |
+| Charge equilibration | 0 e | Sum of site charges against the specified total |
+| Molecular force | 1.31 × 10⁻¹¹ eV Å⁻¹ | Energy derivative against a central displacement difference |
+| Periodic stress | 6.43 × 10⁻¹⁴ eV Å⁻³ | Normal stress against the energy change per volume under strain |
+| Sheet stress | 6.13 × 10⁻¹² N m⁻¹ | In-plane stress against the energy change per area under strain |
+| Centrosymmetric second-harmonic generation | 2.69 × 10⁻²⁴ | Maximum absolute response in the optical test |
+| Static index permutation | 8.47 × 10⁻²² | Second-order response at zero frequency under index permutation |
+| Static and optical response | 3.47 × 10⁻¹⁸ | Electronic polarizability against the zero-frequency optical result |
 
-| Test Suite | FP64 Forward Rel. Err | FP64 VJP Grad Rel. Err | FP32 Metal Forward Rel. Err | FP32 Metal VJP Grad Rel. Err |
-| --- | ---: | ---: | ---: | ---: |
-| Base PES (2D sheet) | `2.45e-15` | `8.86e-16` | `9.40e-07` | `4.88e-07` |
-| Joint QEq + Spin + FiLM | `4.52e-15` | `3.72e-12` | `2.51e-06` | `2.34e-03` |
-| Charge-Conditioned PES ($`Q\neq 0`$) | `2.24e-14` | `5.45e-16` | `1.03e-05` | `2.51e-07` |
-| Optics RPA + SHG + TRK | `7.78e-13` | `2.26e-15` | `3.68e-04` | `1.63e-06` |
+The [quick test](kernel/15_execution/06_self_tests.py) evaluates the pair and the bulk stress. The [figure calculations](docs/assets/scripts/generate_kernel_figures.py) supply the sheet and optical results in the kernel's response conventions. In a centrosymmetric structure, inversion reverses the induced electric dipole while leaving a product of two electric fields unchanged. The electric-dipole second-order response must therefore vanish.
 
-Two single-precision (FP32) measurements exceed the common reference line of `1e-4` in the figure. The relative errors reach `2.34e-03` for the joint charge and spin gradient with FiLM and `3.68e-04` for the optical forward pass. The regression suite evaluates each observable against the tolerance defined for that calculation.
+![Residuals for transformations, derivatives and optical response, with separate comparisons of forward tensors and parameter gradients.](docs/assets/generated/physics-self-tests.png)
 
----
+*Numerical residuals.* The left panel uses a logarithmic display floor of 10⁻¹⁹. The right panel compares PyTorch with Apple MLX. The [backend analysis](docs/MLX_BACKEND_AND_PARITY.md) defines the normalization and identifies the largest differences in single precision.
 
-## 3. Open Scientific & Data Boundaries
+## Regression coverage
 
-The following boundaries remain explicitly open and must not be overstated as solved:
+The December 2026 runs used an Apple M5 Max. The [regression program](tests/test_kernel_regression.py) records each residual, its acceptance bound and its result. Backend availability determines which calculations run.
 
-1. **Production pretrained weights**: Large-scale multi-source pretraining across the full 0D–3D and 2D optical corpora is ongoing; validated public pretrained checkpoints will be released separately with full benchmark tables.
-2. **Electronic band & EPC datasets**: Portable Neo tiers (`Tiny`–`Max`) do not bundle aligned real-space $`H(\mathbf{R}), S(\mathbf{R})`$, `WALoss` pairs, or $`g_{mn\nu}(\mathbf{k}, \mathbf{q})`$ matrices; `BandHamiltonianSocket` and `ElectronPhononSocket` are verified structurally and ready for dedicated quantum archives.
-3. **Direct magnetic exchange labels**: Portable Neo tiers contain spins, magnetic moments, and effective spin fields, while direct aggregate $`J_{ij}`$, $`D_i`$, and DMI masks remain false until paired magnetic-parameter corpora are attached.
-4. **Upstream BEC redistribution**: Redistribution rights for the locally supplied BEC archive remain under review; the [inventory](datasets/README.md) records the affected sources in the omitted Neo Tiny file.
+| Environment | Numerical checks passed | Data pipeline groups completed |
+| --- | ---: | ---: |
+| PyTorch on CPU | 3,105 of 3,105 | 17 of 17 |
+| PyTorch with MLX available | 5,286 of 5,286 | 17 of 17 |
+
+The second run includes the shared CPU checks. The data tests compare equivalent structures across file formats and exercise splitting, target masks and training options. [Training and validation](docs/TRAINING_AND_VALIDATION.md) describes the separate evaluation of fitted models on held-out structures.

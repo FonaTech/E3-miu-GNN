@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite the software and the accompanying manuscript."
-title: "Mixed-Granularity E(3)-mu-GNN"
+title: "E3-miu-GNN"
 type: software
 authors:
   - family-names: "Zhan"
@@ -9,8 +9,7 @@ authors:
   - family-names: "Hu"
     given-names: "Guohua"
 repository-code: "https://github.com/FonaTech/E3-miu-GNN"
-# Custom license: use license-url, not a made-up SPDX-list license value.
-license-url: "https://github.com/FonaTech/E3-miu-GNN/blob/main/LICENSE"
+license-url: "https://github.com/FonaTech/E3-miu-GNN/blob/Advanced-Release/LICENSE"
 keywords:
   - equivariant graph neural network
   - machine-learning interatomic potential
@@ -20,6 +19,8 @@ keywords:
   - spin Hamiltonian
   - materials science
 abstract: >-
-  A three-layer E(3)-equivariant atomistic graph neural network coupling a
-  local parity-aware potential, differentiable electrostatic and polarization
-  solvers, and a time-reversal-aware spin Hamiltonian through FiLM feedback.
+  E3-miu-GNN couples local atomic environments to charge redistribution and
+  spin interactions in an E(3)-equivariant graph neural network. The model
+  differentiates a common energy to obtain forces and effective magnetic
+  fields. The same atomic features enter calculations of elastic and optical
+  response, electronic bands and electron-phonon coupling.

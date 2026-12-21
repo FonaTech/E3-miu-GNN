@@ -1,258 +1,201 @@
-# Electronic Band Hamiltonian, First-Principles Optical Baseline, Phonons, and Electron-Phonon Coupling
+# Electronic bands, optical transitions and electron–phonon scattering
 
-**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
+**Yufeng Zhan and Guohua Hu**
 
-This monograph documents the quantum electronic-structure and coupled lattice-dynamics subsystem of the unified Socket-v6 `E3-miu-GNN` kernel (`BandHamiltonianSocket`, `BandOpticalBaselineSolver`, `CollectiveOpticalResidues`, `ExactADSupercellEngine`, `CoupledForceConstants`, `ElectronPhononSocket`, and `QuantumWindowEngine`).
+A displacement changes the orbital overlap between neighbouring atoms. The same displacement also changes the local energy and the forces on surrounding atoms. E3-miu-GNN uses the first change to describe the electronic transition and the second to determine the vibration that drives it.
 
-All components operate strictly on top of the **single shared O(3)-equivariant backbone** (`BackboneState`) and its last-layer `EquivariantEdgeReadout`, eliminating any second message-passing stack while guaranteeing consistent spatial symmetry, gauge transparency, and exact automatic differentiation across PyTorch and Apple Silicon MLX.
+The [E(3)-equivariant backbone](WHY_E3_MIU_GNN.md) supplies both calculations with atomic and bond features. The orbital matrix elements and the force constants describe different derivatives and obey different symmetry conditions. They meet in a scattering amplitude between two electronic states.
 
-![A pair representation supplies electronic bands and supercell phonons that meet at a scattering vertex.](assets/proposal/quantum-band-epc-supercell.png)
+![Bond orbitals supply the upper electronic path and a supercell calculation supplies vibrational modes along the lower path.](assets/proposal/quantum-band-epc-supercell.png)
 
-**Shared electronic states.** The same Bloch states determine the optical transitions and the electronic part of the scattering vertex. The normalized honeycomb example uses one reciprocal-space path for the electronic bands and phonon frequencies. The lower right sketch illustrates how mobile carriers screen the electric field of a polar vibration.
+*Electronic states and lattice motion.* The upper path forms orbital matrices, Bloch eigenstates and optical transition amplitudes. The lower path follows the atomic displacements into the force constants and normal modes. The final vertex connects electron states whose crystal momenta differ by the phonon wave vector. The gold symbol represents screening by mobile carriers.
 
----
+## From bond geometry to electronic states
 
-## 1. End-to-End Quantum Subsystem Architecture
+The [band Hamiltonian](../kernel/09_hamiltonian/03_band_socket.py#L3) acts on localized orbitals. An orbital block connects site $`i`$ in a reference cell to site $`j`$ translated by integer lattice coordinates $`\mathbf n`$. The [angular coupling tables](../kernel/06_orbitals/01_angular_couplings.py#L52) use real Clebsch–Gordan coefficients to assemble the blocks in the chosen orbital basis.
 
-```mermaid
-flowchart LR
-    B["Shared O(3) BackboneState\n+ EquivariantEdgeReadout"] --> BH["BandHamiltonianSocket\nReal-space H(R), S(R) + SOC"]
-    B --> L1["UniversalL1Potential\n+ Stage-1 QEq/D4/Spin"]
-
-    subgraph Electronic["Electronic Structure & First-Principles Optics (Stage 2)"]
-        BH --> BL["Bloch Pencil\nH(k) C(k) = S(k) C(k) E(k)"]
-        BL --> DIST["Band Distillation\n-> UnifiedElectronicPrior"]
-        BL --> BOS["BandOpticalBaselineSolver\nKubo-Greenwood & Aversa-Sipe"]
-        BOS --> COL["CollectiveOpticalResidues\nComplex Liouville RPA/Exchange"]
-        COL --> OPT["UniversalOpticalKernel\nDelta / Residual Fusion"]
-    end
-
-    subgraph Lattice["Harmonic Lattice Dynamics & EPC (Stage 3)"]
-        L1 --> AD["ExactADSupercellEngine\nTwo-JVP Bloch & Block Lanczos"]
-        L1 --> CFC["CoupledForceConstants\nFull E_tot + QEq Hessian + LO-TO"]
-        BH --> AD
-        AD --> PH["Phonon Modes & Frequencies\nomega_nu(q), e_nu(q)"]
-        CFC --> PH
-        PH --> EPC["ElectronPhononSocket\n3-Center Short + Polar Frohlich"]
-        BL --> EPC
-    end
-
-    BL --> QWE["QuantumWindowEngine\nMemory-Bounded k/q/eV Inference"]
-    PH --> QWE
-    EPC --> QWE
-```
-
----
-
-## 2. Equivariant Real-Space Band Hamiltonian (`BandHamiltonianSocket`)
-
-Unlike the earlier fixed-dimension `WavefunctionHamiltonianHead` (retained only as a legacy option via `legacy_wf_head`), `BandHamiltonianSocket` (`socket_id = "band_hamiltonian"`, Stage 2) predicts variable-size real-space two-centre orbital blocks $`H_{i\alpha, j\beta}(\mathbf{R})`$ and optional non-orthogonal overlap blocks $`S_{i\alpha, j\beta}(\mathbf{R})`$ directly from the final node features and parity-split bond features of `BackboneState`.
-
-### 2.1 Equivariant Block Construction and Symmetry
-
-For every directed pair $`(i, j, \mathbf{R})`$ within `band_cutoff`, the socket constructs angular-momentum blocks between atomic orbitals $`(\ell_i, m_i)`$ and $`(\ell_j, m_j)`$ using Clebsch–Gordan / Wigner-D equivariant contractions of the backbone irreducible channels ($`s, \mathbf{v}, \mathbf{a}, \mathbf{T}^{(2)}, \mathbf{T}^{(3)}`$):
+Reversing the edge exchanges the sites and reverses the translation. The Hamiltonian $`H`$ and overlap $`S`$ satisfy
 
 ```math
-H_{ij}(\mathbf{R}) = H_{ji}^{\dagger}(-\mathbf{R}),
-\qquad
-S_{ij}(\mathbf{R}) = S_{ji}^{\dagger}(-\mathbf{R}),
+H_{ij}(\mathbf n)=H_{ji}^{\dagger}(-\mathbf n),\qquad
+S_{ij}(\mathbf n)=S_{ji}^{\dagger}(-\mathbf n).
 ```
 
-where Hermitian symmetry across reverse edges (`edge_rev_index`) is enforced structurally rather than penalized softly.
+The default shell order `spd` gives one scalar, three polar orbitals and five real quadrupolar orbitals per site. Spin–orbit coupling doubles the basis by including two spinor components. Orthogonal Wannier orbitals have $`S(\mathbf k)=I`$. A nonorthogonal basis requires a metric in both the eigenproblem and the displacement derivative.
 
-Key operational modes controlled by `ModelConfig`:
+The hopping graph has its own [cutoff](../kernel/04_geometry/02_state.py#L279). In an orthonormal reference frame, [restrict_operator](../kernel/09_hamiltonian/03_band_socket.py#L9) can taper longer-range reference blocks while retaining low-order Bloch moments. The shell sequence and coordinate frame must agree between the reference blocks and the model.
 
-- **Orbital basis declaration (`orbital_basis_spec`, `orbital_basis`)**: Declares the per-element angular-momentum shell table (e.g., $`s, p, d`$ PAO or Wannier basis) and fixes the canonical spherical-harmonic ordering.
-- **Orthogonal Wannier mode (`orthogonal_wannier=True`)**: Fixes $`S_{ij}(\mathbf{R}) = \delta_{ij}\delta_{\mathbf{R},\mathbf{0}} \mathbf{I}`$, turning the Bloch eigenvalue problem into a standard Hermitian diagonalization.
-- **Spin-orbit coupling (`enable_soc=True`)**: Expands each orbital block into $`2 \times 2`$ spinor space with time-reversal-consistent on-site and bond spin-orbit blocks driven by axial (`a`) and polar (`v`) backbone channels.
-- **Radius-consistent PAO operator tapering (`.restrict_operator`)**: When supervising on long-range pseudo-atomic-orbital (PAO) DFT reference matrices whose tail extends beyond `band_cutoff`, `.restrict_operator` applies a smooth radial taper to signed reference blocks while preserving the low-order Bloch moments within the socket's cutoff sphere.
+### Bloch phases and occupied states
 
-### 2.2 Bloch Generalized Eigenproblem and Neutral Fermi Level
-
-For any fractional wavevector $`\mathbf{k}`$ in the Brillouin zone (applicable across 1D wires, 2D sheets, and 3D crystals via `PeriodicGeometry`), Bloch summation yields:
+The code uses fractional reciprocal coordinates for $`\mathbf k`$ and $`\mathbf q`$. The [Bloch phase](../kernel/06_orbitals/03_bloch_frames.py#L262) contains $`2\pi`$ when paired with integer lattice offsets,
 
 ```math
-H(\mathbf{k}) = \sum_{\mathbf{R}} H(\mathbf{R})\, e^{i\mathbf{k}\cdot\mathbf{R}},
+H(\mathbf k)=\sum_{\mathbf n}H(\mathbf n)e^{2\pi i\mathbf k\cdot\mathbf n},
 \qquad
-S(\mathbf{k}) = \sum_{\mathbf{R}} S(\mathbf{R})\, e^{i\mathbf{k}\cdot\mathbf{R}},
+S(\mathbf k)=\sum_{\mathbf n}S(\mathbf n)e^{2\pi i\mathbf k\cdot\mathbf n}.
 ```
+
+For a positive definite overlap, the generalized Hermitian problem admits an orthonormal eigenframe in the overlap metric,
 
 ```math
-H(\mathbf{k})\, C_n(\mathbf{k}) = \varepsilon_n(\mathbf{k})\, S(\mathbf{k})\, C_n(\mathbf{k}),
-\qquad
-C_m^{\dagger}(\mathbf{k})\, S(\mathbf{k})\, C_n(\mathbf{k}) = \delta_{mn}.
+H(\mathbf k) C_n(\mathbf k) = \varepsilon_n(\mathbf k) S(\mathbf k) C_n(\mathbf k),
+\qquad C^\dagger S C=I .
 ```
 
-Charge neutrality fixes the Fermi level $`\varepsilon_F`$ strictly by Brillouin-zone quadrature over the predicted band dispersion (`neutral_fermi_level`), with no label leakage from optical or band-gap targets.
-
-### 2.3 Band Distillation and Inline Löwdin Bridge
-
-`BandHamiltonianSocket` declares three canonical distillation targets:
-
-- `fundamental_gap_pos_ev`
-- `direct_gap_ev`
-- `zero_gap_logit`
-
-When supervised (`w_band_distillation > 0`), the band socket distills its Bloch-resolved gap and metallic state into `UnifiedElectronicPrior`, aligning the fast continuum optical prior with first-principles electronic structure. In addition, an optional frozen teacher calibration (`.fit_projected_operator`) can be fitted strictly on the electronic `TRAIN` split.
-
-When `optical_band_inline=True`, the kernel exposes a lightweight inline Löwdin orthogonalization context (`BandInlineContext` stored on `BackboneState.band_inline`) that couples the band eigensystem directly into the optical response pipeline during training, controlled by gradual warmup and gradient-clipping safeguards (`enable_band_optical_grad`, `band_optical_grad_scale`, `band_optical_warmup_epochs`, `band_optical_ramp_epochs`, `band_optical_grad_clip`, `detach_l1_from_band_optics`).
-
----
-
-## 3. First-Principles Optical Baseline & Collective Liouville Optics
-
-To bridge machine-learned continuum optical poles (`UniversalOpticalKernel`) with explicit microscopic transitions from $`H(\mathbf{k}), S(\mathbf{k})`$, the kernel provides a complete non-energetic microscopic optical pipeline that operates identically on PyTorch and MLX.
-
-### 3.1 Covariant Velocities, Kubo–Greenwood Linear Optics, and Aversa–Sipe SHG (`BandOpticalBaselineSolver`)
-
-Given the Bloch eigenframe $`\{\varepsilon_n(\mathbf{k}), C_n(\mathbf{k})\}`$ and real-space position / lattice derivatives, `BandOpticalBaselineSolver.covariant_operators` constructs the gauge-covariant velocity matrix elements $`\hbar v_{\alpha,nm}(\mathbf{k})`$, covariant derivatives $`D_\beta(\hbar v_\alpha)`$, and generalized curvature/overlap operators $`F_{\beta\alpha}`$ in one unified eigenframe (preserving exact non-orthogonal Pulay overlap corrections).
-
-1. **Linear Kubo–Greenwood IPA response (`.kubo_greenwood`)**: Evaluates the interband and intraband independent-particle polarizability per unit cell on uniform k-meshes (`optical_k_grid`, `OpticalKRule`, `OpticalCubature`, `OpticalMeshAudit`):
+A path through high-symmetry points shows how bands disperse. An electron count requires a Brillouin-zone quadrature with normalized weights $`w_{\mathbf k}`$. For occupation function $`f`$ and spin multiplicity $`g_s`$, the [chemical potential](../kernel/10_scattering/09_quantum_window.py#L121) satisfies
 
 ```math
-\chi^{(1),\mathrm{IPA}}_{\alpha\beta}(z)
-= \frac{e^2}{\Omega_d} \sum_{\mathbf{k}} w_{\mathbf{k}} \sum_{n \neq m}
-\frac{f_{nm}(\mathbf{k})\, r^\alpha_{nm}(\mathbf{k})\, r^\beta_{mn}(\mathbf{k})}{\varepsilon_{mn}(\mathbf{k}) - \hbar z},
-\qquad
-z = \omega + i\eta_{\mathrm{IPA}},
+N_e=g_s\sum_{\mathbf k,n} w_{\mathbf k}
+f[\varepsilon_n(\mathbf k)-\mu].
 ```
 
-with exact $`0\mathrm{D}`$ finite-basis dipole evaluation via `.from_position_matrices` and exact lossless insulating static derivative verification via `.lossless_static`.
+The minimum gap on a restricted path may exceed the gap over the full zone. The [distillation loss](../kernel/09_hamiltonian/03_band_socket.py#L34) can treat a sampled gap as an upper bound. It uses the fundamental gap, direct gap and zero-gap logit to train the [electronic prior](OPTICAL_RESPONSE.md#transition-energies-and-electronic-character).
 
-2. **Second-harmonic generation via Aversa–Sipe length gauge (`.aversa_sipe`)**: Computes both pure interband and intraband-modified length-gauge SHG contributions on the exact same k-mesh and orbital frame, guaranteeing consistent parity and static Kleinman symmetry before residual fusion (`optical_delta_mode="residual"`, `optical_mixing_rule`).
+## Optical transitions in the orbital basis
 
-### 3.2 Frozen Transitions & Collective Local-Field Liouville Solver
+A vertical transition connects an occupied band $`v`$ and an empty band $`c`$ at the same $`\mathbf k`$. The transition energy is $`\varepsilon_c-\varepsilon_v`$. The dipole matrix elements determine which polarizations excite that transition. A phase change of either eigenstate changes an individual amplitude. The product $`r^\alpha_{vc}r^\beta_{cv}`$ cancels the phase in linear response.
 
-For large-scale optical training without repeatedly diagonalizing $`H(\mathbf{k})`$ inside every optimization step, the kernel provides three modular transition engines:
+The [optical baseline](../kernel/08_screening/06_baseline.py#L3) calculates the linear response in the Kubo–Greenwood formulation. Its [second-harmonic calculation](../kernel/08_screening/06_baseline.py#L127) uses the Aversa–Sipe length gauge. A finite molecular basis can supply full position matrices through [from_position_matrices](../kernel/08_screening/06_baseline.py#L139). Periodic calculations integrate transitions over a wave-vector mesh.
 
-| Class | Role | Mathematical Operation |
+| Representation | Information carried into the spectrum |
+| --- | --- |
+| [FrozenOpticalTransitions](../kernel/07_transitions/06_frozen_transitions.py#L4) | Transition energies, occupations and matrix elements reusable at different photon energies |
+| [ElectronHoleTransitions](../kernel/08_screening/03_electron_hole_pairs.py#L205) | Electron–hole pairs in the active energy window |
+| [CollectiveOpticalResidues](../kernel/07_transitions/03_collective_residues.py#L4) | Collective poles and residues for an insulating reference including local fields |
+| [BandInlineContext](../kernel/07_transitions/01_band_edges.py#L9) | Electronic features that modify the optical readout during the model evaluation |
+
+Collective residues already include the selected screening interaction. The [optical calculation](../kernel/05_response/04_optical_kernel.py#L387) assembles the cell response before reducing it by the periodic measure. The resulting sheet polarizability refers to area and the bulk dielectric tensor refers to volume.
+
+## From force constants to lattice vibrations
+
+A displacement in one cell changes the forces in other cells. The mixed displacement derivative of the energy is the image-resolved force constant,
+
+```math
+\Phi_{0a\alpha,\mathbf n b\beta}
+=\frac{\partial^2 E}
+{\partial u_{0a\alpha}\,\partial u_{\mathbf n b\beta}} .
+```
+
+Here $`a,b`$ label atoms and $`\alpha,\beta`$ are Cartesian directions. A mass-weighted Fourier sum gives the dynamical matrix,
+
+```math
+D_{a\alpha,b\beta}(\mathbf q)
+=\sum_{\mathbf n}
+\frac{\Phi_{0a\alpha,\mathbf n b\beta}}{\sqrt{m_a m_b}}\,
+e^{2\pi i\mathbf q\cdot\mathbf n}.
+```
+
+An eigenvector gives a normal mode and the eigenvalue gives its squared angular frequency in consistent units. The acoustic sum rule follows from translation invariance. At the zone centre a uniform translation leaves all internal distances unchanged.
+
+### Short-range and coupled derivatives
+
+The [supercell differentiation engine](../kernel/09_hamiltonian/06_differentiation.py#L3) resolves the local interaction across lattice images. A mode calculation can apply derivatives to selected displacements without storing every component of a supercell Hessian.
+
+The [coupled force constants](../kernel/09_hamiltonian/05_force_constants.py#L148) include the response of the active energy terms to the displacement. For example, charge equilibration allows site charges to redistribute under the same total-charge constraint. A finite-displacement comparison must use the same supercell, electrostatic boundary condition and charge.
+
+In a polar bulk insulator, the longitudinal limit at the zone centre depends on the direction of approach. At $`\mathbf q=0`$, the [direction argument](../kernel/09_hamiltonian/05_force_constants.py#L225) selects this boundary term for the three-dimensional short-circuit calculation. The Born charges and electronic dielectric tensor determine its magnitude.
+
+A [curvature objective](../kernel/14_quantum_training/04_phonon_losses.py#L3) can compare the action of the dynamical matrix on probe displacements. The trace $`\operatorname{Tr}D=\sum_\nu\omega_\nu^2`$ constrains a spectral moment. Different mode distributions can share that moment.
+
+## Electron–phonon matrix elements
+
+A phonon of wave vector $`\mathbf q`$ connects an initial state $`(n,\mathbf k)`$ to a final state $`(m,\mathbf k+\mathbf q)`$. The amplitude contains a short-range deformation term and a long-range electric field. Their relative phase matters because the [scattering calculation](../kernel/10_scattering/07_scattering_matrix.py#L3) combines the amplitudes before taking the squared modulus.
+
+### Displacement derivative in a nonorthogonal basis
+
+Let $`e_{a\alpha,\nu}`$ be a mass-weighted normal-mode eigenvector for a mode of positive angular frequency $`\omega_\nu`$. Define the derivative along its zero-point displacement as
+
+```math
+\partial_\nu=\sum_{a\alpha}
+\sqrt{\frac{\hbar}{2m_a\omega_\nu(\mathbf q)}}\,
+e_{a\alpha,\nu}(\mathbf q)\frac{\partial}{\partial u_{a\alpha}(\mathbf q)} .
+```
+
+Write $`C_m`$ and $`C_n`$ for the outgoing and incoming electronic eigenvectors. In the symmetric convention for the overlap derivative, the short-range electronic matrix element is
+
+```math
+g^{\mathrm{SR}}_{mn\nu}
+=C_m^\dagger\left[
+\partial_\nu H-\frac{\varepsilon_m+\varepsilon_n}{2}\partial_\nu S
+\right] C_n .
+```
+
+The overlap term accounts for the changing basis. It vanishes in a fixed orthonormal frame. A common shift $`H\mapsto H+\Delta S`$ adds $`\Delta\partial_\nu S`$ to the first term. The energy shift in the second term cancels it, leaving the matrix element independent of the energy zero.
+
+The [differentiation routine](../kernel/09_hamiltonian/06_differentiation.py#L271) acts separately on the real and imaginary displacement patterns. Two Jacobian–vector products recover the complex response. The argument `include_overlap=True` returns both derivatives.
+
+| `epc_ad_mode` | Training | Inference of the short-range vertex |
 | --- | --- | --- |
-| `FrozenOpticalTransitions` | Cached transition manifold | Stores dipole matrix elements, transition energies, and occupation differences within `optical_band_window_ev` for fast frequency-grid evaluation. |
-| `ElectronHoleTransitions` | Active electron-hole pair basis | Constructs the occupied–unoccupied transition subspace `(v, c, k)` with explicit gauge-invariant transition dipoles and optional pair-span truncation (`optical_pair_model`, `optical_pair_span_ev`). |
-| `CollectiveOpticalResidues` | Complex Liouville RPA / Exchange solver | Solves the insulating reciprocal-space direct-RPA / adiabatic local-field equation (Hartree plus even/odd exchange kernels) offline from photon grids to generate screened collective eigenpoles and residues reused identically by Torch and MLX. |
+| `head` or `None` | Fit the three-centre readout | Evaluate the fitted readout |
+| `hybrid` | Fit the three-centre readout | Differentiate the orbital blocks |
+| `exact` | Inference only | Differentiate the orbital blocks |
 
-The microscopic baseline returns **extensive** per-cell increments (`BandOpticalBaselineSolver.forward`) and defers dimensional projection ($`1, L, A, V`$) to a single canonical point inside `UniversalOpticalKernel` so 0D–3D units are never double-projected.
+The [execution plan](../kernel/10_scattering/06_scattering_plan.py#L3) also distinguishes a request for phonon frequencies alone. Training can use occasional derivative probes to constrain the fitted readout. The settings `epc_warmup_epochs`, `epc_q_samples` and `epc_anchor_interval` control the schedule.
 
----
+### The macroscopic electric field
 
-## 4. Exact-AD Supercell Phonons and Coupled Force Constants
-
-Phonons and second-order lattice responses are obtained directly by differentiating the conservative energy surface without any uncoupled auxiliary Hessian head.
-
-### 4.1 Image-Resolved Short-Range Engine (`ExactADSupercellEngine`)
-
-`ExactADSupercellEngine` operates on a single geometry and parameter snapshot to construct exact harmonic lattice-dynamics operators and Bloch electron-phonon matrix elements:
-
-- **Exact short-range Hessian-vector products (`.dynamical_matvec`)**: Computes the action of the mass-weighted dynamical matrix at arbitrary fractional phonon wavevector $`\mathbf{q}`$ without materializing the dense $`3N_{\mathrm{sc}} \times 3N_{\mathrm{sc}}`$ supercell matrix:
+Polar motion induces charge through the Born effective charges. The associated interaction depends on the dimension of the periodic subspace. Write $`\mathbf Q`$ for a **Cartesian** reciprocal vector, $`Q=\|\mathbf Q\|`$ and $`\kappa_d`$ for the free-carrier contribution to the inverse interaction. For nonzero $`Q`$, the [Coulomb factors](../kernel/10_scattering/01_polar_response.py#L310) before the common electrostatic and range factors are
 
 ```math
-\left[D^{\mathrm{SR}}(\mathbf{q})\, \mathbf{u}\right]_{a\alpha}
-= \frac{1}{\sqrt{m_a}} \sum_{\mathbf{T}, b, \beta}
-\frac{\partial^2 E_{\mathrm{central}}}{\partial R_{0a\alpha}\,\partial R_{\mathbf{T}b\beta}}
-\frac{e^{i\mathbf{q}\cdot\mathbf{T}}}{\sqrt{m_b}}\, u_{b\beta}
-= B(\mathbf{q})^{\dagger}\, \mathrm{Hess}\!\left(E_{\mathrm{central}}\right) B(\mathbf{q})\, \mathbf{u},
+\begin{aligned}
+V_3&=\frac{4\pi}{\mathbf Q^\mathsf T\varepsilon_\infty\mathbf Q+\kappa_3},\\
+V_2&=\frac{2\pi}{Q+2\pi\mathbf Q^\mathsf T\alpha^{(2)}\mathbf Q+\kappa_2},\\
+V_1&=\frac{2K_0(QR)}
+{1+2K_0(QR)(\mathbf Q^\mathsf T\alpha^{(1)}\mathbf Q+\kappa_1)} .
+\end{aligned}
 ```
 
-in units of $`\mathrm{eV}/(\mathrm{amu}\cdot\mathrm{\AA}^2)`$. Crucially, `._moment_sum` shares the exact same site-energy path across image extraction, harmonic HVPs, and standard autograd forces.
-- **Thick-restart block Lanczos (`.partial_modes`, `.stability_probe`)**: Extracts the lowest *signed* phonon eigenvalues (detecting soft/imaginary harmonic instabilities directly without dense diagonalization).
-- **Two-JVP Bloch electron-phonon derivatives (`.compute_bloch_gS_jvp`, `.extract_realspace_gS`)**: Differentiates $`H(\mathbf{R})`$ and $`S(\mathbf{R})`$ with respect to atomic displacements along Bloch phonon eigenvectors while explicitly retaining the non-orthogonal **overlap Pulay derivative** $`\partial S / \partial u`$, bounding VJP memory independently of orbital count.
+Here $`R`$ is the effective wire radius and $`K_0`$ is the modified Bessel function of the second kind. The [electronic response](OPTICAL_RESPONSE.md#electronic-and-ionic-response) enters as a dielectric tensor in bulk, polarizability per area in a sheet and polarizability per length in a wire.
 
-### 4.2 Full Coupled Force Constants & Non-Analytic $\Gamma$ Limit (`CoupledForceConstants`)
+In an insulator without mobile carriers, the dipole numerator supplies one power of $`Q`$. The bulk Fröhlich amplitude can grow as $`1/Q`$, while the sheet amplitude approaches a finite directional limit. The zero reciprocal component is set to zero at the zone centre. Small nonzero wave vectors resolve the limit.
 
-When long-range electrostatics (`electrostatics_qeq`), induced polarization, dispersion, or spin are active, `CoupledForceConstants` computes the finite-cell Hessian of the **complete total energy** $`E_{\mathrm{tot}}`$ including the implicit equilibrium charge response $`\partial \mathbf{q}^* / \partial \mathbf{R}`$:
+The macroscopic potential contains the amplitude factor $`1-p_{\mathrm{metal}}`$. The setting `frohlich_metal_gate` controls the additional carrier contribution in the denominator. An explicit [density derivative](../kernel/10_scattering/01_polar_response.py#L282) $`\partial n/\partial\mu`$ can supply the carrier response of a doped semiconductor.
 
-- `.dynamical_matrix(q, direction=...)` produces the complete $`[3N, 3N, 2]`$ complex dynamical matrix; passing a unit propagation direction $`\hat{\mathbf{q}}`$ at $`\mathbf{q} \to \mathbf{0}`$ evaluates the insulating longitudinal macroscopic electric field (LO–TO splitting) consistently with Born effective charges $`Z^*`$ and the static electronic dielectric tensor $`\boldsymbol{\varepsilon}_\infty`$.
-- `.elasticity()` computes the exact Green-strain Hessian of the active energy per canonical periodic measure ($`A`$ for 2D sheets, $`V`$ for 3D bulk), supplying the reference operator for elastic consistency supervision.
+## Evaluation on a wave-vector mesh
 
-### 4.3 Curvature & Phonon-Trace Supervision
+[QuantumWindowEngine](../kernel/10_scattering/09_quantum_window.py#L3) works with one structure in evaluation mode. Activate `band_hamiltonian` for electronic states and `epc_socket` for scattering before constructing the engine.
 
-During training, `TrainConfig` exposes two lightweight curvature regularizers that supervise second derivatives of the PES without requiring full dense Hessian assembly:
+| Calculation | Method and inputs |
+| --- | --- |
+| Occupation | [fermi_level](../kernel/10_scattering/09_quantum_window.py#L121) uses a mesh, electron count and temperature |
+| Selected states | [bands](../kernel/10_scattering/09_quantum_window.py#L165) selects band indices or an energy interval |
+| Repeated phonon calculations | [prepare_force_constants](../kernel/10_scattering/09_quantum_window.py#L202) reuses force constants for the same geometry |
+| Displacement response | [harmonic_response](../kernel/10_scattering/09_quantum_window.py#L233) applies the operator at a specified wave vector |
+| Mode selection | [phonons](../kernel/10_scattering/09_quantum_window.py#L289) evaluates the requested number of modes |
 
-- `w_dynamical_matrix` (with `dynamical_sample_fraction`, `dynamical_probes`): Hutchinson / directional HVP matching against reference dynamical matrices.
-- `w_phonon_trace`: Matches the trace $`\mathrm{Tr}\,D(\mathbf{q}) = \sum_\nu \omega_\nu^2(\mathbf{q})`$ directly via stochastic trace probes, plus equilibrium force and virial anchors (`phonon_force_penalty`, `phonon_virial_penalty`).
+The [prediction interface](INTERFACES.md#electronic-bands-phonons-and-scattering) reports `g_mnnu_sq` in eV². Its axes are electronic wave vector, phonon wave vector, final band, initial band and mode. The error metric `epc_g_mev` compares magnitudes in meV. The conversion from a squared matrix element is $`10^3\sqrt{|g|^2}`$ when the input uses eV².
 
----
+## Settings and validation scales
 
-## 5. Electron-Phonon Coupling (`ElectronPhononSocket`)
+The [model configuration](../kernel/03_backbone/01_configuration.py) specifies the orbital and optical conventions. The [training configuration](../kernel/13_training/01_configuration.py) assigns the weights of observed targets.
 
-`ElectronPhononSocket` (`socket_id = "epc_socket"`, Stage 3, `_version = 8`) models electron-phonon matrix elements $`g_{mn\nu}(\mathbf{k}, \mathbf{q})`$ as the physical sum of a short-range three-centre deformation-potential contribution and a screened long-range polar Fröhlich contribution:
-
-```math
-g_{mn\nu}(\mathbf{k}, \mathbf{q})
-= g_{mn\nu}^{\mathrm{SR}}(\mathbf{k}, \mathbf{q})
-+ g_{mn\nu}^{\mathrm{L}}(\mathbf{k}, \mathbf{q}).
-```
-
-### 5.1 Short-Range Three-Centre Coupling & Hybrid AD Modes
-
-The short-range term combines equivariant three-centre features from `BackboneState` and/or exact displacement derivatives of `BandHamiltonianSocket` selected by `epc_ad_mode`:
-
-- Analytical / automatic-differentiation derivative of $`H(\mathbf{R}), S(\mathbf{R})`$ with respect to nuclear displacements (`ExactADSupercellEngine.compute_bloch_gS_jvp`), capturing exact Pulay terms in the eigenbasis:
-
-```math
-g_{mn\nu}^{\mathrm{SR}}(\mathbf{k}, \mathbf{q})
-= \sum_{a\alpha} \sqrt{\frac{\hbar}{2 m_a \omega_\nu(\mathbf{q})}}\, e_{a\alpha,\nu}(\mathbf{q})\,
-C_m^{\dagger}(\mathbf{k}+\mathbf{q})
-\left[\frac{\partial H}{\partial u_{a\alpha}}(\mathbf{k},\mathbf{q})
-- \frac{\varepsilon_m(\mathbf{k}+\mathbf{q})+\varepsilon_n(\mathbf{k})}{2}
-\frac{\partial S}{\partial u_{a\alpha}}(\mathbf{k},\mathbf{q})\right] C_n(\mathbf{k}).
-```
-
-- Reference-frame handling (`epc_lab_frame`) and periodic anchoring (`epc_anchor_interval`, `epc_warmup_epochs`, `epc_q_samples`) stabilize joint band + phonon + EPC optimization.
-
-### 5.2 Dimension-Aware Metal-Gated Polar Fröhlich Coupling
-
-In polar insulators and semiconductors, longitudinal optical phonons generate macroscopic electric fields whose $`1/|\mathbf{q}|`$ (3D) or $`2\mathrm{D}`$ screened dipole divergence cannot be represented by a finite-cutoff short-range network. `ElectronPhononSocket` adds the analytic long-range Fröhlich kernel using the model's own Born effective charges $`Z^*_a`$ and high-frequency electronic polarizability / dielectric tensor, with:
-
-- **Dimensional screening**: 3D Ewald summation (`epc_ewald`), 2D slab dipole/quadrupole screening, and 1D wire screening regularized by `epc_wire_radius`.
-- **Metal-screening gate (`frohlich_metal_gate`)**: Multiplies the polar long-range term by the smooth insulating probability $`(1 - p_{\mathrm{metal}})`$ from `UnifiedElectronicPrior`, ensuring that free carriers in metallic systems smoothly screen out the unphysical $`q \to 0`$ insulating Fröhlich divergence without a hard discontinuity.
-
----
-
-## 6. Memory-Bounded Inference (`QuantumWindowEngine`)
-
-For deployment and post-training spectroscopy on large unit cells or dense Brillouin-zone meshes, `QuantumWindowEngine` captures an immutable evaluation-mode snapshot of a trained model and executes native block actions identically on PyTorch and Apple Silicon MLX:
-
-- **Streaming k-tiles and energy windows (`.bands`)**: Evaluates band eigenvalues and eigenstates in tiled $`\mathbf{k}`$-blocks or variable-width eV windows around $`\varepsilon_F`$ without retaining previous tiles in memory.
-- **Amortized harmonic sweeps (`.prepare_force_constants`, `.phonons`, `.harmonic_response`)**: Amortizes the short-range Hessian once per geometry and evaluates arbitrary $`\mathbf{q}`$-paths by combining exact short-range HVPs with low-rank long-range updates (`phonon_cache_mib`).
-- **Consistent Fermi level (`.fermi_level`)**: Solves global electron count conservation on a Brillouin-zone quadrature without shifting raw Hamiltonian eigenvalues.
-
----
-
-## 7. Configuration Reference & Validation Scales
-
-| Parameter (`ModelConfig` / `TrainConfig`) | Default | Physical Role |
+| Setting | Constructor default | Interpretation |
 | --- | --- | --- |
-| `band_cutoff` | `None` (backbone `r_max`) | Real-space cutoff radius for two-centre $`H(\mathbf{R}), S(\mathbf{R})`$ blocks |
-| `orbital_basis_spec` / `orbital_basis` | `None` | Per-species angular-momentum basis specification |
-| `enable_soc` | `None` | Enables $`2\times 2`$ spinor spin-orbit coupling blocks |
-| `orthogonal_wannier` | `None` | Enforces $`S(\mathbf{R}) = \delta_{\mathbf{R},\mathbf{0}}\mathbf{I}`$ for orthogonal Wannier Hamiltonians |
-| `enable_band_optical_baseline` | `False` | Activates `BandOpticalBaselineSolver` Kubo–Greenwood / Aversa–Sipe baseline |
-| `optical_band_inline` | `False` | Enables inline Löwdin band-to-optics gradient path |
-| `optical_k_grid` / `optical_band_window_ev` | `6` / `8.0` | Uniform Brillouin-zone mesh and transition window for microscopic optics |
-| `optical_eta_ipa_ev` | `0.08` | Complex broadening $`\eta_{\mathrm{IPA}}`$ (eV) for microscopic optical baseline |
-| `epc_ad_mode` | `None` | Selects exact-AD / hybrid differentiation mode for $`\partial H/\partial u, \partial S/\partial u`$ |
-| `frohlich_metal_gate` | `None` | Gates polar long-range Fröhlich coupling by $`(1 - p_{\mathrm{metal}})`$ |
-| `w_band_hamiltonian`, `w_band_distillation` | `None` | Loss weights for real-space $`H/S`$ blocks and gap distillation |
-| `w_epc`, `w_epc_gamma` | `None` | Loss weights for $`g_{mn\nu}(\mathbf{k},\mathbf{q})`$ and electron linewidth |
-| `w_dynamical_matrix`, `w_phonon_trace` | `0.0`, `0.0` | Curvature supervision weights for harmonic dynamical matrix and phonon trace |
+| `band_cutoff` | `None` | Resolves to a hopping radius of 7.5 Å |
+| `orbital_basis_spec`, `orbital_basis` | `None` | [Shell sequence](../kernel/06_orbitals/01_angular_couplings.py#L18), with `spd` as the fallback |
+| `enable_soc` | `None` | Spinor blocks when enabled |
+| `orthogonal_wannier` | `None` | Identity overlap when enabled |
+| `enable_band_optical_baseline` | `False` | Optical calculation from orbital matrix elements |
+| `optical_band_inline` | `False` | Electronic features in the optical readout |
+| `optical_k_grid`, `optical_band_window_ev` | `6`, `8.0` | Optical mesh and transition energy window |
+| `optical_eta_ipa_ev` | `0.08` | One-particle observation width in eV |
+| `epc_ad_mode` | `None` | Resolves to `head` |
+| `frohlich_metal_gate` | `None` | Additional carrier screening enabled unless explicitly disabled |
+| `w_band_hamiltonian`, `w_band_distillation` | `None` | Orbital and gap supervision |
+| `w_epc`, `w_epc_gamma` | `None` | Coupling magnitude and linewidth supervision |
+| `w_dynamical_matrix`, `w_phonon_trace` | `0.0` | Matrix and spectral-moment supervision |
 
-Canonical weight-independent validation scales (`VALIDATION_MAE_SCALES`) declared in `E3_miu_GNN.py`:
+The [validation scales](../kernel/13_training/01_configuration.py#L290) convert errors in different units to dimensionless contributions for model selection. The following entries are normalization constants.
 
-| Target Metric | Characteristic Scale $`s_t`$ | Units |
-| --- | ---: | --- |
-| `band_eigenvalues_ev` | `0.05` | eV |
-| `band_gap_ev` / `band_direct_gap_ev` | `0.10` | eV |
-| `hamiltonian_realspace_ev` | `0.02` | eV |
-| `overlap_realspace` | `0.02` | dimensionless |
-| `epc_g_mev` | `5.0` | meV |
-| `electron_linewidth_mev` | `2.0` | meV |
-| `phonon_freq_mev` | `2.0` | meV |
-| `dynamical_relative` | `0.20` | relative |
+| Error | Scale |
+| --- | ---: |
+| `band_eigenvalues_ev` | 0.05 eV |
+| `band_gap_ev`, `band_direct_gap_ev` | 0.10 eV |
+| `hamiltonian_realspace_ev` | 0.02 eV |
+| `overlap_realspace` | 0.02 |
+| `epc_g_mev` | 5 meV |
+| `electron_linewidth_mev` | 2 meV |
+| `phonon_freq_mev` | 2 meV |
+| `dynamical_relative` | 0.20 |
 
----
-
-## 8. Verification Status and Scientific Scope Boundaries
-
-- **Verified structurally and numerically**: Hermiticity of $`H(\mathbf{R}), S(\mathbf{R})`$, O(3) rotational and parity covariance of orbital blocks, consistency of covariant velocity operators and Pulay overlap derivatives, exact agreement between `ExactADSupercellEngine` HVPs and finite-difference Hessians, metal-gate suppression of polar Fröhlich divergence, and cross-backend execution of block actions in `QuantumWindowEngine`.
-- **Empirical training boundary**: Standard portable `Neo` HDF5 tiers and `kai2_l1_l2_2d_only.h5` do not bundle full aligned real-space $`H(\mathbf{R}), S(\mathbf{R})`$ or $`g_{mn\nu}(\mathbf{k},\mathbf{q})`$ labels; `BandHamiltonianSocket` and `ElectronPhononSocket` activate automatically only when an archive supplies verified orbital/EPC schemas (see [DATASETS.md](DATASETS.md)). Production cross-material band-structure and EPC benchmarks are therefore deferred to dedicated electronic-structure dataset releases.
+The [dataset guide](DATASETS.md) identifies available labels and their units. The [regression suite](../tests/test_kernel_regression.py) compares Bloch matrices, wave-vector phases, supercell derivatives and polar limits on specified geometries.

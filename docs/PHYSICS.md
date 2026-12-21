@@ -1,168 +1,106 @@
-# Physical Formulation
+# Energy, symmetry and material response
 
-**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
+**Yufeng Zhan and Guohua Hu**
 
-This document summarizes the physical laws, symmetry invariants, dimensional projections, and energy-derivative contracts implemented across the unified Socket-v6 `E3-miu-GNN` kernel (`E3_miu_GNN.py`). Specialized mathematical deep dives are provided in the companion monographs:
+E3-miu-GNN evaluates the energy of atoms at specified positions, charge, spins and applied electric field. Derivatives of that energy describe the response to displacement, strain, spin rotation and electric perturbation. Frequency-dependent spectra also require electronic transition energies and amplitudes.
 
-- [FORMULAE.md](FORMULAE.md) — Complete numbered equation catalog (Formulas 1–32) mapped directly to source symbols.
-- [OPTICAL_RESPONSE.md](OPTICAL_RESPONSE.md) — Causal continuum poles, Dyson local-field screening, TRK f-sum budget, BSE excitons, and SHG.
-- [QUANTUM_BAND_AND_EPC.md](QUANTUM_BAND_AND_EPC.md) — Real-space $`H(\mathbf{R}), S(\mathbf{R})`$, Bloch bands, Liouville optics, Exact-AD phonons, and Fröhlich EPC.
-- [MULTISOURCE_AND_CALIBRATION.md](MULTISOURCE_AND_CALIBRATION.md) — Multi-reference energy alignment, charge conditioning, and zero-leakage calibration.
+## Spatial and magnetic symmetry
 
----
-
-## 1. Symmetry Group and Representation Channels
-
-For any proper or improper orthogonal transformation $`\mathbf{Q} \in \mathrm{O}(3)`$ (with $`\det\mathbf{Q} = \pm 1`$) and time reversal $`\mathcal{T}`$ ($`\mathbf{S}_i \mapsto -\mathbf{S}_i`$):
-
-- **Scalars** (`s`, $`L=0, +`$): invariant under $`\mathbf{Q}`$ and $`\mathcal{T}`$.
-- **Polar vectors** (`v`, forces, dipoles, electric fields, $`L=1, -`$): transform as $`\mathbf{v} \mapsto \mathbf{Q}\mathbf{v}`$ (parity-odd).
-- **Axial vectors** (`a`, spins, magnetic moments, effective spin fields, DMI vectors, $`L=1, +`$): transform as $`\mathbf{a} \mapsto (\det\mathbf{Q})\mathbf{Q}\mathbf{a}`$ (parity-even). Spins, magnetic moments, and effective fields additionally reverse sign under $`\mathcal{T}`$.
-- **Traceless symmetric rank-2 tensors** (`t2`, polarizability anisotropy, single-ion anisotropy $`\mathbf{D}_i`$, $`L=2, +`$): transform as $`\mathbf{T} \mapsto \mathbf{Q}\mathbf{T}\mathbf{Q}^{\mathsf{T}}`$.
-- **Traceless symmetric rank-3 tensors** (`t3`, SHG `STF3` channel, $`L=3, -`$): parity-odd rank-3 tensors whose centrosymmetric sum vanishes identically to machine precision.
-
-All interaction blocks in `UniversalL1Potential` use smooth $`C^2`$ radial cutoffs (`cutoff_c2=True`) and strictly parity-even scalar gates ($`\|\mathbf{v}\|^2, \|\mathbf{a}\|^2, \|\mathbf{T}^{(2)}\|_F^2`$), while `EquivariantEdgeReadout` exposes matching parity-split directed bond features for two-centre electronic, magnetic, and nonlinear-optical sockets.
-
----
-
-## 2. Unified 0D–3D Periodic Geometry and Dimensional Mechanics
-
-`PeriodicGeometry` unifies 0D molecules, 1D wires, 2D sheets, and 3D crystals under one exact canonical projector calculus. Let $`d \in \{0, 1, 2, 3\}`$ be the number of periodic lattice vectors, $`\mathbf{P}_{\parallel}`$ the orthogonal projector onto the periodic subspace, $`\mathbf{P}_{\perp} = \mathbf{I} - \mathbf{P}_{\parallel}`$, and $`M_d \in \{1, L, A, V\}`$ the canonical periodic measure.
-
-### 2.1 Conservative Forces and Dimensional Stresses
-
-Every force and stress observable is differentiated directly from the single total energy ledger $`E_{\mathrm{tot}}`$:
+Let $`R`$ be an orthogonal transformation and $`\mathbf t`$ a translation. In a neutral cluster the scalar energy of the coupled system satisfies
 
 ```math
-\mathbf{F}_i = -\frac{\partial E_{\mathrm{tot}}}{\partial \mathbf{R}_i},
-\qquad
-\boldsymbol{\sigma}^{(3\mathrm{D})} = \frac{1}{V}\,\mathrm{sym}\frac{\partial E_{\mathrm{tot}}}{\partial \boldsymbol{\varepsilon}},
-\qquad
-\boldsymbol{\sigma}^{(2\mathrm{D})}_{\mathrm{sheet}}
-= \frac{16.02176634}{A}\,\mathbf{P}_{\parallel}\,\mathrm{sym}\!\left(\frac{\partial E_{\mathrm{tot}}}{\partial \boldsymbol{\varepsilon}}\right)\mathbf{P}_{\parallel},
+E(\{R\mathbf r_i+\mathbf t\},\{\det(R)R\mathbf S_i\},R\boldsymbol{\mathcal E})
+=E(\{\mathbf r_i\},\{\mathbf S_i\},\boldsymbol{\mathcal E}).
 ```
 
-and for 1D periodic wires ($`d = 1`$), the axial wire tension is `stress_wire` $`= \frac{1}{L}\,\mathbf{P}_{\parallel}\,\mathrm{sym}(\partial E_{\mathrm{tot}}/\partial \boldsymbol{\varepsilon})\,\mathbf{P}_{\parallel}`$ in $`\mathrm{eV/\AA}`$. Because 2D sheet stress, 2D Mandel stiffness, and 2D reduced polarizability normalize by sheet area $`A`$ rather than 3D simulation box volume $`V = A L_z`$, all 2D observables are strictly **invariant to vacuum padding height $`L_z`$**.
+In a periodic structure, the cell and image shifts transform with the atoms. The graph uses relative displacements. Its polar and axial features follow distinct transformation laws under reflection. This gives the [default backbone](WHY_E3_MIU_GNN.md) E(3) equivariance.
 
-### 2.2 Intensive Charge Conditioning ($`Q/N`$)
+The electric field is polar and even under time reversal. Spin is axial and odd under time reversal. Simultaneous reversal of all spins preserves the exchange, anisotropy and Dzyaloshinskii–Moriya energies. The effective magnetic fields reverse with the spins.
 
-For systems carrying non-zero net charge $`Q_{\mathrm{tot}}`$, `UniversalL1Potential` injects the intensive per-atom charge density $`\bar{q} = Q_{\mathrm{tot}}/N`$ into initial scalar embeddings (`condition_charge`, auto-enabled whenever any training row has $`|Q_{\mathrm{tot}}| > 10^{-6}`$). This preserves exact supercell extensivity: replicating a charged cell $`K`$ times ($`N \to KN, Q \to KQ`$) leaves $`\bar{q}`$ unchanged and yields $`E(K\text{-cell}, KQ) = K\,E(1\text{-cell}, Q)`$.
+## Energy and its derivatives
 
----
-
-## 3. Dimension-Complete Electrostatics, Induced Polarization, and Periodic D4
-
-### 3.1 Differentiable Charge Equilibration (`ElectrostaticsQEqSocket`)
-
-QEq minimizes the quadratic electrostatic energy subject to exact graph-wise charge conservation $`\mathbf{1}^{\mathsf{T}}\mathbf{q} = Q_{\mathrm{tot}}`$:
+The [coupled model](../kernel/11_energy/10_coupled_model.py) sums contributions from local bonding, charge redistribution, dispersion, magnetic interactions and the electric field. Its mechanical and magnetic observables have the common form
 
 ```math
-E_{\mathrm{QEq}}(\mathbf{q})
-= \boldsymbol{\chi}^{\mathsf{T}}\mathbf{q}
-+ \frac{1}{2}\mathbf{q}^{\mathsf{T}}\!\left[\mathrm{diag}(\boldsymbol{\eta}) + \mathbf{K}^{(d)}\right]\mathbf{q}
-+ \boldsymbol{\phi}_{\mathrm{ext}}^{\mathsf{T}}\mathbf{q},
+\mathbf F_i=-\nabla_{\mathbf r_i}E_{\mathrm{tot}},\qquad
+\mathbf H_i^{\mathrm{eff}}=-\nabla_{\mathbf S_i}E_{\mathrm{tot}},\qquad
+\Phi_{i\alpha,j\beta}=\frac{\partial^2 E_{\mathrm{tot}}}
+{\partial r_{i\alpha}\partial r_{j\beta}}.
 ```
 
-using an analytic orthonormal **Helmert neutral basis** $`\mathbf{B}`$ ($`\mathbf{1}^{\mathsf{T}}\mathbf{B} = \mathbf{0}, \mathbf{B}^{\mathsf{T}}\mathbf{B} = \mathbf{I}`$) to eliminate the equality constraint before solving a strictly positive-definite Cholesky system on CPU, CUDA, MPS, or Apple Silicon MLX.
+The force constants $`\Phi`$ describe how neighbouring atoms respond to a displacement. Mixed derivatives with respect to position and spin give the [reciprocal magnetic and mechanical response](COUPLING.md#mechanical-and-magnetic-response).
 
-The Coulomb kernel $`\mathbf{K}^{(d)}`$ automatically adapts to the lattice dimensionality $`d`$:
+The electric dipole follows from $`\boldsymbol\mu=-\partial E_{\mathrm{tot}}/\partial\boldsymbol{\mathcal E}`$. At fixed ionic positions, the field derivative of this dipole gives the electronic polarizability. The [unit conversion](FORMULAE.md) expresses polarizability as a volume. A displacement derivative gives the Born effective charge $`Z^{*}_{i,\alpha\beta}=\partial\mu_\alpha/\partial r_{i\beta}`$ in a consistent polarization convention.
 
-- **0D open boundary (`qeq_gaussian_molecular=True`)**: Softened Gaussian-charge open Green's function (`_gaussian_open_green`) with molecular hardness floor (`qeq_molecular_hardness_min=5.0`).
-- **1D periodic wire**: 1D Ewald wire summation (`_wire_ewald`).
-- **2D periodic sheet (`qeq_ew3dc=True`)**: 3D Ewald plus the exact **Yeh–Berkowitz slab dipole correction** removing spurious inter-slab image interactions across vacuum.
-- **3D periodic bulk**: Differentiable Gaussian Ewald / smooth PME (`qeq_gaussian_pme=True`, `qeq_pme_smearing=1.0`, `qeq_pme_lr_wavelength=0.8`), with configurable periodic charge-flow semantics (`periodic_charge_flow=True`, `periodic_charge_displacement=False`).
+The field coupling of an isolated cluster uses positions relative to its centre. For a periodic system the default charge-flow calculation uses local displacements in the lattice metric. A uniform translation of a charged cluster changes the raw, origin-dependent charge moment by $`Q\mathbf t`$.
 
-### 3.2 Self-Consistent Induced Polarization (Thole DEQ)
+## Mechanical normalization
 
-Induced atomic dipoles obey the Thole-damped linear equilibrium fixed point $`\mathbf{p} = \mathbf{A}(\mathbf{E}_{\mathrm{drv}} + \mathbf{T}\mathbf{p})`$, solved directly via its symmetric transformed positive-definite system:
+Write $`P_d`$ for the projector onto the periodic subspace. For a cell of rank $`d>0`$, the [stress](../kernel/11_energy/02_derivatives.py) is
 
 ```math
-\left(\mathbf{I} - \mathbf{A}^{1/2}\mathbf{T}\mathbf{A}^{1/2}\right)\mathbf{x}
-= \mathbf{A}^{1/2}\mathbf{E}_{\mathrm{drv}},
-\qquad
-\mathbf{p} = \mathbf{A}^{1/2}\mathbf{x},
+\sigma^{(d)}=\frac{c_d}{M_d}P_d
+\,\operatorname{sym}\!\left(\frac{\partial E_{\mathrm{tot}}}{\partial\varepsilon}\right)P_d .
 ```
 
-preserving exact equilibrium derivatives without unrolling an iterative computational graph.
+| System | Measure $`M_d`$ | Conversion $`c_d`$ | Output |
+| --- | --- | ---: | --- |
+| Wire | Repeat length | 1 | `stress_wire` in eV/Å |
+| Sheet | In-plane area | 16.02176634 | `stress_sheet` in N/m |
+| Bulk crystal | Volume | 1 | `stress` in eV/Å³ |
 
-### 3.3 Molecular and Periodic DFT-D4 Dispersion (`D4DispersionSocket`)
+Projection removes the non-periodic strain components from the wire and sheet stresses. The in-plane area of a sheet stays fixed as the vacuum height increases.
 
-Unlike earlier 2026 releases restricted to molecular structures, the Socket-v6 kernel supports **both** non-periodic `tad-dftd4` and periodic lattice D4 dispersion (`d4_periodic_mode="auto"`, `_periodic_d4_energy`), driven seamlessly by the same QEq equilibrium charges $`q_i^*`$ across PyTorch and MLX (`_MLXD4Bridge`).
+![Sheet response under vacuum expansion, the lowest stiffness eigenvalue under distortion and classification thresholds from training data.](assets/generated/dimensional-mechanics-and-calibration.png)
 
----
+*Dimensional response and calibration.* The area-normalized sheet response stays fixed as the height of the vacuum region increases. At fixed model weights, the smallest Mandel eigenvalue ranges from 7.91 to 9.43 N/m across twelve distorted sheets. The final panel applies the [threshold fitted on synthetic training scores](MULTISOURCE_AND_CALIBRATION.md) to an independent sample.
 
-## 4. Elastic Mechanics, Mandel PSD Stability, and Internal-Ion Relaxation
+The clamped-ion piezoelectric tensor uses $`e_{\alpha\beta\gamma}=V_0^{-1}\partial\mu_\alpha/\partial\varepsilon_{\beta\gamma}`$. The reference volume $`V_0`$ is held fixed in this convention. The output axes follow polarization first and strain last.
 
-`ElasticMechanicsSocket` (`socket_id = "elastic_mechanics"`, Stage 2) predicts the full symmetric Mandel stiffness tensor (3×3 for 2D sheets in $`\mathrm{N/m}`$, `stiffness_sheet`; 6×6 for 3D crystals) directly from `BackboneState` while guaranteeing strict mechanical stability through a smooth positive-definite eigenvalue floor ($`\mathbf{C}_{\mathrm{Mandel}} \succ 0`$).
+## Electrostatics and polarization
 
-To keep the fast elastic head physically consistent with the conservative PES curvature, `w_elastic_consistency` anchors it periodically against exact strain second derivatives of $`E_{\mathrm{tot}}`$ — including **internal-ion relaxation** via the Schur complement of the clamped-ion stiffness:
+[Charge equilibration](../kernel/11_energy/03_electrostatics.py) assigns site electronegativities $`\chi_i`$ and hardnesses $`\eta_i`$. The Coulomb matrix $`K^{(d)}`$ depends on the periodic directions. The site charges minimize
 
 ```math
-\mathbf{C}^{\mathrm{relaxed}}
-= \mathbf{C}^{\mathrm{clamped}}
-- \boldsymbol{\Xi}^{\mathsf{T}}\,\mathbf{H}_{\mathrm{ion}}^{+}\,\boldsymbol{\Xi},
-\qquad
-\Xi_{i\alpha, \mu} = \frac{\partial^2 E_{\mathrm{tot}}}{\partial R_{i\alpha}\,\partial \varepsilon_\mu},
-\qquad
-H_{i\alpha, j\beta} = \frac{\partial^2 E_{\mathrm{tot}}}{\partial R_{i\alpha}\,\partial R_{j\beta}},
+E_q=(\boldsymbol\chi+\boldsymbol\phi_{\mathrm{ext}})^\mathsf T\mathbf q+
+\frac12\mathbf q^\mathsf T
+[\operatorname{diag}(\boldsymbol\eta)+K^{(d)}]\mathbf q,
+\qquad \mathbf 1^\mathsf T\mathbf q=Q.
 ```
 
-solved exactly for small cells (`elastic_relax_max_atoms=4`) or via matrix-free Krylov conjugate-gradient Hessian-vector products (`elastic_ion_mode="auto"`, `elastic_cg_max_iter=16`, `elastic_cg_rtol=0.01`, `elastic_time_budget=0.08`).
+An orthonormal basis of the neutral subspace preserves the total charge during the solve. The open-boundary kernel can use Gaussian site charges. Periodic calculations use a wire sum, a slab correction or a three-dimensional Ewald calculation according to the cell and model configuration.
 
----
+[Induced polarization](../kernel/11_energy/04_polarization.py) couples local polarizabilities through a damped dipole interaction. For the block polarizability $`A`$, interaction matrix $`T`$ and driving field $`\mathbf E_{\mathrm{drv}}`$, a symmetric linear solve gives
 
-## 5. Time-Reversal-Aware Spin Hamiltonian (`SpinHamiltonianSocket`)
+```math
+(I-A^{1/2}TA^{1/2})\mathbf x=A^{1/2}\mathbf E_{\mathrm{drv}},
+\qquad \mathbf p=A^{1/2}\mathbf x .
+```
 
-The classical magnetic energy combines isotropic Heisenberg exchange, traceless single-ion anisotropy, and exchange-odd axial Dzyaloshinskii–Moriya interaction (`dmi_exchange_odd=True`):
+The [dispersion calculation](../kernel/11_energy/06_dispersion.py) uses the charge distribution to determine the D4 coefficients. Its periodic form includes translated image pairs. The [charge-conditioned energy readout](../kernel/11_energy/01_potential.py) separately uses $`Q/N`$, which stays constant under replication of the cell and its charge.
+
+## Magnetic interactions
+
+For a set of distinct interacting pairs, the [spin Hamiltonian](../kernel/11_energy/07_magnetism.py) takes the form
 
 ```math
 E_{\mathrm{spin}}
-= -\sum_{i < j} J_{ij}\,\mathbf{S}_i \cdot \mathbf{S}_j
-+ \sum_i \mathbf{S}_i^{\mathsf{T}}\mathbf{D}_i\mathbf{S}_i
-+ \sum_{i < j} \mathbf{D}_{ij}^{\mathrm{DMI}} \cdot \left(\mathbf{S}_i \times \mathbf{S}_j\right).
+=-\sum_{i<j}J_{ij}\mathbf S_i\cdot\mathbf S_j
++\sum_i\mathbf S_i^\mathsf T D_i\mathbf S_i
++\sum_{i<j}\mathbf D_{ij}\cdot(\mathbf S_i\times\mathbf S_j).
 ```
 
-Every term is strictly even under simultaneous time reversal ($`\mathbf{S}_i \mapsto -\mathbf{S}_i`$) and invariant under O(3) rotations and improper reflections. Magnetic moments $`\mathbf{m}_i = \mathrm{softplus}(f_m(\mathbf{s}_i))\mathbf{S}_i`$ and conservative effective spin fields $`\mathbf{H}_i^{\mathrm{eff}} = -\partial E_{\mathrm{spin}}/\partial \mathbf{S}_i`$ are strictly time-reversal-odd axial vectors.
+The symmetric traceless tensor $`D_i`$ describes single-ion anisotropy. Exchange of the two sites reverses the spin cross product. In the exchange-odd parameterization the axial vector $`\mathbf D_{ij}`$ reverses as well, preserving the pair energy. Feedback through the [atomic features](COUPLING.md) allows spin order to influence the other energy terms.
 
----
+## Relaxed ions and optical response
 
-## 6. Optical, Nonlinear Optical, Electronic Band, and EPC Physics
-
-- **Unified linear & nonlinear optics (`UniversalOpticalKernel`)**: One shared `UnifiedElectronicPrior`, retarded continuum threshold pole bank (`_causal_interband_kernel`, exact Kramers–Kronig & UHP complex broadening), positive Gram residues, all-electron TRK f-sum budget, bare-IPA to Dyson local-field RPA screening, excitonic BSE ladder, parity-odd SHG with exact static Kleinman symmetry and exchange-odd bond polarizability, and static electronic + ionic closure. See **[OPTICAL_RESPONSE.md](OPTICAL_RESPONSE.md)**.
-- **Electronic bands, first-principles optics, phonons, and EPC**: Two-centre equivariant $`H(\mathbf{R}), S(\mathbf{R})`$ with SOC, Kubo–Greenwood and Aversa–Sipe length-gauge baselines, complex Liouville collective local fields, `ExactADSupercellEngine` image-resolved force constants and block Lanczos phonons, `CoupledForceConstants` LO–TO splitting, and short-range + metal-gated polar Fröhlich electron-phonon coupling. See **[QUANTUM_BAND_AND_EPC.md](QUANTUM_BAND_AND_EPC.md)**.
-
-![A shared electronic prior feeds screened spectra, bound excitons and a symmetry test for second-harmonic generation.](assets/proposal/optical-dyson-bse-shg-pipeline.png)
-
-**Optical response pathways.** The independent-particle approximation (IPA) and the random phase approximation (RPA) give the bare and screened spectra on identical axes. In this simulated example, screening shifts the main peak to higher energy. Bound electron-hole pairs produce the narrow peaks below the continuum edge in the Bethe-Salpeter equation (BSE) spectrum. In the lower right structure, inversion symmetry cancels the electric-dipole contribution to the second harmonic.
-
----
-
-## 7. Single Energy Ledger and Higher-Order Observables
-
-All conservative physical energies sum in `_hamiltonian_energy`:
+At a stable equilibrium the harmonic relaxation of the internal coordinates reduces the clamped-ion stiffness. Let $`U`$ be the cell energy, $`u`$ the internal displacements and $`K=U_{uu}`$ the force-constant matrix. The relaxed stiffness at fixed cell measure $`M_d`$ is
 
 ```math
-E_{\mathrm{tot}}
-= E_{\mathrm{PES}}
-+ E_{\mathrm{QEq,local}}
-+ E_{\mathrm{Coulomb/Ewald}}
-+ E_{\mathrm{D4}}
-+ E_{\mathrm{spin}}
-+ E_{\mathrm{resp}},
+C_{\mathrm{rel}}=\frac{1}{M_d}\left(U_{\varepsilon\varepsilon}-
+U_{\varepsilon u}K^+U_{u\varepsilon}\right).
 ```
 
-yielding exact first- and second-order observables by automatic differentiation:
+The inverse acts on the internal subspace after removal of rigid translations. In the harmonic approximation, force constants and Born effective charges determine the lattice contribution to the static dielectric response. The [ionic readout](../kernel/05_response/02_residues.py#L263) models this contribution with a sum of positive semidefinite tensors. The [optical kernel](OPTICAL_RESPONSE.md) matches the zero-frequency interband response to the electronic polarizability.
 
-```math
-\mathbf{F}_i = -\frac{\partial E_{\mathrm{tot}}}{\partial \mathbf{R}_i},
-\quad
-\boldsymbol{\sigma}^{(d)} = \frac{1}{M_d}\,\mathbf{P}_{\parallel}\,\mathrm{sym}\!\left(\frac{\partial E_{\mathrm{tot}}}{\partial \boldsymbol{\varepsilon}}\right)\mathbf{P}_{\parallel},
-\quad
-Z^*_{i,\alpha\beta} = \frac{\partial \mu_\alpha}{\partial R_{i\beta}},
-\quad
-\mathbf{H}_i^{\mathrm{eff}} = -\frac{\partial E_{\mathrm{spin}}}{\partial \mathbf{S}_i},
-\quad
-e_{\alpha\beta\gamma} = -\frac{\partial P_\alpha}{\partial \varepsilon_{\beta\gamma}}.
-```
-
-Deterministic verification margins across all physical symmetries, conservation laws, finite differences, optical closures, and PyTorch–MLX parity are reported in [TRAINING_AND_VALIDATION.md](TRAINING_AND_VALIDATION.md) and plotted live in [physics-self-tests.png](assets/generated/physics-self-tests.png).
+The [band and phonon calculation](QUANTUM_BAND_AND_EPC.md) combines these responses in polar scattering. The [equation reference](FORMULAE.md) maps the individual terms to their source definitions.

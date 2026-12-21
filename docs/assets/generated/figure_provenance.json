@@ -1,8 +1,8 @@
 {
   "kernel_path": "E3_miu_GNN.py",
-  "kernel_sha256": "12a0e4c8cb0367393fba4cd1a6b73e3cdddcea1c03de33ce94ab57050a05889c",
+  "kernel_sha256": "b063598b7e18e44a4b31cd459f9c9fba0c8b5ea004926188bf6fe8e4de12f83e",
   "kernel_lines": 87856,
-  "generator_sha256": "0bd966aeb9296b9a0a39ef2bba0bbf9245877e878063f2d6b72592aeb38a87aa",
+  "generator_sha256": "0c3b59a1ade5292b708904906e9336d0a6b22d9b7f4db6db33fd7c196e1b2570",
   "has_mlx": true,
   "reused_mlx_parity": false,
   "figures": {
@@ -16,32 +16,32 @@
       },
       "panel_a": [
         {
-          "check": "O(3) Rotation: energy",
+          "check": "Energy under rotation",
           "error": 0.0,
           "tolerance": 1e-10
         },
         {
-          "check": "O(3) Rotation: force",
+          "check": "Force under rotation",
           "error": 8.673617379884035e-19,
           "tolerance": 1e-08
         },
         {
-          "check": "O(3) Rotation: dipole",
+          "check": "Dipole under rotation",
           "error": 2.168404344971009e-19,
           "tolerance": 1e-08
         },
         {
-          "check": "O(3) Rotation: polarizability",
+          "check": "Polarizability under rotation",
           "error": 4.440892098500626e-16,
           "tolerance": 1e-08
         },
         {
-          "check": "Parity Reflection: all tensors",
+          "check": "Reflection of four outputs",
           "error": 0.0,
           "tolerance": 1e-08
         },
         {
-          "check": "Time Reversal: spin E & H_eff",
+          "check": "Spin reversal, energy and field",
           "error": 0.0,
           "tolerance": 1e-10
         },
@@ -139,19 +139,24 @@
     },
     "optical_causal_dyson": {
       "file": "optical-causal-kernel-and-dyson.png",
+      "continuum_edges_ev": [
+        1.53,
+        2.0700000000000003
+      ],
+      "dyson_observation_width_ev": 0.05,
       "dyson_curves": {
         "Bare IPA ($D=0$)": {
-          "dc_re_xx": 5.498319666583269,
+          "zero_grid_re_xx": 5.498319666583269,
           "peak_ev": 2.6,
           "max_im": 23.589114631057548
         },
         "Dyson RPA ($D=0.08$)": {
-          "dc_re_xx": 3.8186340228136486,
+          "zero_grid_re_xx": 3.8186340228136486,
           "peak_ev": 4.17,
           "max_im": 17.737101196981133
         },
         "Dyson RPA ($D=0.22$)": {
-          "dc_re_xx": 2.488343683680067,
+          "zero_grid_re_xx": 2.488343683680067,
           "peak_ev": 4.94,
           "max_im": 17.589368457738225
         }
@@ -161,26 +166,50 @@
     },
     "shg_bond_sectors": {
       "file": "shg-bond-and-sectors.png",
-      "shg_2h_max_frob": 0.005331483838892675,
-      "shg_1t_max_frob": 3.262660851008069e-18,
-      "kleinman_mixed_at_dc": 0.00011740134591751441,
-      "parseval_max_error": 8.673617379884035e-19,
+      "shg_2h_max_frob": 0.005331469513225427,
+      "shg_1t_max_frob": 5.053138247591223e-18,
+      "kleinman_mixed_at_dc": 0.0,
+      "observation_width_ev": 0.06,
+      "broadened_mixed_sum_at_zero_grid": 0.00011740134591751441,
+      "seed": 11,
+      "model_geometries": [
+        "trigonal prismatic",
+        "octahedral",
+        "Janus"
+      ],
+      "parseval_max_error": 1.734723475976807e-18,
       "sector_norms_at_dc": [
-        0.0029761622387748004,
-        0.01113508300068794,
-        5.625703798043683e-19,
-        7.217602960459494e-19,
-        5.99316486189922e-20
+        0.0029762430052158837,
+        0.011135102196723713,
+        6.610093165662203e-19,
+        6.32482028582386e-19,
+        1.6035845394312536e-19
       ]
     },
     "multisource_charge": {
       "file": "multisource-alignment-and-charge.png",
+      "reference_experiment": {
+        "type": "synthetic",
+        "seed": 42,
+        "samples_per_source": 120,
+        "elements": [
+          14,
+          16,
+          42,
+          74
+        ],
+        "noise_sd_ev_per_atom": 0.03,
+        "withheld_W": [
+          "C",
+          "D"
+        ]
+      },
       "offset_alignment_ws2_mae": {
         "sources": [
-          "C2DB",
-          "MPtrj",
-          "JARVIS",
-          "QPOD"
+          "A",
+          "B",
+          "C",
+          "D"
         ],
         "unshifted": [
           0.0,
@@ -188,17 +217,17 @@
           0.4033333333333333,
           1.1266666666666667
         ],
-        "ols_no_fallback": [
-          0.008902659377399758,
-          0.009334471933599486,
-          0.13493702105547517,
-          0.3877527855727013
+        "fitted_without_default_shift": [
+          0.007986143207121543,
+          0.0018442245978924632,
+          0.13606235831532904,
+          0.385771903984952
         ],
         "hierarchical_with_default_shift": [
-          0.008902659377399758,
-          0.009334471933599486,
-          0.009146437106076377,
-          0.001329978592512715
+          0.007986143207121543,
+          0.0018442245978924632,
+          0.010271774365930408,
+          0.0006509029952370682
         ]
       },
       "charge_supercell_max_diff_ev": 1.1102230246251565e-16,
@@ -222,119 +251,261 @@
         8.876688647950461,
         9.344956035527018
       ],
-      "train_calibrated_tau": 0.4699999999999999,
+      "distorted_2d_areas_angstrom2": [
+        8.696683284233442,
+        9.139844946205947,
+        8.507667856208352,
+        8.923528289377899,
+        9.14783239739345,
+        8.797934598898445,
+        9.21977257075022,
+        10.139314257836972,
+        9.535910334877547,
+        8.5897197187896,
+        9.038807966489196,
+        8.58583516618931
+      ],
+      "distorted_2d_model_seed": 31,
+      "distorted_2d_geometry_seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109,
+        110,
+        111
+      ],
+      "calibration_experiment": {
+        "type": "synthetic",
+        "seed": 7,
+        "training": [
+          300,
+          900
+        ],
+        "validation": [
+          80,
+          240
+        ],
+        "order": [
+          "zero gap",
+          "positive gap"
+        ],
+        "candidate_thresholds": [
+          0.15,
+          0.16,
+          0.16999999999999998,
+          0.18,
+          0.19,
+          0.2,
+          0.21,
+          0.22,
+          0.22999999999999998,
+          0.24,
+          0.25,
+          0.26,
+          0.27,
+          0.28,
+          0.29000000000000004,
+          0.3,
+          0.31,
+          0.32,
+          0.32999999999999996,
+          0.33999999999999997,
+          0.35,
+          0.36,
+          0.37,
+          0.38,
+          0.39,
+          0.4,
+          0.41000000000000003,
+          0.42000000000000004,
+          0.43000000000000005,
+          0.43999999999999995,
+          0.44999999999999996,
+          0.45999999999999996,
+          0.47,
+          0.48,
+          0.49,
+          0.5,
+          0.51,
+          0.52,
+          0.53,
+          0.54,
+          0.55,
+          0.56,
+          0.57,
+          0.58,
+          0.59,
+          0.6,
+          0.61,
+          0.62,
+          0.63,
+          0.64,
+          0.65,
+          0.66,
+          0.67,
+          0.68,
+          0.6900000000000001,
+          0.7000000000000001,
+          0.7100000000000001,
+          0.7200000000000001,
+          0.73,
+          0.74,
+          0.75,
+          0.76,
+          0.77,
+          0.78,
+          0.79,
+          0.8,
+          0.81,
+          0.8200000000000001,
+          0.8300000000000001,
+          0.8400000000000001,
+          0.85
+        ]
+      },
+      "train_calibrated_tau": 0.47,
       "val_youden_at_tau_star": 0.8458333333333333
     },
     "architecture_scale": {
       "file": "kernel-architecture-scale.png",
       "current_total_lines": 87856,
-      "coverage_columns": [
-        "0D Mol",
-        "1D Wire",
-        "2D Sheet",
-        "3D Bulk",
-        "Torch AD",
-        "MLX Metal"
+      "registered_modules": [
+        "pes_core",
+        "electrostatics_qeq",
+        "d4_dispersion",
+        "elastic_mechanics",
+        "static_em",
+        "linear_optics_rpa",
+        "exciton_bse",
+        "nonlinear_shg",
+        "spin_hamiltonian",
+        "epc_socket",
+        "band_hamiltonian"
       ],
-      "coverage": {
-        "pes_core (S1)": [
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native"
-        ],
-        "electrostatics_qeq (S1)": [
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native"
-        ],
-        "d4_dispersion (S1)": [
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Bridge"
-        ],
-        "spin_hamiltonian (S1)": [
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native"
-        ],
-        "elastic_mechanics (S2)": [
-          "N/A",
-          "Bridge",
-          "Native",
-          "Native",
-          "Native",
-          "Native"
-        ],
-        "static_em (S2)": [
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native"
-        ],
-        "linear_optics_rpa (S2)": [
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native"
-        ],
-        "exciton_bse (S2)": [
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native"
-        ],
-        "nonlinear_shg (S2)": [
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Native"
-        ],
-        "band_hamiltonian (S2)": [
-          "Bridge",
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Bridge"
-        ],
-        "epc_socket (S3)": [
-          "N/A",
-          "Native",
-          "Native",
-          "Native",
-          "Native",
-          "Bridge"
-        ]
-      },
+      "execution_plan": [
+        {
+          "operation": "pes_core",
+          "stage": 1,
+          "requires": [],
+          "after_if_active": []
+        },
+        {
+          "operation": "electrostatics_qeq",
+          "stage": 1,
+          "requires": [
+            "pes_core"
+          ],
+          "after_if_active": []
+        },
+        {
+          "operation": "polarization_deq",
+          "stage": 1,
+          "requires": [
+            "pes_core"
+          ],
+          "after_if_active": [
+            "electrostatics_qeq"
+          ]
+        },
+        {
+          "operation": "d4_dispersion",
+          "stage": 1,
+          "requires": [
+            "electrostatics_qeq"
+          ],
+          "after_if_active": [
+            "polarization_deq"
+          ]
+        },
+        {
+          "operation": "spin_hamiltonian",
+          "stage": 1,
+          "requires": [
+            "pes_core"
+          ],
+          "after_if_active": []
+        },
+        {
+          "operation": "elastic_mechanics",
+          "stage": 2,
+          "requires": [],
+          "after_if_active": []
+        },
+        {
+          "operation": "band_hamiltonian",
+          "stage": 2,
+          "requires": [],
+          "after_if_active": []
+        },
+        {
+          "operation": "static_em",
+          "stage": 2,
+          "requires": [],
+          "after_if_active": [
+            "band_hamiltonian"
+          ]
+        },
+        {
+          "operation": "linear_optics_rpa",
+          "stage": 2,
+          "requires": [
+            "pes_core",
+            "static_em"
+          ],
+          "after_if_active": []
+        },
+        {
+          "operation": "exciton_bse",
+          "stage": 2,
+          "requires": [
+            "linear_optics_rpa"
+          ],
+          "after_if_active": []
+        },
+        {
+          "operation": "nonlinear_shg",
+          "stage": 2,
+          "requires": [
+            "linear_optics_rpa"
+          ],
+          "after_if_active": []
+        },
+        {
+          "operation": "epc_socket",
+          "stage": 3,
+          "requires": [
+            "band_hamiltonian",
+            "static_em"
+          ],
+          "after_if_active": []
+        }
+      ],
       "current_subsystems": {
-        "Core O(3) + QEq/DEQ/D4/Spin": 30865,
-        "Continuum Optics + Elasticity": 9935,
-        "Band Ham. + Live/Frozen Optics": 8877,
-        "EPC + Exact-AD Phonons": 6032,
-        "Apple Silicon MLX Engine": 6149,
-        "Data, Trainer & GUI/CLI": 25748,
-        "Inline Self-Tests": 250
+        "Runtime and atomic data": 4540,
+        "Dataset preparation and sampling": 5171,
+        "Euclidean symmetry and atomic messages": 1338,
+        "Periodicity and physics sockets": 1411,
+        "Optical response and physical observables": 3900,
+        "Orbital couplings and Bloch spectra": 3410,
+        "Electronic transitions and optical matrix elements": 5248,
+        "Screening and the optical baseline": 5121,
+        "Projected operators and lattice dynamics": 3108,
+        "Phonons and electron\u2013phonon coupling": 5908,
+        "Coupled energy, forces and fields": 5789,
+        "Apple MLX execution and portable export": 6293,
+        "Optimization and model selection": 7490,
+        "Fitting electronic and vibrational observables": 6607,
+        "Training, evaluation and physical tests": 6036,
+        "Desktop applications and optical archives": 12258,
+        "Two-dimensional materials and public entry points": 4228
       },
+      "source_map_sha256": "ede28df3b7a6182d3e5b08956fa2e2e652cedb534b7b3a758c8547b2bf5fe9d8",
       "baseline_total_lines": null,
       "baseline_subsystems": null
     }

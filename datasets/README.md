@@ -2,7 +2,7 @@
 
 **E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
 
-The release candidate supplied a mixed archive with 5,575 structures. Its `metadata/source` column identifies 423 records from three sources flagged in the [release notice](../NOTICE.md). The Advanced-Release branch omits the entire archive while that restriction remains in the project record.
+The Neo Tiny archive contains 5,575 structures. Its `metadata/source` column assigns 423 structures to the three Born effective charge collections listed below. The [redistribution terms](../NOTICE.md) exclude this mixed archive from the software distribution.
 
 | Source label | Records |
 | --- | ---: |

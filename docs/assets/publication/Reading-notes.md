@@ -4,7 +4,7 @@
 
 ## Shared features and staged physical observables
 
-Spatial inversion reverses the polar vector at the gold site in the upper plane. The axial vector below keeps its direction because both factors in the cross product change sign. The filled point lies to the right of the energy minimum at the open circle. The radial force is the negative slope of the energy curve, so a positive slope indicates attraction. The arrow connects the initial and final Bloch states in two different valleys of the electronic band structure. A phonon carries the difference in crystal momentum up to a reciprocal lattice vector. The gold loop feeds charge and spin information back to the shared features. The analytic potential illustrates a single pair.
+Spatial inversion reverses the polar vector at the gold site in the upper plane. The axial vector below keeps its direction because both factors in the cross product change sign. The filled point lies to the right of the energy minimum at the open circle. The radial force is the negative slope of the energy curve, so a positive slope indicates attraction. The arrow connects the initial and final Bloch states in two different valleys of the electronic band structure. A phonon carries the difference in crystal momentum up to a reciprocal lattice vector. The name miu, pronounced mu, refers to the mixture of local bonding, charge redistribution and spin interactions.
 
 ## Screening, bound excitons and second-harmonic generation
 

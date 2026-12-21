@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Standalone regression and physics self-check suite for E3-miu-GNN.
 
-Extracted cleanly from the release-candidate ``E3_miu_GNN.py`` kernel so that
-the runtime module stays compact while retaining 100% of the 250+ deterministic
-symmetry, optical, band, EPC, strain, checkpoint, and MLX parity tests.
+The numerical suites exercise spatial symmetry, energy derivatives, electronic
+and optical response, electron–phonon coupling, strain and checkpoint loading.
+A compatible Apple MLX installation enables additional backend comparisons.
 
-Usage:
-    python3 tests/test_kernel_regression.py              # Run full physics + regression checks
-    python3 tests/test_kernel_regression.py --pipeline   # Also run data/train/eval pipeline regressions
-    python3 tests/test_kernel_regression.py --list       # List all extracted test suites
+Run from the repository root.
+    python3 tests/test_kernel_regression.py
+    python3 tests/test_kernel_regression.py --pipeline
+    python3 tests/test_kernel_regression.py --list
 """
 from __future__ import annotations
 

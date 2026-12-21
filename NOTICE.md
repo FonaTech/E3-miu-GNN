@@ -96,9 +96,6 @@ components before distributing such a combination. This change does not
 establish that the current GUI or a bundled environment has been cleared for
 distribution. A project commercial agreement cannot grant Riverbank's rights.
 
-## Research status
+## Research results
 
-This is research software. Symmetry, differentiability, data integrity, and
-small validation workflows are tested, but the repository does not claim a
-converged universal interatomic potential or production accuracy for every
-chemical, electric, and magnetic domain.
+The [numerical results](IMPLEMENTATION_STATUS.md) identify the system, precision and observable for each comparison. The [training guide](docs/TRAINING_AND_VALIDATION.md) gives the evaluation protocol for a specific dataset and checkpoint.

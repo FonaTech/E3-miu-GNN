@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""Generate publication-grade Matplotlib physics & verification figures for E3-miu-GNN docs.
+"""Generate the physical examples and numerical checks for E3-miu-GNN.
 
-The specified kernel supplies numerical results. The architecture diagram pairs
-an optional source comparison with a qualitative table of supported features.
+The specified kernel supplies numerical results. The architecture diagram uses the
+source map and the dependency plan returned by the model registry.
 The numerical records accompany the rendered PNGs in a JSON file.
 
 Usage:
     python3 docs/assets/scripts/generate_kernel_figures.py \
-        --kernel /path/to/E3_miu_GNN.py \
-        --baseline /path/to/E3_miu_GNN_Kai-2_v1.2.18.py
+        --kernel E3_miu_GNN.py \
+        --out-dir docs/assets/generated
 """
 from __future__ import annotations
 
 import argparse
-import ast
 import copy
 import hashlib
 import importlib.util
@@ -23,6 +22,7 @@ import os
 import sys
 import warnings
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 os.environ.setdefault("MLX_ENABLE_TF32", "0")
@@ -35,7 +35,7 @@ from matplotlib.patches import Patch
 import numpy as np
 import torch
 
-# Nature/Science-grade unified visual identity harmonized with FonaTech/E3-miu-GNN
+# Shared colours for the E3-miu-GNN figures
 PALETTE = {
     "navy": "#153B50",
     "teal": "#18757E",
@@ -47,7 +47,7 @@ PALETTE = {
     "crimson": "#B84A4A",
     "grey": "#6E7681",
     "lgrey": "#C9CFD4",
-    "pale": "#F6F8FA",
+    "pale": "#F2F6F8",
     "grid": "#E3E8EC",
 }
 
@@ -175,14 +175,6 @@ def build_fig1_physics_and_mlx(mod, out_dir: Path, cached_mlx_parity: Optional[L
         # Activate optical sockets
         if hasattr(m_opt, "set_active_sockets"):
             m_opt.set_active_sockets(("pes_core", "static_em", "linear_optics_rpa", "exciton_bse", "nonlinear_shg"))
-        c_inv = mod.Configuration(
-            atomic_numbers=np.asarray([14, 14, 16, 16]),
-            positions=np.asarray([[0.0, 0.0, 8.0], [2.0, 2.0, 8.0],
-                                  [1.0, 0.5, 9.1], [1.0, 1.5, 6.9]], dtype=float)
-            if False else np.asarray([[0.0, 0.0, 8.0], [0.0, 0.0, 8.0], [1.0, 0.5, 9.2], [-1.0, -0.5, 6.8]], dtype=float),
-            cell=np.diag([6.0, 6.0, 18.0]), pbc=(True, True, False),
-            properties={"field": np.zeros(3), "total_charge": 0.0}, property_weights={},
-        )
         # Exact centrosymmetric 4-atom dimer pair around (3,3,9)
         p_cs = np.asarray([
             [2.0, 3.0, 9.0], [4.0, 3.0, 9.0],
@@ -398,14 +390,14 @@ def build_fig1_physics_and_mlx(mod, out_dir: Path, cached_mlx_parity: Optional[L
         return value
 
     panel_a_rows = [
-        ("O(3) Rotation: energy", get_check_val("rotation_energy"), 1e-10),
-        ("O(3) Rotation: force", get_check_val("rotation_force"), 1e-8),
-        ("O(3) Rotation: dipole", get_check_val("rotation_dipole"), 1e-8),
-        ("O(3) Rotation: polarizability", get_check_val("rotation_polarizability"), 1e-8),
-        ("Parity Reflection: all tensors", max(
+        ("Energy under rotation", get_check_val("rotation_energy"), 1e-10),
+        ("Force under rotation", get_check_val("rotation_force"), 1e-8),
+        ("Dipole under rotation", get_check_val("rotation_dipole"), 1e-8),
+        ("Polarizability under rotation", get_check_val("rotation_polarizability"), 1e-8),
+        ("Reflection of four outputs", max(
             get_check_val("reflection_energy"), get_check_val("reflection_force"),
             get_check_val("reflection_dipole"), get_check_val("reflection_polarizability")), 1e-8),
-        ("Time Reversal: spin E & H_eff", max(
+        ("Spin reversal, energy and field", max(
             get_check_val("time_reversal_energy"), get_check_val("time_reversal_effective_field")), 1e-10),
         ("QEq charge conservation", get_check_val("charge_conservation"), 1e-10),
         ("QEq stationarity residual", get_check_val("qeq_residual"), 1e-8),
@@ -430,7 +422,7 @@ def plot_physics_checks(panel_a_rows, mlx_parity, out_dir):
         1, 2, figsize=(13.4, 5.9), gridspec_kw={"width_ratios": [1.22, 1.0], "wspace": 0.34}
     )
 
-    # Panel a: Measured Float64 error vs tolerance floor (log10 scale; exact 0 clamped at 1e-19 with "exact 0" label)
+    # Display the measured value even when the bar reaches the logarithmic floor.
     labels_a = [r[0] for r in panel_a_rows][::-1]
     errs_a = [r[1] for r in panel_a_rows][::-1]
     tols_a = [r[2] for r in panel_a_rows][::-1]
@@ -440,8 +432,6 @@ def plot_physics_checks(panel_a_rows, mlx_parity, out_dir):
     ax2.set_axisbelow(True)
     ax1.grid(axis="y", visible=False)
     ax2.grid(axis="x", visible=False)
-    floor_exp = -19.0
-    plotted_vals = [max(e, 10 ** floor_exp) for e in errs_a]
     # Show safety margin = log10(tol / max(err, 1e-19))
     margins = [math.log10(t) - math.log10(max(e, 1e-19)) for e, t in zip(errs_a, tols_a)]
     bar_colors = [
@@ -454,8 +444,8 @@ def plot_physics_checks(panel_a_rows, mlx_parity, out_dir):
         "2x2 supercell (Q != 0)": "2 × 2 supercell (Q ≠ 0)",
         "Static-optical w->0 closure": "Static–optical closure (ω → 0)",
         "SHG static Kleinman (w->0)": "Static SHG symmetry (ω → 0)",
-        "Time Reversal: spin E & H_eff": "Time reversal of spins and fields",
-        "Parity Reflection: all tensors": "Reflection of all tested channels",
+        "Spin reversal, energy and field": "Spin reversal, energy and field",
+        "Reflection of four outputs": "Reflection of four observables",
         "Centrosymmetric SHG = 0": "Centrosymmetric SHG",
     }
     ax1.set_yticklabels([display.get(label, label) for label in labels_a])
@@ -464,7 +454,7 @@ def plot_physics_checks(panel_a_rows, mlx_parity, out_dir):
     ax1.set_xlim(min(0, min(margins) - 0.3), max(1.0, max(margins)) * 1.28)
     ax1.axvline(0.0, color=PALETTE["navy"], linewidth=0.9)
     for bar, e in zip(bars, errs_a):
-        txt = "0 (exact)" if e == 0.0 else f"{e:.1e}"
+        txt = "0" if e == 0.0 else f"{e:.1e}"
         ax1.text(
             bar.get_width() + 0.18, bar.get_y() + bar.get_height() / 2.0,
             txt, va="center", ha="left", fontsize=7.8, color=PALETTE["navy"],
@@ -500,9 +490,9 @@ def plot_physics_checks(panel_a_rows, mlx_parity, out_dir):
         ax2.set_yscale("log")
         ax2.set_ylim(1e-17, 1e-2)
         ax2.axhline(1e-11, color=PALETTE["navy"], linestyle="--", linewidth=1,
-                    label="FP64 target 10⁻¹¹")
+                    label="FP64 reference 10⁻¹¹")
         ax2.axhline(1e-4, color=PALETTE["coral"], linestyle=":", linewidth=1.2,
-                    label="FP32 target 10⁻⁴")
+                    label="FP32 reference 10⁻⁴")
         names = {
             "Base PES (2D)": "Base PES\n(2D sheet)",
             "Joint QEq+Spin+FiLM": "QEq, spin\nand FiLM",
@@ -568,21 +558,24 @@ def build_fig2_optical_physics(mod, out_dir: Path) -> Dict[str, Any]:
     chi_im15 = im_15[0].sum(dim=-1).numpy()
     chi_re15 = re_15[0].sum(dim=-1).numpy()
 
-    ax_a.axvspan(0.0, 1.8, color=PALETTE["pale"], zorder=0)
-    ax_a.axvline(1.8, color=PALETTE["grey"], linestyle="--", linewidth=0.9)
+    lo, hi = mod._interband_coefficients(centers, widths, dc, edge, metal, torch)[:2]
+    lower_edge = math.sqrt(float(lo[0]))
+    upper_edge = math.sqrt(float(hi[0]))
+    ax_a.axvspan(0.0, lower_edge, color=PALETTE["pale"], zorder=0)
+    ax_a.axvline(lower_edge, color=PALETTE["grey"], linestyle="--", linewidth=0.9)
     ax_a.plot(w_np, chi_re0, color=PALETTE["navy"], label="$\\mathrm{Re}\\,K(\\omega)$ ($\\eta=0$)")
     ax_a.plot(w_np, chi_im0, color=PALETTE["coral"], label="$\\mathrm{Im}\\,K(\\omega)$ ($\\eta=0$, sharp onset)")
     ax_a.plot(w_np, chi_im05, color=PALETTE["gold"], linestyle="--", label="$\\mathrm{Im}\\,K(\\omega+i\\eta)$ ($\\eta=0.05$ eV)")
     ax_a.plot(w_np, chi_im15, color=PALETTE["purple"], linestyle=":", linewidth=2.0, label="$\\mathrm{Im}\\,K(\\omega+i\\eta)$ ($\\eta=0.15$ eV)")
     ax_a.plot(w_np, chi_re15, color=PALETTE["cyan"], linestyle="-.", linewidth=1.2, alpha=0.85, label="$\\mathrm{Re}\\,K(\\omega+i\\eta)$ ($\\eta=0.15$ eV)")
-    ax_a.annotate("Transparent sub-gap\n($\\mathrm{Im}\\,K=0$ at $\\eta=0$)",
-                  xy=(0.9, 0.08), xytext=(0.12, 2.35), fontsize=7.6, color=PALETTE["navy"],
+    ax_a.annotate("$\\mathrm{Im}\\,K=0$\nfor $\\eta=0$",
+                  xy=(0.9, 0.08), xytext=(0.19, 2.35), fontsize=7.6, color=PALETTE["navy"],
                   arrowprops=dict(arrowstyle="->", color=PALETTE["grey"], lw=0.85))
-    ax_a.text(1.88, max(chi_im0) * 0.96, "$E_{\\mathrm{edge}}$", fontsize=8.0, color=PALETTE["grey"], va="top")
+    ax_a.text(lower_edge + .06, max(chi_im0) * 0.96, "$E_{\\mathrm{lo}}$", fontsize=8.0, color=PALETTE["grey"], va="top")
     ax_a.set_ylim(-2.1, 6.2)
     ax_a.set_xlabel("Photon energy $\\hbar\\omega$ (eV)")
     ax_a.set_ylabel("Dimensionless kernel response")
-    ax_a.set_title("Retarded continuum threshold & UHP broadening")
+    ax_a.set_title("Interband onset and spectral broadening")
     ax_a.legend(loc="upper right", fontsize=7.2)
     add_panel_label(ax_a, "a")
 
@@ -611,17 +604,17 @@ def build_fig2_optical_physics(mod, out_dir: Path) -> Dict[str, Any]:
         im_xx = scr[0, :, 0, 0, 1].numpy()
         re_dc = float(scr[0, 0, 0, 0, 0])
         peak_w = float(w_np[int(np.argmax(im_xx))])
-        dyson_curves[lbl] = {"dc_re_xx": re_dc, "peak_ev": peak_w, "max_im": float(np.max(im_xx))}
-        ax_b.plot(w_np, im_xx, color=col, linestyle=ls, label=f"{lbl} (DC={re_dc:.2f}, peak={peak_w:.2f} eV)")
+        dyson_curves[lbl] = {"zero_grid_re_xx": re_dc, "peak_ev": peak_w, "max_im": float(np.max(im_xx))}
+        ax_b.plot(w_np, im_xx, color=col, linestyle=ls, label=f"{lbl} (peak at {peak_w:.2f} eV)")
 
-    ax_b.annotate("Local-field blueshift\n& Loewner suppression\n$A_{\\mathrm{scr}}(0)\\preceq A(0)$",
+    ax_b.annotate("Stronger screening\nshifts the peak",
                   xy=(4.85, 16.5), xytext=(0.15, 13.5), fontsize=7.6, color=PALETTE["navy"],
                   bbox=dict(boxstyle="round,pad=0.28", facecolor="white", edgecolor="#D8DEE4", alpha=0.92),
                   arrowprops=dict(arrowstyle="->", color=PALETTE["coral"], lw=1.0, connectionstyle="arc3,rad=-0.12"))
-    ax_b.set_ylim(-0.6, 26.5)
+    ax_b.set_ylim(-0.6, 33.5)
     ax_b.set_xlabel("Photon energy $\\hbar\\omega$ (eV)")
     ax_b.set_ylabel("$\\mathrm{Im}\\,\\chi_{xx}(\\omega)$ (reduced units)")
-    ax_b.set_title("Paired bare-IPA to Dyson local-field RPA screening")
+    ax_b.set_title("Local-field screening of the optical spectrum")
     ax_b.legend(loc="upper right", fontsize=7.3)
     add_panel_label(ax_b, "b")
 
@@ -647,7 +640,7 @@ def build_fig2_optical_physics(mod, out_dir: Path) -> Dict[str, Any]:
     ax_c.set_ylim(0.0, 1.25)
     ax_c.set_xlabel("Raw spectral moment ratio $\\lambda_{\\max}(M) / C$")
     ax_c.set_ylabel("Scaled moment ratio $f(M)\\,\\lambda_{\\max}(M) / C$")
-    ax_c.set_title("Smooth $L_8$ TRK f-sum oscillator budget envelope")
+    ax_c.set_title("All-electron bound on oscillator strength")
     ax_c.legend(loc="lower right", fontsize=7.3)
     add_panel_label(ax_c, "c")
 
@@ -697,7 +690,7 @@ def build_fig2_optical_physics(mod, out_dir: Path) -> Dict[str, Any]:
     ax_d.set_ylim(-0.2, 10.6)
     ax_d.set_xlabel("Photon energy $\\hbar\\omega$ (eV)")
     ax_d.set_ylabel("$\\mathrm{Im}\\,\\mathrm{Tr}\\,\\chi(\\omega)$")
-    ax_d.set_title("Tail-subtracted sub-gap interband absorption penalty")
+    ax_d.set_title("Excess absorption below the gap")
     lines1, labs1 = ax_d.get_legend_handles_labels()
     lines2, labs2 = ax_d_r.get_legend_handles_labels()
     ax_d.legend(lines1 + lines2, labs1 + labs2, loc="upper right", fontsize=6.7)
@@ -710,6 +703,8 @@ def build_fig2_optical_physics(mod, out_dir: Path) -> Dict[str, Any]:
 
     return {
         "file": out_path.name,
+        "continuum_edges_ev": [lower_edge, upper_edge],
+        "dyson_observation_width_ev": 0.05,
         "dyson_curves": dyson_curves,
         "subgap_loss_exact_obs": loss_exact,
         "subgap_loss_leaky_pred": loss_leaky,
@@ -739,22 +734,30 @@ def build_fig3_shg_physics(mod, out_dir: Path) -> Dict[str, Any]:
     w_np = grid.numpy()
     mag_sym0 = torch.sqrt((sym_0[0].sum(dim=1) ** 2).sum(dim=-1)).numpy()
     mag_mix0 = torch.sqrt((mix_0[0].sum(dim=1) ** 2).sum(dim=-1)).numpy()
-    # Subtracted virtual moments (have exact zero static value at w=0)
+    # The first point of a broadened curve is at z=i*eta. The static
+    # Kleinman limit instead uses the intrinsic propagators at z=0.
+    _, mixed_dc = mod._shg_frequency_products(
+        centers, widths, dc, grid[:1], edge, metal, torch, drive=drive, sensor=None
+    )
+    intrinsic_residual = float(mixed_dc.abs().max())
+    if intrinsic_residual > 1.e-13:
+        raise ValueError("Nonzero mixed intrinsic static SHG weight")
+    # Subtracted virtual moments are displayed at the same observation width.
     diff_lo = torch.sqrt(((sym_lo - sym_0)[0].sum(dim=1) ** 2).sum(dim=-1)).numpy()
     diff_hi = torch.sqrt(((sym_hi - sym_0)[0].sum(dim=1) ** 2).sum(dim=-1)).numpy()
 
     ax_a.plot(w_np, mag_sym0, color=PALETTE["navy"], label="Symmetric $\\mathrm{Sym}^3$ primary")
-    ax_a.plot(w_np, mag_mix0, color=PALETTE["coral"], label="Mixed Kleinman-odd ($=0$ at $\\omega=0$)")
-    ax_a.plot(w_np, diff_lo, color=PALETTE["teal"], linestyle="--", label="Virtual $E^{-2}$ moment ($\\Delta=0$ at $\\omega=0$)")
-    ax_a.plot(w_np, diff_hi, color=PALETTE["purple"], linestyle=":", linewidth=1.9, label="Virtual $E^{+2}$ moment ($\\Delta=0$ at $\\omega=0$)")
+    ax_a.plot(w_np, mag_mix0, color=PALETTE["coral"], label="Mixed symmetry")
+    ax_a.plot(w_np, diff_lo, color=PALETTE["teal"], linestyle="--", label="Virtual $E^{-2}$ moment")
+    ax_a.plot(w_np, diff_hi, color=PALETTE["purple"], linestyle=":", linewidth=1.9, label="Virtual $E^{+2}$ moment")
     ax_a.axvline(1.2, color=PALETTE["grey"], linestyle="--", linewidth=0.8)
     ax_a.axvline(2.4, color=PALETTE["grey"], linestyle=":", linewidth=0.8)
-    ax_a.text(1.24, max(mag_sym0) * 0.94, "$2\\omega$ res.", fontsize=7.6, color=PALETTE["grey"])
-    ax_a.text(2.44, max(mag_sym0) * 0.72, "$1\\omega$ res.", fontsize=7.6, color=PALETTE["grey"])
-    ax_a.set_ylim(-0.15, max(mag_sym0) * 1.24)
+    ax_a.text(1.24, max(mag_sym0) * 0.68, "$2\\omega$ res.", fontsize=7.6, color=PALETTE["grey"])
+    ax_a.text(2.44, max(mag_sym0) * 0.56, "$1\\omega$ res.", fontsize=7.6, color=PALETTE["grey"])
+    ax_a.set_ylim(-0.15, max(mag_sym0) * 1.44)
     ax_a.set_xlabel("Fundamental photon energy $\\hbar\\omega$ (eV)")
-    ax_a.set_ylabel("Retarded 3-propagator modulus")
-    ax_a.set_title("Retarded SHG $(-2z,z,z)$ & virtual moments")
+    ax_a.set_ylabel("Magnitude of the propagator product")
+    ax_a.set_title("Two-photon and one-photon resonances")
     ax_a.legend(loc="upper right", fontsize=7.0)
     add_panel_label(ax_a, "a", x=-0.14)
 
@@ -774,17 +777,19 @@ def build_fig3_shg_physics(mod, out_dir: Path) -> Dict[str, Any]:
             m.set_active_sockets(("pes_core", "static_em", "linear_optics_rpa", "nonlinear_shg"))
 
         # Non-centrosymmetric 2H-like MX2 monolayer
-        cell_2h = np.asarray([[3.18, 0.0, 0.0], [1.59, 2.754, 0.0], [0.0, 0.0, 18.0]])
+        half_a = 1.59
+        height = math.sqrt(3.0) * half_a
+        cell_2h = np.asarray([[2*half_a, 0.0, 0.0], [half_a, height, 0.0], [0.0, 0.0, 18.0]])
         c_2h = mod.Configuration(
             atomic_numbers=np.asarray([14, 16, 16]),
-            positions=np.asarray([[0.0, 0.0, 9.0], [1.59, 0.918, 10.55], [1.59, 0.918, 7.45]]),
+            positions=np.asarray([[0.0, 0.0, 9.0], [half_a, height/3, 10.55], [half_a, height/3, 7.45]]),
             cell=cell_2h, pbc=(True, True, False),
             properties={"field": np.zeros(3), "total_charge": 0.0}, property_weights={},
         )
         # Centrosymmetric 1T-like monolayer (exact inversion center at M atom)
         c_1t = mod.Configuration(
             atomic_numbers=np.asarray([14, 16, 16]),
-            positions=np.asarray([[0.0, 0.0, 9.0], [1.59, 0.918, 10.55], [-1.59, -0.918, 7.45]]),
+            positions=np.asarray([[0.0, 0.0, 9.0], [half_a, height/3, 10.55], [-half_a, -height/3, 7.45]]),
             cell=cell_2h, pbc=(True, True, False),
             properties={"field": np.zeros(3), "total_charge": 0.0}, property_weights={},
         )
@@ -801,7 +806,7 @@ def build_fig3_shg_physics(mod, out_dir: Path) -> Dict[str, Any]:
         max_1t = float(np.max(frob_1t))
         max_2h = float(np.max(frob_2h))
 
-        # Panel c: Orthogonal SO(3) 5-sector Parseval decomposition on a polar Janus C_3v monolayer (SiSSe)
+        # Panel c: Orthogonal projection on a polar Janus C_3v monolayer (SiSSe)
         # so Sym^3 V, STF3, Mix V, and Mix L2 are all symmetry-allowed while jk-odd stays exact 0
         # and Mix V / Mix L2 vanish identically at omega -> 0 (Kleinman limit).
         zt_j = mod.AtomicNumberTable([14, 16, 34])
@@ -816,7 +821,7 @@ def build_fig3_shg_physics(mod, out_dir: Path) -> Dict[str, Any]:
                 torch.nn.init.normal_(r3.bond_response, std=0.05)
         c_janus = mod.Configuration(
             atomic_numbers=np.asarray([14, 16, 34]),
-            positions=np.asarray([[0.0, 0.0, 9.0], [1.59, 0.918, 10.50], [1.59, 0.918, 7.25]]),
+            positions=np.asarray([[0.0, 0.0, 9.0], [half_a, height/3, 10.50], [half_a, height/3, 7.25]]),
             cell=cell_2h, pbc=(True, True, False),
             properties={"field": np.zeros(3), "total_charge": 0.0}, property_weights={},
         )
@@ -835,14 +840,14 @@ def build_fig3_shg_physics(mod, out_dir: Path) -> Dict[str, Any]:
         torch.set_default_dtype(prev_dt)
 
     w_eval = g_eval.numpy()
-    ax_b.plot(w_eval, np.maximum(frob_2h, 1e-20), color=PALETTE["teal"], label=f"2H monolayer ($D_{{3h}}$, max={max_2h:.2e})")
+    ax_b.plot(w_eval, np.maximum(frob_2h, 1e-20), color=PALETTE["teal"], label=f"Trigonal prism ($D_{{3h}}$, max={max_2h:.2e})")
     ax_b.plot(w_eval, np.maximum(frob_1t, 1e-20), color=PALETTE["crimson"], linestyle="--",
-              label=f"1T monolayer ($D_{{3d}}$, max={max_1t:.1e})")
+              label=f"Octahedron ($D_{{3d}}$, max={max_1t:.1e})")
     ax_b.set_yscale("log")
     ax_b.set_ylim(1e-20, max(max_2h * 20.0, 1e-1))
     ax_b.set_xlabel("Fundamental photon energy $\\hbar\\omega$ (eV)")
     ax_b.set_ylabel("$\\|\\chi^{(2)}(\\omega)\\|_F$ (log scale)")
-    ax_b.set_title("Exact parity inversion selection ($D_{3h}$ vs $D_{3d}$)")
+    ax_b.set_title("Inversion selection rule ($D_{3h}$ vs $D_{3d}$)")
     ax_b.legend(loc="center right", fontsize=7.2)
     add_panel_label(ax_b, "b", x=-0.15)
 
@@ -851,14 +856,14 @@ def build_fig3_shg_physics(mod, out_dir: Path) -> Dict[str, Any]:
         ("STF3 ($L=3$, Kleinman)", PALETTE["teal"], "-"),
         ("Mix $V$ ($L=1$, dispersive)", PALETTE["coral"], "--"),
         ("Mix $L=2$ (dispersive)", PALETTE["purple"], "-."),
-        ("$jk$-odd (forbidden $=0$)", PALETTE["grey"], ":"),
+        ("$jk$-odd (residual)", PALETTE["grey"], ":"),
     ]
     for k, (sname, scol, sls) in enumerate(sec_names):
         ax_c.plot(w_eval, sector_norms[:, k], color=scol, linestyle=sls, label=sname)
-    ax_c.set_ylim(-0.02 * float(np.max(sector_norms)), float(np.max(sector_norms)) * 1.28)
+    ax_c.set_ylim(-0.02 * float(np.max(sector_norms)), float(np.max(sector_norms)) * 1.50)
     ax_c.set_xlabel("Fundamental photon energy $\\hbar\\omega$ (eV)")
-    ax_c.set_ylabel("Irreducible sector norm $\\|P_s\\chi^{(2)}\\|_F$")
-    ax_c.set_title(f"Janus $C_{{3v}}$ 5-sector basis (Parseval={parseval_err:.1e})")
+    ax_c.set_ylabel("Projected norm $\\|P_s\\chi^{(2)}\\|_F$")
+    ax_c.set_title(f"Janus $C_{{3v}}$ projection (error {parseval_err:.1e})")
     ax_c.legend(loc="upper right", fontsize=6.8)
     add_panel_label(ax_c, "c", x=-0.14)
 
@@ -871,7 +876,11 @@ def build_fig3_shg_physics(mod, out_dir: Path) -> Dict[str, Any]:
         "file": out_path.name,
         "shg_2h_max_frob": max_2h,
         "shg_1t_max_frob": max_1t,
-        "kleinman_mixed_at_dc": float(mag_mix0[0]),
+        "kleinman_mixed_at_dc": intrinsic_residual,
+        "observation_width_ev": float(eta[0]),
+        "broadened_mixed_sum_at_zero_grid": float(mag_mix0[0]),
+        "seed": 11,
+        "model_geometries": ["trigonal prismatic", "octahedral", "Janus"],
         "parseval_max_error": parseval_err,
         "sector_norms_at_dc": [float(v) for v in sector_norms[0]],
     }
@@ -884,46 +893,34 @@ def build_fig4_multisource_and_charge(mod, out_dir: Path) -> Dict[str, Any]:
     apply_journal_style(8.8)
     fig, (ax_a, ax_b, ax_c) = plt.subplots(1, 3, figsize=(14.2, 4.4))
 
-    # Panel a: Live _solve_reference_offset_table across 4 heterogeneous DFT sources + unseen element
+    # Same per-atom fit as the trainer, with controlled synthetic energy zeros.
     rng = np.random.default_rng(42)
     elements = [14, 16, 42, 74]  # Si, S, Mo, W
-    elem_labels = ["Si", "S", "Mo", "W"]
     baseline = np.asarray([-5.42, -4.13, -10.85, -12.96], dtype=float)
-    # True per-source shifts relative to baseline (eV/atom): common functional offset + small element delta
     true_shifts = {
-        "C2DB": np.asarray([0.00, 0.00, 0.00, 0.00]),
-        "MPtrj": np.asarray([-0.62, -0.58, -0.66, -0.60]),
-        "JARVIS": np.asarray([0.38, 0.41, 0.34, 0.39]),
-        "QPOD": np.asarray([-1.15, -1.10, -1.22, -1.18]),
+        "A": np.asarray([0.00, 0.00, 0.00, 0.00]),
+        "B": np.asarray([-0.62, -0.58, -0.66, -0.60]),
+        "C": np.asarray([0.38, 0.41, 0.34, 0.39]),
+        "D": np.asarray([-1.15, -1.10, -1.22, -1.18]),
     }
-    sources = list(true_shifts.keys())
-    S = len(sources)
-    E = len(elements)
-    normal = {si: np.zeros((E, E), dtype=float) for si in range(S)}
-    rhs = {si: np.zeros(E, dtype=float) for si in range(S)}
-    sum_res = {si: 0.0 for si in range(S)}
-    samples = {si: 0 for si in range(S)}
-    # Deliberately withhold W (index 3) from JARVIS and QPOD to test __default_shift__ zero-shot transfer!
-    for si, sname in enumerate(sources):
-        n_samp = 120
-        samples[si] = n_samp
-        for _ in range(n_samp):
-            if sname in ("JARVIS", "QPOD"):
-                counts = rng.integers(0, 4, size=E).astype(float)
-                counts[3] = 0.0  # W unseen in training for this source!
-            else:
-                counts = rng.integers(0, 4, size=E).astype(float)
-            if counts.sum() == 0:
-                counts[0] = 2.0
-            res = float(counts @ true_shifts[sname] + rng.normal(0.0, 0.03 * counts.sum()))
-            e_tot = float(counts @ baseline) + res
-            normal[si] += np.outer(counts, counts)
-            rhs[si] += counts * e_tot
-            sum_res[si] += res / counts.sum()
-    logs: List[str] = []
-    table = mod._solve_reference_offset_table(normal, rhs, sum_res, samples, elements, baseline, sources, logs.append)
+    sources = list(true_shifts)
+    samples_per_source = 120
+    rows = []
+    for name, shifts in true_shifts.items():
+        for _ in range(samples_per_source):
+            counts = rng.integers(0, 4, size=len(elements))
+            if name in ("C", "D"):
+                counts[3] = 0  # Withhold tungsten from these sources.
+            if not counts.any():
+                counts[0] = 2
+            energy = counts @ (baseline + shifts) + rng.normal(0., 0.03 * counts.sum())
+            rows.append(SimpleNamespace(
+                atomic_numbers=np.repeat(elements, counts), property_weights={"energy": 1.},
+                properties={"energy": float(energy), "energy_reference": name},
+            ))
+    table = mod._fit_config_reference_offsets(rows, elements, baseline, log=lambda _: None)
 
-    # Compare per-atom MAE on held-out structures containing UNSEEN element W for JARVIS & QPOD
+    # Use identical fitted coefficients, changing only the unseen-element rule.
     unshifted_err, zero_pad_err, shr_err = [], [], []
     for sname in sources:
         src_entry = table.get(sname, {})
@@ -936,22 +933,25 @@ def build_fig4_multisource_and_charge(mod, out_dir: Path) -> Dict[str, Any]:
             float(src_entry[str(z)]) - float(baseline[zi]) if str(z) in src_entry else 0.0
             for zi, z in enumerate(elements)
         ])
-        # Evaluate on unseen-element test compositions (e.g. WS2: 1 W + 2 S)
+        # One W atom and two S atoms per formula unit.
         test_comp = np.asarray([0.0, 2.0, 0.0, 1.0])
         true_e = float(test_comp @ true_shifts[sname]) / test_comp.sum()
         unshifted_err.append(abs(0.0 - true_e))
         zero_pad_err.append(abs(float(test_comp @ zero_vec) / test_comp.sum() - true_e))
         shr_err.append(abs(float(test_comp @ pred_vec) / test_comp.sum() - true_e))
 
-    x_s = np.arange(S)
+    x_s = np.arange(len(sources))
     w_bar = 0.26
-    ax_a.bar(x_s - w_bar, unshifted_err, width=w_bar, color=PALETTE["lgrey"], label="Unaligned (raw ref)")
-    ax_a.bar(x_s, zero_pad_err, width=w_bar, color=PALETTE["coral"], label="OLS w/o fallback ($\\Delta=0$ unseen)")
-    ax_a.bar(x_s + w_bar, shr_err, width=w_bar, color=PALETTE["teal"], label="Hierarchical shrinkage + default shift")
+    ax_a.bar(x_s - w_bar, unshifted_err, width=w_bar, color=PALETTE["lgrey"], label="Shared reference")
+    ax_a.bar(x_s, zero_pad_err, width=w_bar, color=PALETTE["coral"], label="Fitted, zero shift for unseen elements")
+    ax_a.bar(x_s + w_bar, shr_err, width=w_bar, color=PALETTE["teal"], label="Fitted, source shift for unseen elements")
+    ax_a.set_yscale("symlog", linthresh=1e-3)
+    ax_a.set_yticks([0., 1.e-3, 1.e-2, 1.e-1, 1., 10.], labels=["0", "0.001", "0.01", "0.1", "1", "10"])
+    ax_a.set_ylim(0., 12.)
     ax_a.set_xticks(x_s)
-    ax_a.set_xticklabels(["C2DB\n(all seen)", "MPtrj\n(all seen)", "JARVIS\n(W unseen)", "QPOD\n(W unseen)"])
+    ax_a.set_xticklabels(["A\n(all seen)", "B\n(all seen)", "C\n(W unseen)", "D\n(W unseen)"])
     ax_a.set_ylabel("Energy-reference error on $\\mathrm{WS}_2$ (eV/atom)")
-    ax_a.set_title("Multi-source empirical-Bayes offset alignment")
+    ax_a.set_title("Reference alignment on synthetic energies")
     ax_a.legend(loc="upper left", fontsize=6.9)
     add_panel_label(ax_a, "a", x=-0.15)
 
@@ -1016,7 +1016,7 @@ def build_fig4_multisource_and_charge(mod, out_dir: Path) -> Dict[str, Any]:
     ax_b.axhline(0.0, color=PALETTE["lgrey"], linestyle=":", linewidth=1.0)
     ax_b.set_xlabel("Unit-cell net charge $Q$ ($e$)")
     ax_b.set_ylabel("Charge-conditioned $\\Delta E$ (meV/cell)")
-    ax_b.set_title("Intensive $Q/N$ charge & supercell invariance")
+    ax_b.set_title("Cell replication at fixed $Q/N$")
     ax_b.legend(loc="best", fontsize=7.0)
     add_panel_label(ax_b, "b", x=-0.16)
 
@@ -1031,12 +1031,12 @@ def build_fig4_multisource_and_charge(mod, out_dir: Path) -> Dict[str, Any]:
     jac_s5 = 1.0 / np.sqrt(1.0 + (x_ion / 5.0) ** 2)
     jac_s1 = 1.0 / np.sqrt(1.0 + (x_ion / 1.0) ** 2)
 
-    ax_c.plot(y_bind, legacy_w, color=PALETTE["crimson"], linestyle="--", label="Legacy binding cutoff ($|y|\\leq 150$ cliff)")
-    ax_c.plot(y_bind, smooth_w, color=PALETTE["teal"], label="P2 binding Jacobian $\\partial_y[\\mathrm{asinh}(y/50)]$")
+    ax_c.plot(y_bind, legacy_w, color=PALETTE["crimson"], linestyle="--", label="Hard cutoff at $|y|=150$")
+    ax_c.plot(y_bind, smooth_w, color=PALETTE["teal"], label="Derivative of $50\\,\\mathrm{asinh}(y/50)$")
     ax_c.axvline(150.0, color=PALETTE["crimson"], linestyle=":", linewidth=0.9, alpha=0.7)
     ax_c.set_xlabel("Areal binding energy $|E_b|$ (meV/$\\mathrm{\\AA}^2$)")
     ax_c.set_ylabel("Local gradient sensitivity (normalized)")
-    ax_c.set_title("Smooth $\\mathrm{asinh}$ scaling & 2D ionic gradient retention")
+    ax_c.set_title("Sensitivity of the transformed targets")
     ax_c.set_ylim(-0.05, 1.18)
 
     # Clean inset comparing 2D ionic asinh scale=5.0 vs 1.0
@@ -1047,7 +1047,7 @@ def build_fig4_multisource_and_charge(mod, out_dir: Path) -> Dict[str, Any]:
     ins.set_ylabel("Grad. sens.", fontsize=6.6, labelpad=1)
     ins.tick_params(labelsize=6.2)
     ins.legend(loc="upper right", fontsize=6.2, frameon=True)
-    ins.set_title("2D ionic $\\mathrm{asinh}(x/s)$", fontsize=6.8, pad=2)
+    ins.set_title("Ionic response of a sheet", fontsize=6.8, pad=2)
     ax_c.legend(loc="lower left", fontsize=6.9)
     add_panel_label(ax_c, "c", x=-0.15)
 
@@ -1058,10 +1058,14 @@ def build_fig4_multisource_and_charge(mod, out_dir: Path) -> Dict[str, Any]:
 
     return {
         "file": out_path.name,
+        "reference_experiment": {
+            "type": "synthetic", "seed": 42, "samples_per_source": samples_per_source,
+            "elements": elements, "noise_sd_ev_per_atom": 0.03, "withheld_W": ["C", "D"],
+        },
         "offset_alignment_ws2_mae": {
             "sources": sources,
             "unshifted": unshifted_err,
-            "ols_no_fallback": zero_pad_err,
+            "fitted_without_default_shift": zero_pad_err,
             "hierarchical_with_default_shift": shr_err,
         },
         "charge_supercell_max_diff_ev": max_sc_diff,
@@ -1070,7 +1074,7 @@ def build_fig4_multisource_and_charge(mod, out_dir: Path) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Figure 5: 0D-3D Periodic Geometry, Elastic Mandel PSD / Schur Relaxation & Zero-Leakage Calibration
+# Figure 5: 0D-3D Periodic Geometry, Sheet stiffness eigenvalues & Training-Set Calibration
 # ---------------------------------------------------------------------------
 def build_fig5_dimensional_and_calibration(mod, out_dir: Path) -> Dict[str, Any]:
     apply_journal_style(8.8)
@@ -1127,20 +1131,18 @@ def build_fig5_dimensional_and_calibration(mod, out_dir: Path) -> Dict[str, Any]
     ax_a.plot(vac_heights, norm_c11, color=PALETTE["navy"], linestyle="--", marker="s", markersize=3.8,
               label=f"2D Mandel $C_{{11}}^{{\\mathrm{{2D}}}}$ (spread={vac_spread_stiff:.1e})")
     ax_a.plot(vac_heights, norm_naive, color=PALETTE["crimson"], linestyle=":", linewidth=1.8,
-              label="Naive 3D $1/L_z$ dilution ($\\propto 1/L_z$)")
+              label="Volume normalization ($\\propto 1/L_z$)")
     ax_a.set_xlabel("Out-of-plane vacuum height $L_z$ ($\\mathrm{\\AA}$)")
     ax_a.set_ylabel("Normalized observable ($X(L_z)/X(12\\,\\mathrm{\\AA})$)")
-    ax_a.set_title("2D sheet vacuum-padding invariance")
+    ax_a.set_title("Sheet response and vacuum height")
     ax_a.set_ylim(0.32, 1.15)
     ax_a.legend(loc="lower left", fontsize=7.0)
     add_panel_label(ax_a, "a", x=-0.15)
 
-    # Panel b: Live elastic Mandel PSD guard & clamped vs internal-ion Schur-complement relaxation
-    # Construct real Mandel 3x3 elastic stiffness + clamped vs relaxed demonstration using live kernel
+    # Panel b: independent distortions at fixed elastic-head parameters.
     prev_dt = torch.get_default_dtype()
     torch.set_default_dtype(torch.float64)
     try:
-        # Check live _strain_consistency_self_checks mechanics: compute clamped & relaxed stiffness on 2-atom 2D lattice
         torch.manual_seed(31)
         zt_e = mod.AtomicNumberTable([14, 16])
         cfg_e = mod.ModelConfig(num_channels=8, num_radial_basis=4, num_interactions=1, dtype="float64")
@@ -1152,12 +1154,7 @@ def build_fig5_dimensional_and_calibration(mod, out_dir: Path) -> Dict[str, Any]
             ek2.scalar[-1].bias.copy_(torch.tensor([2.4, 0.85], dtype=torch.float64))
             torch.nn.init.normal_(ek2.scalar[-1].weight, std=0.05)
             torch.nn.init.normal_(ek2.l2_channel[-1].weight, std=0.03)
-        # Sweep raw pre-guard eigenvalue lambda_raw across negative to positive to visualize Mandel PSD softplus floor
-        lam_raw = np.linspace(-3.0, 5.0, 200)
-        # Softplus floor used in ElasticMechanicsSocket (strictly > 0 for all raw outputs)
-        lam_psd = np.log1p(np.exp(lam_raw))
-        # Also evaluate live PES-vs-head eigenvalues on 12 random distorted 2D monolayers
-        min_eigs_head = []
+        min_eigs_head, sheet_areas = [], []
         for idx in range(12):
             rng_e = np.random.default_rng(100 + idx)
             cell_d = np.asarray([[3.2 + 0.15 * rng_e.normal(), 0.05 * rng_e.normal(), 0.0],
@@ -1175,27 +1172,33 @@ def build_fig5_dimensional_and_calibration(mod, out_dir: Path) -> Dict[str, Any]
                 C_mandel = m_e(gd, training=False, compute_forces=False)["stiffness_sheet"][0].numpy()
             eigs = np.linalg.eigvalsh(0.5 * (C_mandel + C_mandel.T))
             min_eigs_head.append(float(np.min(eigs)))
+            sheet_areas.append(float(np.linalg.norm(np.cross(cell_d[0], cell_d[1]))))
     finally:
         torch.set_default_dtype(prev_dt)
 
-    ax_b.plot(lam_raw, lam_raw, color=PALETTE["lgrey"], linestyle="--", label="Unconstrained raw $\\lambda_{\\mathrm{raw}}$")
-    ax_b.plot(lam_raw, lam_psd, color=PALETTE["teal"], linewidth=2.1, label="Mandel PSD guard $\\lambda_{\\mathrm{eff}}>0$")
-    ax_b.axhline(0.0, color=PALETTE["crimson"], linestyle=":", linewidth=1.0, label="Mechanical stability boundary ($\\lambda=0$)")
-    ax_b.axhspan(-3.2, 0.0, color=PALETTE["crimson"], alpha=0.06)
-    ax_b.text(-2.85, -1.65, "Unstable zone\n($C_{\\mathrm{Mandel}} \\not\\succ 0$)", fontsize=7.4, color=PALETTE["crimson"])
-    ax_b.text(0.45, 0.55, f"12 distorted 2D sheets:\nmin eig $\\in$ [{min(min_eigs_head):.2f}, {max(min_eigs_head):.2f}] N/m",
-              fontsize=7.3, color=PALETTE["navy"],
-              bbox=dict(boxstyle="round,pad=0.3", facecolor=PALETTE["pale"], edgecolor=PALETTE["teal"], lw=0.7))
-    ax_b.set_xlabel("Unconstrained Mandel eigenvalue $\\lambda_{\\mathrm{raw}}$")
-    ax_b.set_ylabel("Projected stiffness eigenvalue $\\lambda_{\\mathrm{eff}}$")
-    ax_b.set_title("2D Mandel PSD stability guard ($\\mathbf{C}^{\\mathrm{2D}}\\succ 0$)")
-    ax_b.set_ylim(-2.6, 5.2)
-    ax_b.legend(loc="upper left", fontsize=7.0)
+    ax_b.scatter(sheet_areas, min_eigs_head, marker="o", color=PALETTE["teal"],
+                 edgecolors=PALETTE["navy"], linewidths=0.7, s=31, zorder=4)
+    # Mark pairs whose centres overlap at print size.
+    coords = np.column_stack((sheet_areas, min_eigs_head))
+    reduced = (coords - coords.min(axis=0)) / np.ptp(coords, axis=0)
+    separation = np.linalg.norm(reduced[:, None] - reduced[None, :], axis=-1)
+    for i, j in zip(*np.triu_indices(len(coords), k=1)):
+        if separation[i, j] > 0.015:
+            continue
+        point = (coords[i] + coords[j]) / 2.
+        ax_b.annotate("×2", xy=point, xytext=(7, 5), textcoords="offset points",
+                      ha="left", va="bottom", color=PALETTE["navy"], fontsize=7.4)
+    ax_b.set_title("Stiffness of distorted sheets")
+    ax_b.set_xlabel("In-plane cell area ($\\mathrm{\\AA}^2$)")
+    ax_b.set_ylabel("Lowest Mandel eigenvalue (N/m)")
+    ax_b.margins(x=0.13, y=0.17)
+    ax_b.text(0.96, 0.95, f"{len(sheet_areas)} geometries\nFixed model weights",
+              transform=ax_b.transAxes, ha="right", va="top", fontsize=7.8, color=PALETTE["navy"])
     add_panel_label(ax_b, "b", x=-0.15)
 
-    # Panel c: Zero-leakage train-calibrated gap threshold (Youden-J) & Response metal/insulator class balance
+    # Panel c: select the decision threshold on synthetic training scores.
     rng_c = np.random.default_rng(7)
-    # Realistic imbalanced class scores: metals (y=1, ~25%) vs insulators (y=0, ~75%)
+    # Synthetic class scores: metals (y=1, ~25%) vs insulators (y=0, ~75%)
     n_tr_m, n_tr_i = 300, 900
     n_va_m, n_va_i = 80, 240
     tr_probs = np.concatenate([
@@ -1209,7 +1212,13 @@ def build_fig5_dimensional_and_calibration(mod, out_dir: Path) -> Dict[str, Any]
     ])
     va_y = np.concatenate([np.ones(n_va_m), np.zeros(n_va_i)])
 
-    taus = np.linspace(0.05, 0.95, 181)
+    # Use the training routine, including its tie rules. Its input uses a
+    # zero gap for metals and a positive gap for insulators.
+    calibrate = mod._gap_validation_report
+    calibration = calibrate([(1. - tr_y, np.ones_like(tr_y), tr_probs)], calibrate=True)
+    tau_star = calibration["gap_threshold"]
+    validation = calibrate([(1. - va_y, np.ones_like(va_y), va_probs)], threshold=tau_star)
+    taus = np.linspace(0.15, 0.85, 71)
     tr_j, va_j, va_fnr, va_fpr = [], [], [], []
     for t in taus:
         tp_t = ((tr_probs >= t) & (tr_y == 1)).sum()
@@ -1228,19 +1237,21 @@ def build_fig5_dimensional_and_calibration(mod, out_dir: Path) -> Dict[str, Any]
         va_fpr.append(fpr_v)
         va_j.append(1.0 - fnr_v - fpr_v)
 
-    tau_star = float(taus[int(np.argmax(tr_j))])
-    idx_star = int(np.argmax(tr_j))
-    ax_c.plot(taus, tr_j, color=PALETTE["navy"], label="Train Youden $J(\\tau)$ (calibration source)")
-    ax_c.plot(taus, va_j, color=PALETTE["teal"], linestyle="--", label="Val Youden $J(\\tau)$ (held-out eval)")
-    ax_c.plot(taus, va_fnr, color=PALETTE["coral"], linestyle=":", linewidth=1.6, label="Val metal FNR")
-    ax_c.plot(taus, va_fpr, color=PALETTE["purple"], linestyle="-.", linewidth=1.4, label="Val insulator FPR")
+    idx_star = int(np.argmin(np.abs(taus - tau_star)))
+    held_out_j = 1. - validation["zero_gap_fnr"] - validation["pos_gap_fpr"]
+    if not np.isclose(taus[idx_star], tau_star) or not np.isclose(va_j[idx_star], held_out_j):
+        raise ValueError("Threshold plot disagrees with the training or validation calculation")
+    ax_c.plot(taus, tr_j, color=PALETTE["navy"], label="Training $J(\\tau)$")
+    ax_c.plot(taus, va_j, color=PALETTE["teal"], linestyle="--", label="Validation $J(\\tau)$")
+    ax_c.plot(taus, va_fnr, color=PALETTE["coral"], linestyle=":", linewidth=1.6, label="Metal false-negative rate")
+    ax_c.plot(taus, va_fpr, color=PALETTE["purple"], linestyle="-.", linewidth=1.4, label="Insulator false-positive rate")
     ax_c.axvline(tau_star, color=PALETTE["gold"], linewidth=1.6, label=f"Train-calibrated $\\tau^*={tau_star:.2f}$")
     ax_c.scatter([tau_star], [va_j[idx_star]], color=PALETTE["gold"], edgecolor=PALETTE["navy"], s=45, zorder=5)
     ax_c.set_xlabel("Metal-gate probability threshold $\\tau$")
     ax_c.set_ylabel("Youden $J$ / Error rate")
-    ax_c.set_title("Zero-leakage train-calibrated gap threshold")
-    ax_c.set_ylim(-0.04, 1.18)
-    ax_c.legend(loc="lower center", fontsize=6.5, ncol=1)
+    ax_c.set_title("Threshold from synthetic training scores")
+    ax_c.set_ylim(-0.04, 1.32)
+    ax_c.legend(loc="upper left", fontsize=6.2, ncol=2, columnspacing=0.9, handlelength=1.5)
     add_panel_label(ax_c, "c", x=-0.14)
 
     fig.tight_layout(pad=1.5)
@@ -1253,6 +1264,14 @@ def build_fig5_dimensional_and_calibration(mod, out_dir: Path) -> Dict[str, Any]
         "vacuum_spread_alpha_2d": vac_spread_alpha,
         "vacuum_spread_stiff_2d": vac_spread_stiff,
         "distorted_2d_min_mandel_eigs": min_eigs_head,
+        "distorted_2d_areas_angstrom2": sheet_areas,
+        "distorted_2d_model_seed": 31,
+        "distorted_2d_geometry_seeds": list(range(100, 112)),
+        "calibration_experiment": {
+            "type": "synthetic", "seed": 7, "training": [n_tr_m, n_tr_i],
+            "validation": [n_va_m, n_va_i], "order": ["zero gap", "positive gap"],
+            "candidate_thresholds": [float(t) for t in taus],
+        },
         "train_calibrated_tau": tau_star,
         "val_youden_at_tau_star": float(va_j[idx_star]),
     }
@@ -1261,134 +1280,102 @@ def build_fig5_dimensional_and_calibration(mod, out_dir: Path) -> Dict[str, Any]
 # ---------------------------------------------------------------------------
 # Figure 6: Kernel Subsystem Evolution & 11-Socket 0D-3D / Dual-Backend Coverage Matrix
 # ---------------------------------------------------------------------------
-def build_fig6_architecture_scale(kernel_path: Path, baseline_path: Optional[Path], out_dir: Path) -> Dict[str, Any]:
-    def measure_ast_subsystems(path: Path) -> Dict[str, int]:
-        src = path.read_text(encoding="utf-8", errors="replace")
-        total = len(src.splitlines())
-        tree = ast.parse(src)
-        buckets = {
-            "Core O(3) + QEq/DEQ/D4/Spin": 0,
-            "Continuum Optics + Elasticity": 0,
-            "Band Ham. + Live/Frozen Optics": 0,
-            "EPC + Exact-AD Phonons": 0,
-            "Apple Silicon MLX Engine": 0,
-            "Data, Trainer & GUI/CLI": 0,
-            "Inline Self-Tests": 0,
-        }
-        accounted = 0
-        for node in tree.body:
-            if not isinstance(node, (ast.FunctionDef, ast.ClassDef)):
-                continue
-            n_lines = (node.end_lineno or node.lineno) - node.lineno + 1
-            name = node.name
-            low = name.lower()
-            if (low.startswith("test_") or "self_check" in low or "self_test" in low
-                    or low.endswith("_checks") or "parity_test" in low):
-                b = "Inline Self-Tests"
-            elif "mlx" in low:
-                b = "Apple Silicon MLX Engine"
-            elif any(k in low for k in ("epc", "phonon", "supercell", "dynamical", "forceconstant", "frohlich")):
-                b = "EPC + Exact-AD Phonons"
-            elif any(k in low for k in ("band", "wannier", "bloch", "liouville", "frozenoptical", "electronhole", "collectiveoptical", "quantumwindow", "orbital")):
-                b = "Band Ham. + Live/Frozen Optics"
-            elif any(k in low for k in ("optical", "rpa", "bse", "shg", "ipa", "drude", "pole", "residue", "elastic", "mandel", "ionic")):
-                b = "Continuum Optics + Elasticity"
-            elif any(k in low for k in ("train", "hdf5", "dataset", "gui", "tk", "qt", "socketrouter", "mixed2d", "cli", "checkpoint", "adapter", "stream", "plot", "export")):
-                b = "Data, Trainer & GUI/CLI"
-            else:
-                b = "Core O(3) + QEq/DEQ/D4/Spin"
-            buckets[b] += n_lines
-            accounted += n_lines
-        # Assign top-level glue/constants to Data, Trainer & GUI/CLI
-        buckets["Data, Trainer & GUI/CLI"] += max(total - accounted, 0)
-        return buckets
+def build_fig6_architecture_scale(mod, kernel_path: Path, baseline_path: Optional[Path], out_dir: Path) -> Dict[str, Any]:
+    # Apply the same definition boundaries as the GitHub source browser.
+    module = Path(__file__).resolve().parents[3] / "tools/split_kernel.py"
+    spec = importlib.util.spec_from_file_location("e3mu_source_map", module)
+    layout = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = layout
+    spec.loader.exec_module(layout)
 
-    cur_buckets = measure_ast_subsystems(kernel_path)
-    base_buckets = measure_ast_subsystems(baseline_path) if (baseline_path and baseline_path.exists()) else None
+    def count_topics(path: Path) -> Dict[str, int]:
+        source = path.read_bytes()
+        lines = source.splitlines(keepends=True)
+        counts: Dict[str, int] = {}
+        for part in layout.partition(source, lines):
+            counts[part.topic] = counts.get(part.topic, 0) + part.last - part.first + 1
+        if sum(counts.values()) != len(lines):
+            raise ValueError("Source map does not cover the supplied file")
+        return counts
 
+    cur_buckets = count_topics(kernel_path)
+    base_buckets = count_topics(baseline_path) if baseline_path else None
     apply_journal_style(8.6)
     fig, (ax_a, ax_b) = plt.subplots(
-        1, 2, figsize=(13.6, 5.1), gridspec_kw={"width_ratios": [1.05, 1.15], "wspace": 0.36}
+        1, 2, figsize=(14.4, 6.15), gridspec_kw={"width_ratios": [1, 1.08], "wspace": 0.43}
     )
-
-    # Panel a: Subsystem line counts (v1.2.18 vs Socket-v6 current kernel)
-    cats = list(cur_buckets.keys())[::-1]
+    cats = list(cur_buckets)[::-1]
     y = np.arange(len(cats))
     cur_vals = [cur_buckets[c] / 1000.0 for c in cats]
-    if base_buckets is not None:
+    label = f"Socket-v6 ({sum(cur_buckets.values()):,} lines)"
+    h = 0.35 if base_buckets else 0.63
+    shift = h / 2 if base_buckets else 0
+    limit = max(cur_vals)
+    if base_buckets:
         base_vals = [base_buckets[c] / 1000.0 for c in cats]
-        h = 0.36
-        ax_a.barh(y - h / 2, base_vals, height=h, color=PALETTE["lgrey"], label=f"v1.2.18 ({sum(base_buckets.values()):,} LOC)")
-        ax_a.barh(y + h / 2, cur_vals, height=h, color=PALETTE["teal"], label=f"Socket-v6 kernel ({sum(cur_buckets.values()):,} LOC)")
-        for yi, bv, cv in zip(y, base_vals, cur_vals):
-            ax_a.text(cv + 0.35, yi + h / 2, f"{cv:.1f}k", va="center", fontsize=7.6, color=PALETTE["navy"])
-    else:
-        ax_a.barh(y, cur_vals, height=0.6, color=PALETTE["teal"], label=f"Socket-v6 kernel ({sum(cur_buckets.values()):,} LOC)")
-        for yi, name, width in zip(y, cats, cur_vals):
-            ax_a.text(width + 0.5, yi, f"{cur_buckets[name]:,}", va="center", fontsize=7.8, color=PALETTE["navy"])
+        limit = max(limit, max(base_vals))
+        ax_a.barh(y - shift, base_vals, height=h, color=PALETTE["lgrey"], label="Reference")
+    ax_a.barh(y + shift, cur_vals, height=h, color=PALETTE["teal"], label=label)
+    for yi, name, width in zip(y, cats, cur_vals):
+        ax_a.text(width + 0.19, yi + shift, f"{cur_buckets[name]:,}", va="center",
+                  fontsize=7.4, color=PALETTE["navy"])
     ax_a.set_axisbelow(True)
     ax_a.grid(axis="y", visible=False)
     ax_a.set_yticks(y)
-    ax_a.set_yticklabels(cats)
-    ax_a.set_xlabel("Code volume (thousands of lines, AST-classified)")
-    ax_a.set_title("Runtime source by subsystem")
-    ax_a.set_xlim(0, max(cur_vals) * 1.24)
-    ax_a.legend(loc="lower right", fontsize=7.6)
-    add_panel_label(ax_a, "a", x=-0.38, y=1.03)
+    ax_a.set_yticklabels(cats, fontsize=7.7)
+    ax_a.set_ylim(-0.75, len(cats) - 0.25)
+    ax_a.set_xlabel("Source lines (thousands)")
+    ax_a.set_title("Kernel source by topic")
+    ax_a.set_xlim(0, limit * 1.2)
+    ax_a.legend(loc="upper right", fontsize=7.6)
+    add_panel_label(ax_a, "a", x=-0.622, y=1.03)
 
-    # Panel b: 11-Socket x Capability coverage matrix (0D, 1D, 2D, 3D, Torch AD, MLX GPU)
-    sockets = [
-        "pes_core (S1)",
-        "electrostatics_qeq (S1)",
-        "d4_dispersion (S1)",
-        "spin_hamiltonian (S1)",
-        "elastic_mechanics (S2)",
-        "static_em (S2)",
-        "linear_optics_rpa (S2)",
-        "exciton_bse (S2)",
-        "nonlinear_shg (S2)",
-        "band_hamiltonian (S2)",
-        "epc_socket (S3)",
-    ]
-    cols = ["0D\nMol", "1D\nWire", "2D\nSheet", "3D\nBulk", "Torch\nAD", "MLX\nMetal"]
-    # 2 = full native, 1 = bridged/partial, 0 = not applicable (e.g., 0D elastic stress)
-    mat = np.asarray([
-        [2, 2, 2, 2, 2, 2],  # pes_core
-        [2, 2, 2, 2, 2, 2],  # electrostatics_qeq (open/wire/ew3dc/3D Ewald)
-        [2, 2, 2, 2, 2, 1],  # d4_dispersion (periodic D4 + MLX bridge)
-        [2, 2, 2, 2, 2, 2],  # spin_hamiltonian
-        [0, 1, 2, 2, 2, 2],  # elastic_mechanics
-        [2, 2, 2, 2, 2, 2],  # static_em
-        [2, 2, 2, 2, 2, 2],  # linear_optics_rpa
-        [2, 2, 2, 2, 2, 2],  # exciton_bse
-        [2, 2, 2, 2, 2, 2],  # nonlinear_shg
-        [1, 2, 2, 2, 2, 1],  # band_hamiltonian
-        [0, 2, 2, 2, 2, 1],  # epc_socket
-    ], dtype=float)
-
+    # Read the plan from a live model. Each column identifies a direct
+    # prerequisite or a conditional ordering rule, never a performance score.
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(7)
+        model = mod.MixedGranularityE3GNN(
+            z_table=mod.AtomicNumberTable([1, 8]), atomic_energies_1d=np.zeros(2),
+            cfg=mod.ModelConfig(num_channels=8, num_radial_basis=4, num_interactions=1),
+        )
+    registry = model.sockets
+    plan = registry.plan().spec
+    parents = {name: list(deps) for name, _, deps in plan}
+    stages = {name: stage for name, stage, _ in plan}
+    after = {name: list(mod._SOCKET_AFTER.get(name, ())) for name in stages}
+    order = []
+    for stage in sorted(set(stages.values())):
+        current = tuple(k for k in stages if stages[k] == stage)
+        order.extend(mod._socket_order(plan, stage, current, tuple(order)))
+    short = {"pes_core": "Local\nenergy", "electrostatics_qeq": "Charge",
+             "polarization_deq": "Induced\ndipoles", "static_em": "Static\nfield",
+             "band_hamiltonian": "Bands", "linear_optics_rpa": "Linear\noptics"}
+    columns = [k for k in order if any(k in parents[x] + after[x] for x in order)]
+    mat = np.asarray([[2 if k in parents[x] else 1 if k in after[x] else 0
+                       for k in columns] for x in order])
     from matplotlib.colors import ListedColormap
-    cmap = ListedColormap([PALETTE["pale"], "#DCEEF2", PALETTE["teal"]])
-    im = ax_b.imshow(mat, cmap=cmap, aspect="auto", vmin=0, vmax=2)
-    ax_b.set_xticks(np.arange(len(cols)))
-    ax_b.set_xticklabels(cols)
-    ax_b.set_yticks(np.arange(len(sockets)))
-    ax_b.set_yticklabels(sockets, fontsize=7.8)
-    ax_b.set_title("Socket Registry v6: 0D–3D & dual-backend matrix")
+    cmap = ListedColormap([PALETTE["pale"], "#F9E9CB", PALETTE["teal"]])
+    ax_b.imshow(mat, cmap=cmap, aspect="auto", vmin=0, vmax=2)
+    ax_b.set_xticks(range(len(columns)), [short.get(k, k) for k in columns])
+    ax_b.set_yticks(range(len(order)), [f"{k}   S{stages[k]}" for k in order], fontsize=7.8)
+    ax_b.set_title("Calculation order and direct dependencies")
     ax_b.grid(False)
-    for spine in ax_b.spines.values():
-        spine.set_visible(True)
-        spine.set_color("#D0D7DE")
-    # Cell gridlines and clean symbols
-    ax_b.set_xticks(np.arange(-0.5, len(cols), 1), minor=True)
-    ax_b.set_yticks(np.arange(-0.5, len(sockets), 1), minor=True)
+    ax_b.set_xticks(np.arange(-.5, len(columns), 1), minor=True)
+    ax_b.set_yticks(np.arange(-.5, len(order), 1), minor=True)
     ax_b.grid(which="minor", color="white", linestyle="-", linewidth=1.6)
-    ax_b.tick_params(which="minor", bottom=False, left=False)
-    sym_map = {2.0: ("Native", "white"), 1.0: ("Bridge", PALETTE["navy"]), 0.0: ("N/A", PALETTE["grey"])}
-    for i in range(mat.shape[0]):
-        for j in range(mat.shape[1]):
-            txt, col_t = sym_map[mat[i, j]]
-            ax_b.text(j, i, txt, ha="center", va="center", fontsize=7.0, fontweight="bold" if mat[i, j] == 2 else "normal", color=col_t)
-    add_panel_label(ax_b, "b", x=-0.34, y=1.03)
+    ax_b.tick_params(which="both", length=0, pad=6)
+    for spine in ax_b.spines.values():
+        spine.set_visible(False)
+    for i, k in enumerate(order):
+        if i and stages[k] != stages[order[i-1]]:
+            ax_b.axhline(i-.5, color=PALETTE["navy"], lw=1.)
+        for j, value in enumerate(mat[i]):
+            if value:
+                ax_b.text(j, i, "Required" if value == 2 else "If active",
+                          ha="center", va="center", fontsize=7.0,
+                          color="white" if value == 2 else PALETTE["navy"],
+                          fontweight="bold" if value == 2 else "normal")
+    add_panel_label(ax_b, "b", x=-.30, y=1.03)
 
     fig.subplots_adjust(left=0.22, right=0.985, top=0.90, bottom=0.14)
     out_path = out_dir / "kernel-architecture-scale.png"
@@ -1398,9 +1385,13 @@ def build_fig6_architecture_scale(kernel_path: Path, baseline_path: Optional[Pat
     return {
         "file": out_path.name,
         "current_total_lines": sum(cur_buckets.values()),
-        "coverage_columns": [s.replace("\n", " ") for s in cols],
-        "coverage": {name: [sym_map[x][0] for x in row] for name, row in zip(sockets, mat)},
+        "registered_modules": list(registry.ids()),
+        "execution_plan": [
+            {"operation": k, "stage": stages[k], "requires": parents[k], "after_if_active": after[k]}
+            for k in order
+        ],
         "current_subsystems": cur_buckets,
+        "source_map_sha256": hashlib.sha256(module.read_bytes()).hexdigest(),
         "baseline_total_lines": sum(base_buckets.values()) if base_buckets else None,
         "baseline_subsystems": base_buckets,
     }
@@ -1409,7 +1400,7 @@ def build_fig6_architecture_scale(kernel_path: Path, baseline_path: Optional[Pat
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate live Matplotlib physics figures for E3-miu-GNN docs.")
     parser.add_argument("--kernel", type=Path, required=True, help="Path to E3_miu_GNN.py")
-    parser.add_argument("--baseline", type=Path, default=None, help="Optional baseline v1.2.18 E3_miu_GNN.py")
+    parser.add_argument("--baseline", type=Path, default=None, help="Optional comparison kernel with matching source-map anchors")
     parser.add_argument("--out-dir", type=Path, default=Path("docs/assets/generated"), help="Output directory for PNGs")
     parser.add_argument("--reuse-mlx-parity", action="store_true",
                         help="Reuse previously measured live MLX parity from existing figure_provenance.json")
@@ -1421,12 +1412,28 @@ def main() -> None:
     cached_mlx = None
     prov_path = args.out_dir / "figure_provenance.json"
     old_prov = json.loads(prov_path.read_text(encoding="utf-8")) if prov_path.exists() else {}
-    if args.reuse_mlx_parity and old_prov:
-        cached_mlx = old_prov.get("figures", {}).get("physics_self_tests", {}).get("panel_b_mlx_parity")
-        if cached_mlx:
-            print(f"Reusing {len(cached_mlx)} live MLX Metal parity rows from {prov_path}", flush=True)
-
     selected = {s.strip().lower() for s in args.only.split(",") if s.strip()}
+    unknown = selected - {f"fig{i}" for i in range(1, 7)}
+    if unknown:
+        parser.error("Unknown figure selection: " + ", ".join(sorted(unknown)))
+    kernel_digest = hashlib.sha256(args.kernel.read_bytes()).hexdigest()
+    generator_digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    # Keep one source revision per numerical record, including partial redraws.
+    if old_prov and (selected or args.reuse_mlx_parity):
+        if (old_prov.get("kernel_sha256") != kernel_digest or
+                old_prov.get("generator_sha256") != generator_digest):
+            parser.error("Source files have changed. Regenerate all figures or select a new output directory.")
+    if selected and "fig6" not in selected:
+        previous = old_prov.get("figures", {}).get("architecture_scale", {})
+        source_map = Path(__file__).resolve().parents[3] / "tools/split_kernel.py"
+        if previous and previous.get("source_map_sha256") != hashlib.sha256(source_map.read_bytes()).hexdigest():
+            parser.error("The source map has changed. Include fig6 when regenerating these figures.")
+    if args.reuse_mlx_parity:
+        cached_mlx = old_prov.get("figures", {}).get("physics_self_tests", {}).get("panel_b_mlx_parity")
+        if not cached_mlx or (selected and "fig1" not in selected):
+            parser.error("Reusing MLX measurements requires figure 1 and an existing set of measurements.")
+        print(f"Reusing {len(cached_mlx)} MLX measurements from {prov_path}", flush=True)
+
     def want(tag: str) -> bool:
         return (not selected) or (tag in selected)
 
@@ -1435,12 +1442,12 @@ def main() -> None:
 
     provenance: Dict[str, Any] = {
         "kernel_path": args.kernel.name,
-        "kernel_sha256": hashlib.sha256(args.kernel.read_bytes()).hexdigest(),
+        "kernel_sha256": kernel_digest,
         "kernel_lines": len(args.kernel.read_text(encoding="utf-8").splitlines()),
-        "generator_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "generator_sha256": generator_digest,
         "has_mlx": bool(mod._mlx_is_available()),
-        "reused_mlx_parity": cached_mlx is not None,
-        "figures": dict(old_prov.get("figures", {})),
+        "reused_mlx_parity": cached_mlx is not None if want("fig1") else old_prov.get("reused_mlx_parity", False),
+        "figures": dict(old_prov.get("figures", {})) if selected else {},
     }
 
     if want("fig1"):
@@ -1465,10 +1472,10 @@ def main() -> None:
 
     if want("fig6"):
         print("[6/6] Generating kernel-architecture-scale.png...", flush=True)
-        provenance["figures"]["architecture_scale"] = build_fig6_architecture_scale(args.kernel, args.baseline, args.out_dir)
+        provenance["figures"]["architecture_scale"] = build_fig6_architecture_scale(mod, args.kernel, args.baseline, args.out_dir)
 
     prov_path = args.out_dir / "figure_provenance.json"
-    prov_path.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
+    prov_path.write_text(json.dumps(provenance, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(f"Saved figure provenance to {prov_path}")
 
 

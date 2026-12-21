@@ -9,8 +9,8 @@ contracts of the project.
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-pytest -q
-python E3_miu_GNN.py self-test
+python -m pytest -q
+python tools/split_kernel.py --check
 ```
 
 ## Required checks
@@ -19,7 +19,7 @@ Before opening a pull request:
 
 1. Run `pytest -q` and the deterministic `self-test` command.
 2. Add focused tests for changed symmetry, solver, dataset, or checkpoint logic.
-3. Keep executable implementation changes in `E3_miu_GNN.py`.
+3. Edit the kernel in `E3_miu_GNN.py`. Run `python tools/split_kernel.py --write` to refresh the [source browser](kernel/README.md). The check compares its combined contents with the executable source.
 4. Do not commit raw datasets, HDF5 corpora, checkpoints, VASP outputs, POTCAR
    files, local absolute paths, credentials, proxy settings, or generated
    training artifacts.

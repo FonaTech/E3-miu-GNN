@@ -14,10 +14,10 @@
 # 12  GuiFieldRegistry L87012  GuiSessionController L87145  _build_cli_parser L87568  main L87758
 
 """
-E(3)-mu-GNN — Unified Single-Backbone Socket-v6 Atomistic Physics Kernel
+E3-miu-GNN — Socket-v6 atomistic physics kernel
 ========================================================================
 
-Authoritative single-file implementation of the mixed-granularity O(3)-equivariant
+The default model uses a mixed-granularity E(3)-equivariant
 graph neural network across 0D molecules, 1D wires, 2D sheets, and 3D crystals.
 
 Attribution & License:
@@ -25,9 +25,9 @@ Attribution & License:
     Offered under the E3-miu-GNN Research and Non-Commercial License v1.0.
 
 Architecture Overview:
-    One shared parity-aware O(3)-equivariant backbone (``UniversalL1Potential`` +
+    One shared E(3)-equivariant backbone (``UniversalL1Potential`` +
     ``BackboneState`` + ``EquivariantEdgeReadout`` + ``EquivariantAdapter``) drives
-    11 declarative ``PhysicsSocket`` modules ordered by ``SocketRegistry``:
+    11 physics sockets and the polarization step in the execution plan.
 
     - Stage 1 (Conservative Total-Energy Ledger ``_hamiltonian_energy``):
         ``pes_core``            — Short-range PES, intensive Q/N ``condition_charge``,
@@ -41,7 +41,7 @@ Architecture Overview:
                                   coupled back via bounded parity-safe FiLM feedback.
 
     - Stage 2 (Causal Mechanics, Linear/Nonlinear Optics & Electronic Structure):
-        ``elastic_mechanics``   — 2D/3D Mandel PSD stiffness + Schur/Krylov HVP anchor.
+        ``elastic_mechanics``   — Projected stiffness and strain derivatives with ionic relaxation.
         ``static_em``           — Zero-field dipole, electronic/ionic/relaxed alpha, BEC.
         ``linear_optics_rpa``   — ``UniversalOpticalKernel`` (v12): retarded continuum
                                   poles, Kramers-Kronig & UHP broadening, TRK f-sum
@@ -70,7 +70,7 @@ Public Interfaces:
                    prepare-optics,self-test,gui,gui-tk}`` (see ``--help``).
     - Desktop UI : ``ModernE3MUGui`` (PyQt6) and ``App`` (Tkinter), both driven by
                    ``GuiFieldRegistry`` and ``SocketRouter`` (``e3mu-gui-config-v6``).
-    - Regression : Standalone 255-test suite lives in ``tests/test_kernel_regression.py``.
+    - Regression : The extended suite lives in ``tests/test_kernel_regression.py``.
 """
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -1557,7 +1557,7 @@ def _stiffness_sheet_to_model_frame(value: Any, cell: Any, pbc: Any, mask=None, 
     return _clean_masked_label(rotated, observed)
 
 
-# Graph-level targets of the five Stage B/C1 supplement heads. Each one is
+# Graph-level targets of the five supplementary readouts. Each one is
 # stored as ``(1, ...)`` with an element mask ``<name>_mask`` of the same
 # shape, so a structure may carry any subset of them.
 _SUPPLEMENT_GRAPH_LABELS: Dict[str, Tuple[int, ...]] = {
@@ -2340,16 +2340,16 @@ HDF5_ATOM_LABELS: Dict[str, Tuple[int, ...]] = {
 #   validation cannot establish this scientific provenance.
 # - A per-row arbitrary unitary gauge is not learnable because that gauge is not
 #   an input to the network.  Rotate/project upstream data into a common basis.
-# - Exactly or nearly degenerate states need a stable subspace gauge.  The
-#   current vector-wise loss selects the supplied U_ref; a future gauge-free
-#   treatment should use projector/block losses rather than silently mixing
-#   inconsistent eigenvectors.
-# - The canonical writer and model head are real-symmetric.  The standalone
-#   mathematical primitive supports complex-Hermitian tensors, but complex SOC,
-#   variable-band, and k-resolved production heads are not implemented here.
-# - This graph-level auxiliary Hamiltonian is distinct from the classical-spin
-#   J/Di/DMI Hamiltonian and is not currently added to the PES energy assembly.
-#   It regularizes shared Response features and is available as its own output.
+# - The vector loss compares the supplied U_ref in a consistent gauge.
+#   Align the basis within degenerate and nearly degenerate subspaces
+#   across the structures used for supervision.
+# - This auxiliary readout uses a fixed-size real symmetric matrix.
+#   The loss primitive also accepts complex Hermitian matrices.
+#   BandHamiltonianSocket handles spinors, orbital overlap and
+#   wave-vector-dependent electronic bands in a separate calculation.
+# - This graph-level Hamiltonian regularizes the response features.
+#   The spin Hamiltonian supplies the J, Di and DMI energy terms.
+#   The auxiliary matrix contributes to its own objective only.
 HDF5_WAVEFUNCTION_LABELS: Tuple[str, ...] = (
     "orbital_hamiltonian",
     "orbital_eigenvectors",
@@ -5938,7 +5938,7 @@ def build_composite_topology_cache(
 
 
 # ---------------------------------------------------------------------------
-# Zero-vacuum 2D sheets (Stage C2)
+# Zero-vacuum 2D sheets
 #
 # A sheet with pbc.sum() == 2 whose non-periodic lattice row is zero has
 # det(cell) = 0. Minimum-image QEq and the 1D wire Ewald never read that
@@ -9721,7 +9721,7 @@ class ModelConfig:
     field_scale: float = 1.0
     dtype: str = "float32"
 
-    # O(3) parity-aware options.
+    # Options for reflection parity in the E(3) backbone.
     # Enables explicit polar / axial separation, which is required for physically
     # correct cross-product handling in centrosymmetric systems.
     e3mu_use_parity: bool = True
@@ -9900,7 +9900,7 @@ class ModelConfig:
             raise ValueError("waloss_dim cannot be negative")
 
 # ══════════════════════════════════════════════════════════════════════════
-# SECTION: E(3)-mu-GNN Core
+# SECTION: E3-miu-GNN core
 # Core tensor bases, element encoders, and equivariant message-passing blocks.
 # ══════════════════════════════════════════════════════════════════════════
 
@@ -10457,11 +10457,11 @@ class FastEquivariantBlock(torch.nn.Module):
 
 class FastEquivariantBlockO3(torch.nn.Module):
     """
-    Parity-aware O(3) equivariant update with explicit polar/axial separation.
+    Equivariant message passing with distinct polar and axial vectors.
 
-    Fixes the key symmetry bug in FastEquivariantBlock: cross products produce axial
-    (pseudo-)vectors (1e, even parity), not polar vectors (1o, odd parity). Mixing
-    them violates O(3) equivariance and can cause unphysical dipole predictions on
+    A cross product of two polar vectors produces an axial vector.
+    Under inversion an axial vector (1e) retains its sign. A polar vector
+    (1o) changes sign. Mixing the two can produce spurious dipoles in
     centrosymmetric structures.
 
     Channels:
@@ -10494,7 +10494,7 @@ class FastEquivariantBlockO3(torch.nn.Module):
             torch.nn.Linear(hidden, self._n_chunks * hidden),
         )
 
-        # Update MLP uses only parity-even invariants (norms) to preserve O(3) symmetry.
+        # Update MLP uses only parity-even invariants (norms) to preserve rotation and reflection symmetry.
         # Inputs: s, agg_s, ||v||^2, ||a||^2, ||t2||^2, (||t3||^2 if use_l3)
         # Outputs: ds, gate_v, gate_a, gate_t2, gate_self_a, (gate_t3 if use_l3)
         in_mult = 6 if self.use_l3 else 5
@@ -10673,7 +10673,7 @@ class FastEquivariantBlockO3(torch.nn.Module):
                      t2: torch.Tensor, t3: torch.Tensor, agg_s: torch.Tensor, agg_v: torch.Tensor,
                      agg_a: torch.Tensor, agg_t2: torch.Tensor, agg_t3: torch.Tensor
                      ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        # --- Update gate (uses only even-parity invariants -> O(3)-safe) ---
+        # --- Update gate (uses only even-parity invariants) ---
         v2 = torch.sum(v * v, dim=-1)
         a2 = torch.sum(a * a, dim=-1)
         t2n = torch.sum(t2 * t2, dim=-1)
@@ -10809,7 +10809,7 @@ class FastEquivariantCore(torch.nn.Module):
 
 
 class FastEquivariantCoreO3(torch.nn.Module):
-    """Parity-aware O(3) core built from ``FastEquivariantBlockO3``.
+    """Default E(3)-equivariant core built from ``FastEquivariantBlockO3``.
 
     Output tuple:
         ``(s, v, a, t2, t3, edge_vec, r, cutoff)``
@@ -12171,7 +12171,7 @@ class PESCoreSocket(PhysicsSocket):
     def __init__(self, potential: torch.nn.Module):
         super().__init__(SocketUISpec(
             socket_id=self.socket_id, title="Short-range PES",
-            summary="Local bonding energy from the O(3) equivariant backbone.",
+            summary="Local bonding energy from the shared atomistic backbone.",
             group="ground",
             targets=("energy", "forces", "stress", "stress_sheet", "stress_wire",
                      "binding_energy_areal"),
@@ -12404,7 +12404,7 @@ class StaticEMSocket(PhysicsSocket):
         torch.nn.init.zeros_(self.l2_atom.bias)
         self.register_buffer("st_basis", _build_st_basis(torch.get_default_dtype()),
                              persistent=False)
-        # Stage B shares the optical rank-two residues. The legacy head above
+        # Static response shares the optical rank-two residues. The legacy head above
         # remains for checkpoints that predate the unified kernel.
         object.__setattr__(self, "_optical_ref", optical)
 
@@ -12461,7 +12461,7 @@ class StaticEMSocket(PhysicsSocket):
 
 
 # --------------------------------------------------------------------------
-# SECTION: Unified optical response (Stage B).
+# SECTION: Unified optical response.
 #
 # ``static_em``, ``linear_optics_rpa``, ``exciton_bse`` and ``nonlinear_shg``
 # share equivariant residues and dimension-aware projections. Poles use the
@@ -15066,7 +15066,7 @@ def _complex_tensor_direction(pred, ref, frequency_weights, grid, floor, xp):
     """Half the squared chord between normalized, signed complex spectra.
 
     For a complete tensor the real part of the Hermitian Frobenius
-    product is invariant under simultaneous O(3) rotations. Real and
+    product is invariant under a shared orthogonal transformation. Real and
     imaginary parts share one norm. Invisible components carry no mass.
     Append a common noise coordinate in the native unit of the channel.
     This fixes the zero-vector ambiguity without an arbitrary phase, and
@@ -25413,7 +25413,7 @@ def _orbital_cell_quadrature(faces,ratio,order,*,radial_chart=False):
         a=np.stack((1.-y,y*(1.-z),y*z),axis=-1).reshape(-1,3)
         # The reciprocal Voronoi constructor supplies the facet centre
         # as vertex 0 for every ordered triangle. Fixing this vertex
-        # preserves O(3) while clustering nodes near the normal. Only
+        # preserves orthogonal symmetry while clustering nodes near the normal. Only
         # the two boundary vertices are equivalent under relabelling.
         if radial_chart:
             area=(2.*b[:,None]*b[None,:]*y).ravel()
@@ -30330,7 +30330,7 @@ def _pao_rotate(a, frame, shells, xp):
 
 
 def _pao_spherical(site, shells):
-    """O(3) one-centre prior. Only same-l scalar and allowed vector blocks."""
+    """Parity-aware one-centre prior. Only same-l scalar and allowed vector blocks."""
     n = site.shape[-1]
     a = np.zeros_like(site)
     st = np.cumsum([0]+[2*l+1 for l in shells])
@@ -35796,7 +35796,7 @@ def _phonon_site(e, k, z):
 
 
 def _phonon_message(e, k, x, neighbours=None):
-    """Factor the O(3) filter into the same 12 or 18 channelwise maps.
+    """Factor the parity-aware filter into the same 12 or 18 channelwise maps.
 
     All radial and angular operations act on the three bond coordinates.
     For fixed coordinates the map on the neighbor irreps is exactly linear.
@@ -39156,7 +39156,7 @@ class QuantumWindowEngine:
 
 
 def build_default_socket_registry(model: Any) -> SocketRegistry:
-    """Assemble the Stage A sockets from one unified model instance."""
+    """Bind all eleven physics sockets to one model instance."""
     registry = SocketRegistry()
     registry.register(PESCoreSocket(model.ground))
     registry.register(ElectrostaticsQEqSocket(model.qeq, int(model.cfg.num_channels)))
@@ -39453,14 +39453,14 @@ class UniversalL1Potential(torch.nn.Module):
                        or not hasattr(self, _L1_AUXILIARY_READOUTS[name].module)]
         if unsupported:
             raise ValueError(f"L1 has no registered head for {unsupported}.")
-        # The historical dual-track MLX L1 layer was retired in Stage C1. The
-        # unified socketized model is the only MLX implementation; keep Torch
-        # semantics here so a stale compute_engine() cannot silently change a
-        # potential's physics.
+        # Direct calls to the local potential use PyTorch. The coupled
+        # model supplies the shared state when the MLX engine is active.
+        # Keep this distinction explicit when a caller selects MLX before
+        # invoking a stand-alone potential.
         if state is None and compute_engine() == "mlx":
             warnings.warn(
-                "UniversalL1Potential has no native MLX backend after Stage C1; "
-                "evaluating the unified Torch path. Use MixedGranularityE3GNN "
+                "Direct evaluation of UniversalL1Potential uses PyTorch. "
+                "Use MixedGranularityE3GNN "
                 "with MLXEngine for native MLX execution.",
                 RuntimeWarning, stacklevel=2,
             )
@@ -39536,7 +39536,7 @@ class EquivariantAdapter(torch.nn.Module):
     The response branch must not own a second message-passing stack. This
     bottleneck mixes the invariant scalar channels and produces per-channel
     gates for the polar, axial, and rank-2 channels, so every output stays in
-    the same O(3) representation as its input. All gates start at zero, which
+    the same rotation and reflection laws as its input. All gates start at zero, which
     makes the adapter an exact identity at initialization and keeps released
     response heads loadable.
     """
@@ -42839,10 +42839,10 @@ class DualLayerFieldModel(torch.nn.Module):
                 model.wavefunction_head.load_state_dict(wavefunction_state)
             return _finalize_loaded_model(model)
 
-        # 1b) Retired mixed-2D checkpoint (e3mu-mixed-2d-v1): recover the
-        # released ground layer through the unified mapping. The private 2D
-        # response backbone and optical pole parameterization were retired in
-        # Stage C1, so those keys are reported, never silently reused.
+        # 1b) Load the ground-state weights of an e3mu-mixed-2d-v1 model.
+        # Its optical pole parameters belong to an earlier response basis.
+        # The loader reports those keys and transfers only the compatible
+        # features to the shared representation.
         if isinstance(obj, dict) and obj.get("format") == _M2D_FORMAT:
             cfg_values = {
                 key: value for key, value in (obj.get("model_config") or {}).items()
@@ -43615,9 +43615,9 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
 
     def __init__(self, *, z_table: AtomicNumberTable, atomic_energies_1d: Any, cfg: ModelConfig):
         if cfg.enable_film and not cfg.e3mu_use_parity:
-            raise ValueError("FiLM mixed-granularity mode requires parity-aware O(3)")
+            raise ValueError("FiLM mixed-granularity mode requires the parity-aware backbone")
         if cfg.enable_spin and cfg.enable_dmi and not cfg.e3mu_use_parity:
-            raise ValueError("DMI spin mode requires parity-aware O(3)")
+            raise ValueError("DMI spin mode requires the parity-aware backbone")
         super().__init__(z_table=z_table, atomic_energies_1d=atomic_energies_1d, cfg=cfg)
         self.qeq = DifferentiableQEq(cfg) if (cfg.enable_qeq or cfg.enable_pme) else None
         self.polarization_solver = SelfConsistentPolarization(cfg) if cfg.enable_deq else None
@@ -43676,8 +43676,8 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
             "epc_socket": registry.get("epc_socket"),
         })
         self.sockets = registry
-        # static_em stays registered but off by default until Stage B wires it
-        # into the response target set; the socket itself is unchanged.
+        # Register static_em with the other response modules. The active
+        # set expands when the requested observables require these modules.
         enabled = {"pes_core", "elastic_mechanics"}
         if self.qeq is not None:
             enabled.add("electrostatics_qeq")
@@ -50886,7 +50886,7 @@ class _FastEquivariantCoreTS(torch.nn.Module):
         return s
 
 
-# O(3) TorchScript core with parity-aware channels and multi-RBF support.
+# E(3)-equivariant TorchScript core with separate parities and multi-RBF support.
 class _FastEquivariantCoreO3TS(torch.nn.Module):
     def __init__(self, num_elements: int, hidden: int, num_layers: int, rbf_dim: int,
                  r_max: float, use_l3: bool, rbf_type: str,
@@ -51017,7 +51017,7 @@ class _E3MUGroundModelSO3TS(torch.nn.Module):
 _E3MUGroundModelTS = _E3MUGroundModelSO3TS
 
 
-# O(3) ground-model wrapper used during SevenNet export.
+# E(3)-equivariant ground-model wrapper used during SevenNet export.
 class _E3MUGroundModelO3TS(torch.nn.Module):
     def __init__(self, num_elements: int, atomic_energies_1d: Any, cfg: ModelConfig):
         super().__init__()
@@ -51104,7 +51104,7 @@ class E3MUAsSevenNetTorchScriptModel(torch.nn.Module):
 
 
 class E3MUAsSevenNetTorchScriptModelO3(torch.nn.Module):
-    """SevenNet-compatible wrapper for O(3) ground model."""
+    """SevenNet-compatible wrapper for the E(3)-equivariant ground model."""
     def __init__(self, ground: _E3MUGroundModelO3TS):
         super().__init__()
         self.ground = ground
@@ -51313,8 +51313,8 @@ class TrainConfig:
     waloss_off_diagonal_weight: float = 1.0
     w_bec_sum_rule: float = 0.0
     w_coupling_consistency: float = 0.0
-    # Stage B optical objectives. Zero keeps every previous training run
-    # bit-identical; each positive weight activates its socket and loss.
+    # The training configuration activates optical losses by weight.
+    # A zero weight omits the corresponding contribution to the loss.
     w_rpa: float = 0.0
     w_bse: float = 0.0
     w_shg: float = 0.0
@@ -51345,7 +51345,7 @@ class TrainConfig:
     validation_task_scope: str = "observed"
     optical_sample_loss_cap: float = 20.
     bse_resonant_eta_ev: float = -1.  # auto on TRAIN only, 0 for full K, positive for K+
-    # Stage B/C1 supplement heads (zero keeps previous runs unchanged):
+    # Supplementary readouts with independent loss weights.
     # ionic and relaxed static dielectric (reduced measure), the 2D Mandel
     # sheet stiffness (N/m), the exciton binding energy (eV) and the bilayer
     # binding energy per area (meV/A^2).
@@ -51419,7 +51419,7 @@ class TrainConfig:
     # Auto Research fixes this target set across baseline and candidates so a
     # zero loss weight cannot improve the score merely by hiding its own metric.
     validation_targets: Tuple[str, ...] = ()
-    # Stage C2 socket routing. A non-empty tuple selects the unified
+    # Socket routing. A non-empty tuple selects the unified
     # MixedGranularityE3GNN and restricts each stage to these socket ids
     # (intersected with the Base/Response stage sets). Empty keeps the
     # historical weight-driven routing unchanged.
@@ -56321,7 +56321,7 @@ def _drop_training_remainder(count: int, batch_size: int, training: bool) -> boo
 
 @dataclass(frozen=True)
 class _SupplementTarget:
-    """One of the five Stage B/C1 supplement objectives."""
+    """One of the five supplementary objectives."""
     weight: str
     output: str
     scale: float
@@ -58240,7 +58240,7 @@ def _subgap_interband_absorption_loss(rpa_interband, energy_grid, onset_gap, zer
     Use a detached vertical threshold (or a conservative fundamental bound).
     Closing the predicted gap or becoming metallic cannot lower the loss by
     moving its integration window in the backward pass. Never clip the
-    retarded response itself. For complete data the trace is O(3) invariant.
+    retarded response itself. For complete data the trace is invariant under orthogonal transformations.
     """
     if rpa_interband is None or energy_grid is None or onset_gap is None:
         return None, 0
@@ -65024,7 +65024,7 @@ def _ipa_freeze_teacher(model, mode):
 
 def _stage_b_optical_loss(out: Dict[str, torch.Tensor], batch: Any,
                           cfg: "TrainConfig", model: Any, *, diagnostics=None) -> "Tuple[torch.Tensor, Dict[str, Tuple[float, int]]]":
-    """Stage B optical objectives on top of the conservative loss.
+    """Optical objectives combined with the conservative loss.
 
     Each term is added only when its weight is positive and the batch carries
     the matching target and photon grid. The zero fallback is tied to the
@@ -66370,9 +66370,9 @@ def _train_dual_layer_impl(cfg: TrainConfig, log: Callable, progress: Optional[C
         "loss_weights": configured_weights,
         "effective_loss_weights": {name: float(getattr(cfg, name)) for name in configured_weights},
     }
-    # Stage C1: the mixed L1/L2 archive is a first-class unified input. Its
-    # HDF5 adapter below supplies both PES and Stage B optical fields, so a
-    # collection tag is no longer a reason to refuse training here.
+    # Mixed archives supply energy and optical fields on the same graph.
+    # The HDF5 adapter reads the fields and the masks that identify
+    # the targets available for each structure.
     if int(cfg.epochs) < 1:
         raise ValueError(f"epochs must be at least 1, got {cfg.epochs}")
     if int(cfg.batch_size) < 1:
@@ -67157,7 +67157,7 @@ def _train_dual_layer_impl(cfg: TrainConfig, log: Callable, progress: Optional[C
             log(f"[{_now()}] Fitted elemental offsets for {len(offsets)} energy references")
 
     model._response_phantom_active = cfg.mode == "response" and cfg.model.response_phantom_gradient
-    # Stage B routing: an explicit stage selects the socket set; a positive
+    # An explicit stage selects the socket set; a positive
     # optical weight activates its socket even when no stage was requested.
     if isinstance(model, MixedGranularityE3GNN):
         if getattr(model, "optical", None) is not None:
@@ -67174,7 +67174,7 @@ def _train_dual_layer_impl(cfg: TrainConfig, log: Callable, progress: Optional[C
             model.set_active_sockets(stage_ids)
         chosen = tuple(getattr(cfg, "active_sockets", ()) or ())
         if chosen:
-            # Explicit socket selection (Stage C2 GUI). Base and Response keep
+            # Explicit socket selection. Base and Response keep
             # their stage sets; Joint exposes every selected socket.
             known = set(model.sockets.ids())
             unknown = sorted(set(chosen) - known)
@@ -67448,7 +67448,7 @@ def _train_dual_layer_impl(cfg: TrainConfig, log: Callable, progress: Optional[C
             log(
                 f"[{_now()}] Mixed L1/L2 graph adapter: stream={stream} "
                 f"train={len(train_data)} val={len(val_data)}; "
-                "PES and Stage B optical fields are attached per graph, "
+                "Energy and optical targets are attached per graph, "
                 "neighbors are built on demand."
             )
         else:
@@ -70103,7 +70103,7 @@ _GUI_TRAIN_DIRECT_FIELDS: Tuple[str, ...] = (
     "w_coupling_consistency", "label_aware_coupling", "lr_scheduler",
     "export_sevennet", "save_epoch_artifacts", "save_epoch_plots", "stream_hdf5",
     "cache_neighbor_graphs",
-    # Stage B/C1/C2 fields owned by the socket panel and the unified loss card.
+    # Fields owned by the socket panel and the unified loss card.
     "w_stress_sheet", "w_stress_wire", "sheet_stress_huber_delta",
     "wire_stress_huber_delta", "w_ipa", "w_rpa", "w_bse", "w_shg", "w_alpha_static",
     "w_static_polarizability_reduced", "w_optical_prior", *_GAP_LOSS_FIELDS, "w_ionic_dielectric",
@@ -73591,7 +73591,7 @@ class App(tk.Tk):
                 ("tk_messageBox", "::tk::MessageBox", ()),
             ):
                 self.tk.call("interp", "alias", "", command, "", target, *args)
-        self.title("Mixed-Granularity E(3)-mu-GNN Trainer")
+        self.title("E3-miu-GNN Trainer")
         self.geometry("1480x960")
         self.minsize(1080, 700)
 
@@ -73647,7 +73647,7 @@ class App(tk.Tk):
         self.var_w_bec_sum_rule = tk.StringVar(value="0.0")
         self.var_w_coupling_consistency = tk.StringVar(value="0.0")
         self.var_label_aware_coupling = tk.BooleanVar(value=True)
-        # Stage C2: the five supplement weights, 2D vacuum policy, and socket controls.
+        # The five supplement weights, 2D vacuum policy, and socket controls.
         self.var_w_ionic_dielectric = tk.StringVar(value=GUI_DEFAULTS["w_ionic_dielectric"])
         self.var_w_relaxed_dielectric = tk.StringVar(value=GUI_DEFAULTS["w_relaxed_dielectric"])
         self.var_w_stiffness_sheet = tk.StringVar(value=GUI_DEFAULTS["w_stiffness_sheet"])
@@ -73775,7 +73775,7 @@ class App(tk.Tk):
         self._model_estimate_after_id: Optional[str] = None
         self._model_estimate_generation = 0
         self._model_estimate_cache: Dict[str, Dict[str, int]] = {}
-        # Stage C2 unified socket state, shared with the PyQt6 front end.
+        # Unified socket state, shared with the PyQt6 front end.
         self._gui_registry = GuiFieldRegistry()
         self._gui_controller = GuiSessionController(self._gui_registry)
         self._config_passthrough = {}
@@ -74534,7 +74534,7 @@ class App(tk.Tk):
                     availability[key] = (state.state != SOCKET_UNAVAILABLE, state.reason)
         disabled: List[str] = []
         display_names = {
-            "e3mu_use_parity": "O(3)",
+            "e3mu_use_parity": "Reflection parity",
             "e3mu_use_l3": "L=3",
             "enable_continuous_chem": "Chem",
             "enable_qeq": "QEq",
@@ -74873,7 +74873,7 @@ class App(tk.Tk):
             "blue": "#e4eef9",
             "pink": "#f7e5ed",
             "yellow": "#f8f0d8",
-            # Stage C2: unified tokens mirrored from the module-level PALETTE.
+            # Unified tokens mirrored from the module-level PALETTE.
             "ink": PALETTE["ink"],
             "line": PALETTE["line"],
             "danger": PALETTE["danger"],
@@ -74891,7 +74891,7 @@ class App(tk.Tk):
         brand.pack(side="left", fill="x", expand=True)
         tk.Label(
             brand,
-            text="Mixed-Granularity E(3)-mu-GNN",
+            text="E3-miu-GNN",
             background="#675c86",
             foreground="#fffdfd",
             font=("TkDefaultFont", 19, "bold"),
@@ -75133,7 +75133,7 @@ class App(tk.Tk):
         self._architecture_toggles = self._build_toggle_grid(
             flags_card,
             [
-                ("e3mu_use_parity", "O(3) parity", self.var_e3mu_use_parity),
+                ("e3mu_use_parity", "Reflection parity", self.var_e3mu_use_parity),
                 ("e3mu_use_l3", "L=3 tensor", self.var_e3mu_use_l3),
                 (
                     "enable_continuous_chem",
@@ -76469,7 +76469,7 @@ PARAMETER_INFO: Dict[str, ParameterInfo] = {
     "num_channels": _p(
         "Equivariant channels",
         "Controls feature width in scalar, vector, axial, and tensor irreducible channels.",
-        "Wider channels increase the multiplicity of learned O(3) representations and parameter count.",
+        "Wider channels increase the multiplicity of learned tensor representations and parameter count.",
         "32-96 for development; 64-128 for multi-physics production models.",
     ),
     "num_interactions": _p(
@@ -76929,9 +76929,9 @@ PARAMETER_INFO: Dict[str, ParameterInfo] = {
         "Used only by WALoss.",
     ),
     "e3mu_use_parity": _p(
-        "O(3) parity channels",
+        "Reflection parity",
         "Separates polar and axial representations under reflection.",
-        "O(3) parity is required to distinguish vectors from pseudovectors such as spin and DMI.",
+        "Separate polar and axial vectors to preserve reflection symmetry for spins and DMI.",
         "Recommended on; mandatory for L=3, FiLM, or Spin+DMI.",
     ),
     "e3mu_use_l3": _p(
@@ -76939,7 +76939,7 @@ PARAMETER_INFO: Dict[str, ParameterInfo] = {
         "Adds seven-component symmetric-traceless rank-3 geometric features.",
         "Higher angular order resolves complex local environments at additional memory cost.",
         "Off for baselines; enable when validation shows L=2 angular capacity is insufficient.",
-        "Requires O(3) parity.",
+        "Requires reflection parity.",
     ),
     "rbf_type": _p(
         "Radial basis family",
@@ -76994,14 +76994,14 @@ PARAMETER_INFO: Dict[str, ParameterInfo] = {
         "Feeds charge, potential, and spin-domain state back into Layer 1.",
         "Feature-wise affine modulation iterates local and domain representations toward consistency.",
         "Start with two coupling iterations after uncoupled layers are stable.",
-        "Requires O(3) parity and an electric or spin domain.",
+        "Requires reflection parity and an electric or spin domain.",
     ),
     "enable_dmi": _p(
         "DMI interaction",
         "Activates the antisymmetric spin-exchange term.",
-        "An axial D vector contracts with S_i cross S_j, requiring correct O(3) parity and SOC signal.",
+        "An axial D vector contracts with S_i cross S_j, requiring correct reflection parity and SOC signal.",
         "Enable only when chiral/SOC configurations identify DMI.",
-        "Requires Spin, O(3), and DMI or SOC labels.",
+        "Requires spin, reflection parity and DMI or SOC labels.",
     ),
     **{name:_p(title,help_text,"Explicit options take priority over automatic selection.",
                 " / ".join(_CLOSURE_CHOICES.get(name,())) or "Set a finite value in the indicated units.")
@@ -77487,7 +77487,7 @@ GUI_DEFAULTS = {
     "mixed2d_joint_mass_rows": "",
     "optics_poles": "16",
     "qeq_ew3dc": True,
-    # Stage C2: Socket-specific controls from SocketUISpec
+    # Socket-specific controls from SocketUISpec
     "polarizability_unit": "angstrom3",
     "q_grid": "1",
     "k_path": "1",
@@ -77791,7 +77791,7 @@ LEGACY_TK_VARIABLES = {
     "auto_trial_epochs": "var_auto_trial_epochs",
     "auto_subset": "var_auto_subset",
     "live_plot": "var_live_plot",
-    # Stage C2 additions; the aliased spec names map onto the unified keys.
+    # Map aliases for the supplementary losses to the shared field names.
     "w_ionic_dielectric": "var_w_ionic_dielectric",
     "w_relaxed_dielectric": "var_w_relaxed_dielectric",
     "w_stiffness_sheet": "var_w_stiffness_sheet",
@@ -77983,7 +77983,7 @@ PALETTE = {
     "yellow": "#F7EFD5",
     "danger": "#B6536A",
     "terminal": "#151421",
-    # Stage C2 extensions for unified socket GUI
+    # Socket state and group colours
     "badge_active": "#4CAF50",      # green for AUTO_ACTIVE
     "badge_optional": "#2196F3",    # blue for OPTIONAL_COMPAT
     "badge_unavailable": "#9E9E9E", # gray for UNAVAILABLE
@@ -78842,7 +78842,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
         QtCore.QLocale.setDefault(QtCore.QLocale(QtCore.QLocale.Language.English))
         QtWidgets.QApplication.setAttribute(QtCore.Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
         self.backend = backend
-        self.setWindowTitle("Mixed-Granularity E(3)-mu-GNN Research Studio")
+        self.setWindowTitle("E3-miu-GNN Research Studio")
         self.resize(1510, 960)
         self.setMinimumSize(1080, 720)
         self.controls: Dict[str, QtWidgets.QWidget] = {}
@@ -78865,7 +78865,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
         self._dataset_pending = True
         self._dataset_error = ""
         self._dataset_signature = None
-        # Stage C2: unified controller replaces dual-mode routing.
+        # One controller routes both input formats.
         self._gui_registry = GuiFieldRegistry()
         self._gui_controller = GuiSessionController(self._gui_registry)
         mirrors = _socket_architecture_mirror_specs(self._gui_registry.router)
@@ -79082,7 +79082,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
         layout.setSpacing(20)
         brand = QtWidgets.QVBoxLayout()
         brand.setSpacing(2)
-        title = QtWidgets.QLabel("Mixed-Granularity E(3)-mu-GNN")
+        title = QtWidgets.QLabel("E3-miu-GNN")
         title.setStyleSheet("color:#FFFFFF; font-size:21px; font-weight:700;")
         subtitle = QtWidgets.QLabel(
             "Research Studio  /  L1 local chemistry  /  L2 electrostatics  /  L3 spin Hamiltonian"
@@ -79533,7 +79533,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
         grid.setHorizontalSpacing(9)
         grid.setVerticalSpacing(9)
         specs = (
-            ("e3mu_use_parity", "O(3) parity"),
+            ("e3mu_use_parity", "Reflection parity"),
             ("e3mu_use_l3", "L=3 tensor"),
             ("enable_continuous_chem", "Continuous chemistry"),
             ("enable_qeq", "QEq"),
@@ -80702,7 +80702,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
             forced["enable_qeq"] = "PME solves long-range electrostatics inside QEq."
         if bool(values.get("e3mu_use_l3")) or bool(values.get("enable_film")):
             self.set_value("e3mu_use_parity", True, remember=False)
-            forced["e3mu_use_parity"] = "L=3 and FiLM require parity-aware O(3)."
+            forced["e3mu_use_parity"] = "L=3 and FiLM require the parity-aware backbone."
         if bool(values.get("enable_spin")) and bool(values.get("enable_dmi")):
             self.set_value("e3mu_use_parity", True, remember=False)
             forced["e3mu_use_parity"] = "Spin DMI requires polar/axial parity separation."
@@ -83740,7 +83740,7 @@ def _legacy_joint_cascade(epochs, lr, stages):
 
 
 _M2D_L1_SYMMETRIES = {"o3-l3": (True, True), "o3": (True, False), "so3": (False, False)}
-_L1_SYMMETRY_LABELS = {"o3-l3": "O(3) through rank 3", "o3": "O(3) through rank 2", "so3": "classic SO(3)"}
+_L1_SYMMETRY_LABELS = {"o3-l3": "E(3) through rank 3", "o3": "E(3) through rank 2", "so3": "classic SO(3)"}
 _SHARED_L1_CONTROLS = ("m2d_l1_symmetry", "m2d_continuous_chem")
 _M2D_PHYSICS_FIELDS = {*_SHARED_L1_CONTROLS, "m2d_oscillators"}
 _M2D_OSCILLATOR_OBSERVABLES = frozenset(("electronic", "relaxed", "rpa", "bse", "shg"))
@@ -83758,7 +83758,7 @@ _M2D_COMMON_FIELDS = (
 )
 _M2D_SETTINGS = {
     "m2d_l1_symmetry": ("L1 symmetry", "o3-l3", None, tuple(_M2D_L1_SYMMETRIES)),
-    "m2d_continuous_chem": ("Continuous chemical descriptors (O(3))", False, None, None),
+    "m2d_continuous_chem": ("Continuous chemical descriptors (E(3))", False, None, None),
     "m2d_oscillators": ("Response oscillators", "24", _int_rule(2), None),
     "m2d_base_partition": ("L1 training data", "auto", None, ("auto", "sheet", "foundation")),
     "m2d_workers": ("DataLoader workers", "0", _int_rule(0), None),
@@ -83826,12 +83826,12 @@ for _key, (_title, _, _, _) in _M2D_EPOCH_FIELDS.items():
 
 
 PARAMETER_INFO["m2d_l1_symmetry"] = _p(
-    "L1 symmetry", "Choose O(3) with rank 3, O(3) through rank 2, or the original SO(3) core.",
-    "O(3) enforces reflection parity. The classic core averages inversion partners. L2 keeps rank 3 for SHG.",
+    "L1 symmetry", "Choose the E(3) core through rank 2 or 3, or the legacy SO(3) core.",
+    "The E(3) core preserves reflection parity. The SHG readout can form rank-three tensors from bonds.",
     "For an existing checkpoint, use its stored L1 architecture.",
 )
 PARAMETER_INFO["m2d_continuous_chem"] = _p(
-    "Continuous chemical descriptors", "Replace the O(3) element embedding with periodic-table descriptors.",
+    "Continuous chemical descriptors", "Replace the E(3) element embedding with periodic-table descriptors.",
     "The atom offset table and label coverage still follow the dataset's element vocabulary.",
     "Use the checkpoint's setting when transferring weights.",
 )
@@ -84293,7 +84293,7 @@ class Mixed2DGraphDataset(HDF5AtomicDataDataset):
 
     @staticmethod
     def _attach_unified(graph, key, value, mask=None):
-        """Attach a Stage B field with the PyG graph-level leading axis."""
+        """Attach an optical field with the PyG graph-level leading axis."""
         if mask is not None:
             value, mask = _clean_masked_label(value, mask)
         tensor = torch.as_tensor(np.asarray(value), dtype=torch.get_default_dtype())
@@ -84419,7 +84419,7 @@ class Mixed2DGraphDataset(HDF5AtomicDataDataset):
 
     def _attach_stage_b(self, graph, row, electronic, optical, bse_target, shg_target,
                         dielectric=None, exciton=None):
-        """Emit the Stage B unified optical contract in addition to legacy names."""
+        """Emit the shared optical fields in addition to legacy names."""
         archive = self.archive
         rpa_values, rpa_mask = self._diagonal_full(optical[0], optical[1])
         # This archive labels the interband response; the convention is independent of periodic rank.
@@ -84742,9 +84742,9 @@ def _label_balanced_epoch_order(indices, codes, batch_size, rng):
 
 
 # ---------------------------------------------------------------------------
-# Stage C1 compatibility layer: the legacy 2D entry points now forward to the
-# unified MixedGranularityE3GNN pipeline. The independent 2D model, its MLX
-# layer, optics and training loop were retired.
+# Compatibility entry points for training and evaluating sheet models.
+# Convert the original command-line options to the shared configuration
+# before dispatching to the MixedGranularityE3GNN training pipeline.
 # ---------------------------------------------------------------------------
 _NATIVE_TO_UNIFIED_WEIGHTS = {
     "energy": "w_energy",
@@ -84818,7 +84818,7 @@ def _legacy_namespace_to_train_config(args, *, log=None):
                      if name in _NATIVE_RETIRED_WEIGHTS and value > 0.0)
     if retired:
         write_log(
-            "The unified Stage B kernel has no independent head for "
+            "The optical kernel has no independent head for "
             + ", ".join(retired)
             + "; those legacy weights are not forwarded."
         )
@@ -84898,7 +84898,7 @@ def _legacy_namespace_to_train_config(args, *, log=None):
 def train_mixed_2d(args, *, progress=None, stop=None, log=None, data_cache=None):
     """Deprecated shim: forward a legacy mixed-2D namespace to train_dual_layer."""
     warnings.warn(
-        "train-2d / train_mixed_2d are deprecated in Stage C1; forwarding to "
+        "train-2d / train_mixed_2d are deprecated. Forwarding to "
         "the unified MixedGranularityE3GNN training pipeline.",
         DeprecationWarning, stacklevel=2,
     )
@@ -84940,7 +84940,7 @@ def _kai2_training_scheduler(optimizer, schedule, epochs, *, eta_min=0.):
 def evaluate_mixed_2d(args):
     """Deprecated shim: evaluate a unified checkpoint on the mixed-2D archive."""
     warnings.warn(
-        "evaluate-2d / evaluate_mixed_2d are deprecated in Stage C1; forwarding "
+        "evaluate-2d / evaluate_mixed_2d are deprecated. Forwarding "
         "to the unified evaluate_checkpoint path.",
         DeprecationWarning, stacklevel=2,
     )
@@ -85499,9 +85499,9 @@ def _m2d_add_cli(subparsers):
     train.add_argument("--interactions", type=int)
     train.add_argument("--oscillators", "--optics-poles", type=int)
     train.add_argument("--l1-symmetry", choices=tuple(_M2D_L1_SYMMETRIES),
-                       help="L1 symmetry core (default: o3-l3); response retains O(3) rank 3")
+                       help="E(3) backbone through rank 3 (o3-l3, default) or rank 2 (o3), or legacy so3")
     train.add_argument("--continuous-chem", action=argparse.BooleanOptionalAction, default=None,
-                       help="Use periodic-table descriptors in O(3) backbones")
+                       help="Use periodic-table descriptors in E(3) backbones")
     train.add_argument("--radial-basis", type=int)
     train.add_argument("--chem-max-z", type=int, help="Largest element in the continuous chemical descriptor table")
     train.add_argument("--rbf-type", choices=("gaussian", "trainable_gaussian", "bessel"))
@@ -85515,7 +85515,7 @@ def _m2d_add_cli(subparsers):
     train.add_argument("--epochs", type=int, default=25)
     train.add_argument("--lr", type=float, default=1e-3)
     train.add_argument("--workers", type=int, default=0)
-    train.add_argument("--topology-cache", help="Optional existing Kai-2 canonical topology cache")
+    train.add_argument("--topology-cache", help="Optional topology cache for the canonical archive")
     train.add_argument("--weight", action="append", default=[], metavar="TASK=VALUE",
                        help="Override a loss weight; supported tasks: " + ", ".join(_M2D_WEIGHTS))
     train.add_argument("--spectral-points", type=int, default=0, help="Use all frequencies unless subsampling is requested")
@@ -85652,7 +85652,7 @@ def _m2d_archive_report(path, companion=None):
             with h5py.File(source.response, "r") as handle:
                 r = handle["responses"] if source.integrated else handle
                 if r.attrs.get("schema_version") != "mixed-2d-response-v1":
-                    raise ValueError("The companion is not a Kai-2 response archive.")
+                    raise ValueError("Expected a mixed-2d-response-v1 companion archive.")
                 tables, baseline = {}, {}
                 ids = h["metadata/sample_id"].asstr()[:]
                 for task in _M2D_RESPONSE_TASKS:
@@ -85697,7 +85697,7 @@ def _m2d_archive_report(path, companion=None):
 
 
 # =========================================================================
-# Stage C2: dataset manifest, socket router and GUI configuration schema v6
+# Dataset manifest, socket router and GUI configuration schema v6
 #
 # DatasetManifest.inspect() is the single dataset probe for unified HDF5,
 # Mixed-2D archives and extXYZ. SocketRouter intersects one manifest with
@@ -86426,7 +86426,7 @@ NON_SOCKET_LOSS_FIELDS: Dict[str, Tuple[str, ...]] = {
     "w_waloss": ("wavefunction",),
     "w_coupling_consistency": (),
 }
-# Default weights of the Stage B/C2 supervision added to the unified loss
+# Default weights of the supplementary targets added to the unified loss
 # card. The values reuse the validated archive weights (_M2D_TARGETS) and the
 # dimensional-stress defaults; the legacy 3D weights keep their old defaults.
 SOCKET_LOSS_DEFAULTS: Dict[str, float] = {
@@ -86967,7 +86967,7 @@ def migrate_legacy_gui_config(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], 
 
 
 # ============================================================================
-# Stage C2: Shared GUI Controllers (GUI-independent)
+# Shared controllers for the graphical interfaces
 # ============================================================================
 
 @dataclass(frozen=True)
@@ -87744,7 +87744,7 @@ def _cli_train(args: argparse.Namespace) -> Dict[str, Any]:
     if args.no_graph_cache:
         payload["cache_neighbor_graphs"] = False
     config = train_config_from_dict(payload)
-    # Stage C1: mixed L1/L2 HDF5 archives are dispatched to the unified
+    # Mixed L1/L2 HDF5 archives are dispatched to the unified
     # Mixed2DGraphDataset adapter inside train_dual_layer.
     with _temporary_default_dtype(torch.get_default_dtype()):
         checkpoint, validation_score = train_dual_layer(config, print)
