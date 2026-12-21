@@ -909,6 +909,14 @@ def _component_observations(handle, name, count):
     return rows
 
 
+def _hdf5_observation_counts(handle, count):
+    """Count structures with at least one observed component per target."""
+    return {
+        name: int(_component_observations(handle, name, count).sum())
+        for name, column in handle["masks"].items() if isinstance(column, h5py.Dataset)
+    }
+
+
 def _hdf5_component_axes(handle):
     """Map storage names to observations once per canonical data source.
 
@@ -983,6 +991,13 @@ def _read_hdf5_electronic_labels(handle, index, props, weights, optical_grids, c
         curves,bits=(labels[name],masks[name]) if spectra is None else spectra[name]
         _merge_linear_metadata(props,_optical_observation_metadata(handle,index,channel,spectrum=curves))
         mask = bits[index]
+        weight = handle.get("weights/" + name)
+        if weight is not None:
+            weights[name] = float(weight[index])
+            if not math.isfinite(weights[name]) or weights[name] < 0:
+                raise ValueError(f"Invalid {name} weight at row {index}")
+            if not weights[name]:
+                mask = False
         value = curves[index] if np.any(mask) else np.zeros(curves.shape[1:],dtype=curves.dtype)
         props[name], props[name + "_mask"] = _clean_masked_label(value, mask)
         props[f"{channel}_energy"] = grid
@@ -1027,6 +1042,7 @@ def _read_hdf5_configuration_at(
             if observed or np.isfinite(value).all():
                 props[name] = value
                 weights[name] = float(observed)
+        _apply_hdf5_weights(weights, plan.label_weights, structure_index)
         _read_hdf5_electronic_labels(handle, structure_index, props, weights, plan.optical_grids,
                                      getattr(plan, "component_axes", None))
     for name, values in plan.metadata_values.items():
@@ -1040,7 +1056,7 @@ def _read_hdf5_configuration_at(
         property_weights=weights,
         cell=np.asarray(structures["cell"][structure_index], dtype=float),
         pbc=tuple(bool(value) for value in structures["pbc"][structure_index]),
-        config_type="Default",
+        config_type=props.get("config_type") or props.get("configuration_type") or "Default",
         head=str(props.get("method_id", "Default")),
     )
 
@@ -1135,6 +1151,9 @@ def _read_hdf5_configurations_at(
                 if observed[unique_position] or np.isfinite(value).all():
                     properties[unique_position][name] = value
                     weights[unique_position][name] = float(observed[unique_position])
+        if plan.label_weights:
+            for i, index in enumerate(unique):
+                _apply_hdf5_weights(weights[i], plan.label_weights, index)
         component_names = getattr(plan, "component_axes", None)
         if component_names is None:
             component_names = _hdf5_component_axes(handle)
@@ -1154,7 +1173,8 @@ def _read_hdf5_configurations_at(
             property_weights=weights[position],
             cell=cells[position],
             pbc=tuple(bool(value) for value in pbc_values[position]),
-            config_type="Default",
+            config_type=(properties[position].get("config_type")
+                         or properties[position].get("configuration_type") or "Default"),
             head=str(properties[position].get("method_id", "Default")),
         )
         for position in range(unique.size)

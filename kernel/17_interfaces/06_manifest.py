@@ -169,7 +169,7 @@ class DatasetManifest:
     def _inspect_unified_hdf5(cls, path: str) -> "DatasetManifest":
         manifest = cls(source_kind="unified_hdf5", paths=(str(Path(path).expanduser().resolve()),))
         with h5py.File(path, "r") as handle:
-            ptr = np.asarray(handle["structures/atom_ptr"], dtype=np.int64)
+            ptr = _hdf5_structure_index(handle)
             size = int(len(ptr) - 1)
             manifest.structure_count = size
             numbers = handle["structures/atomic_numbers"]
@@ -177,13 +177,8 @@ class DatasetManifest:
             for start in range(0, len(numbers), 1_000_000):
                 species.update(int(z) for z in np.unique(numbers[start:start + 1_000_000]))
             manifest.elements = tuple(sorted(species))
-            if "structures/pbc" in handle:
-                pbc = np.asarray(handle["structures/pbc"], dtype=bool).reshape(-1, 3)
-                cells = (np.asarray(handle["structures/cell"], dtype=float).reshape(-1, 3, 3)
-                         if "structures/cell" in handle else np.zeros((size, 3, 3)))
-            else:
-                pbc = np.zeros((size, 3), dtype=bool)
-                cells = np.zeros((size, 3, 3))
+            pbc = np.asarray(handle["structures/pbc"], dtype=bool)
+            cells = np.asarray(handle["structures/cell"], dtype=float)
             ranks = pbc.sum(axis=1)
             manifest.domain_counts = {rank: int(np.count_nonzero(ranks == rank)) for rank in (0, 1, 2, 3)}
             manifest.zero_vacuum_sheet_count = int(np.count_nonzero(_zero_vacuum_sheet_mask(cells, pbc)))
@@ -231,7 +226,7 @@ class DatasetManifest:
     def _structure_mask(handle: Any, storage: str, ptr: np.ndarray) -> np.ndarray:
         """Per-structure availability of one label from its mask or array."""
         size = int(len(ptr) - 1)
-        if storage in _COMPONENT_GRAPH_LABELS:
+        if storage in _COMPONENT_GRAPH_LABELS or f"weights/{storage}" in handle:
             return _component_observations(handle, storage, size)
         if "masks" in handle and storage in handle["masks"]:
             ds = handle["masks"][storage]

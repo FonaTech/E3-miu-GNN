@@ -12,9 +12,9 @@ The ranges refer to `E3_miu_GNN.py`. Each symbol links to its definition in the 
 | [`02_runtime.py`](02_runtime.py) | 374–966 | Device selection, units, runtime settings and utilities |
 | [`03_structures.py`](03_structures.py) | 967–1368 | Dataset keys, extended XYZ frames and labels |
 | [`04_graphs.py`](04_graphs.py) | 1369–2207 | Atomic configurations, neighbour lists and graph construction |
-| [`05_schema.py`](05_schema.py) | 2208–2676 | Structure and atom labels, physical units and split identifiers |
-| [`06_hdf5.py`](06_hdf5.py) | 2677–3378 | HDF5 iteration, streaming plans and subset selection |
-| [`07_quantum_records.py`](07_quantum_records.py) | 3379–4540 | Orbital, spectral and electron–phonon reference records |
+| [`05_schema.py`](05_schema.py) | 2208–2749 | Structure and atom labels, physical units and split identifiers |
+| [`06_hdf5.py`](06_hdf5.py) | 2750–3439 | HDF5 iteration, streaming plans and subset selection |
+| [`07_quantum_records.py`](07_quantum_records.py) | 3440–4621 | Orbital, spectral and electron–phonon reference records |
 
 ## Imports, numerical context and optional dependencies
 
@@ -121,6 +121,9 @@ The ranges refer to `E3_miu_GNN.py`. Each symbol links to its definition in the 
 | [`stable_split`](05_schema.py#L371) | 2578 |
 | [`_load_dataset_preparation_module`](05_schema.py#L434) | 2641 |
 | [`__getattr__`](05_schema.py#L461) | 2668 |
+| [`_hdf5_structure_index`](05_schema.py#L478) | 2685 |
+| [`_hdf5_label_weights`](05_schema.py#L524) | 2731 |
+| [`_apply_hdf5_weights`](05_schema.py#L539) | 2746 |
 
 </details>
 
@@ -131,28 +134,28 @@ The ranges refer to `E3_miu_GNN.py`. Each symbol links to its definition in the 
 
 | Function, class or method | Original line |
 | --- | ---: |
-| [`iter_hdf5_configurations`](06_hdf5.py#L3) | 2679 |
-| [`load_hdf5_configurations`](06_hdf5.py#L136) | 2812 |
-| [`_stat_identity`](06_hdf5.py#L156) | 2832 |
-| [`_source_identity`](06_hdf5.py#L160) | 2836 |
-| [`_source_key`](06_hdf5.py#L164) | 2840 |
-| [`_stream_key`](06_hdf5.py#L169) | 2845 |
-| [`_frame_key`](06_hdf5.py#L173) | 2849 |
-| [`_graph_key`](06_hdf5.py#L180) | 2856 |
-| [`_compact_unsigned_dtype_for_upper_bound`](06_hdf5.py#L191) | 2867 |
-| [`_encode_bitwise_shift_dictionary`](06_hdf5.py#L205) | 2881 |
-| [`HDF5StreamPlan`](06_hdf5.py#L236) | 2912 |
-| [`HDF5StreamPlan.selected_indices`](06_hdf5.py#L259) | 2935 |
-| [`_curriculum_role_matches`](06_hdf5.py#L267) | 2943 |
-| [`_filter_hdf5_stream_plan_for_mode`](06_hdf5.py#L288) | 2964 |
-| [`_group_stratified_hdf5_sample_indices`](06_hdf5.py#L368) | 3044 |
-| [`_gap_classes_numpy`](06_hdf5.py#L411) | 3087 |
-| [`_shared_gap_axis`](06_hdf5.py#L421) | 3097 |
-| [`_count_gap_axes`](06_hdf5.py#L431) | 3107 |
-| [`_training_gap_counts`](06_hdf5.py#L439) | 3115 |
-| [`_hdf5_optical_grids`](06_hdf5.py#L453) | 3129 |
-| [`prepare_hdf5_stream_plan`](06_hdf5.py#L477) | 3153 |
-| [`_hdf5_elements_for_indices`](06_hdf5.py#L673) | 3349 |
+| [`iter_hdf5_configurations`](06_hdf5.py#L3) | 2752 |
+| [`load_hdf5_configurations`](06_hdf5.py#L127) | 2876 |
+| [`_stat_identity`](06_hdf5.py#L147) | 2896 |
+| [`_source_identity`](06_hdf5.py#L151) | 2900 |
+| [`_source_key`](06_hdf5.py#L155) | 2904 |
+| [`_stream_key`](06_hdf5.py#L160) | 2909 |
+| [`_frame_key`](06_hdf5.py#L164) | 2913 |
+| [`_graph_key`](06_hdf5.py#L171) | 2920 |
+| [`_compact_unsigned_dtype_for_upper_bound`](06_hdf5.py#L182) | 2931 |
+| [`_encode_bitwise_shift_dictionary`](06_hdf5.py#L196) | 2945 |
+| [`HDF5StreamPlan`](06_hdf5.py#L227) | 2976 |
+| [`HDF5StreamPlan.selected_indices`](06_hdf5.py#L251) | 3000 |
+| [`_curriculum_role_matches`](06_hdf5.py#L259) | 3008 |
+| [`_filter_hdf5_stream_plan_for_mode`](06_hdf5.py#L280) | 3029 |
+| [`_group_stratified_hdf5_sample_indices`](06_hdf5.py#L360) | 3109 |
+| [`_gap_classes_numpy`](06_hdf5.py#L403) | 3152 |
+| [`_shared_gap_axis`](06_hdf5.py#L413) | 3162 |
+| [`_count_gap_axes`](06_hdf5.py#L423) | 3172 |
+| [`_training_gap_counts`](06_hdf5.py#L431) | 3180 |
+| [`_hdf5_optical_grids`](06_hdf5.py#L445) | 3194 |
+| [`prepare_hdf5_stream_plan`](06_hdf5.py#L469) | 3218 |
+| [`_hdf5_elements_for_indices`](06_hdf5.py#L661) | 3410 |
 
 </details>
 
@@ -163,32 +166,33 @@ The ranges refer to `E3_miu_GNN.py`. Each symbol links to its definition in the 
 
 | Function, class or method | Original line |
 | --- | ---: |
-| [`_QuantumRecord`](07_quantum_records.py#L35) | 3413 |
-| [`_QuantumRecord.epc`](07_quantum_records.py#L55) | 3433 |
-| [`_quantum_groups`](07_quantum_records.py#L59) | 3437 |
-| [`_quantum_field`](07_quantum_records.py#L69) | 3447 |
-| [`_quantum_layout`](07_quantum_records.py#L127) | 3505 |
-| [`_quantum_selection`](07_quantum_records.py#L144) | 3522 |
-| [`_quantum_support`](07_quantum_records.py#L156) | 3534 |
-| [`_quantum_csr_index`](07_quantum_records.py#L191) | 3569 |
-| [`_band_occupation_count`](07_quantum_records.py#L212) | 3590 |
-| [`_quantum_axis_indices`](07_quantum_records.py#L222) | 3600 |
-| [`_local_orbital_order`](07_quantum_records.py#L232) | 3610 |
-| [`_quantum_frame`](07_quantum_records.py#L237) | 3615 |
-| [`_align_quantum_reference`](07_quantum_records.py#L397) | 3775 |
-| [`_short_dynamical_reference`](07_quantum_records.py#L488) | 3866 |
-| [`_electronic_optical_inputs`](07_quantum_records.py#L536) | 3914 |
-| [`_optical_observation_metadata`](07_quantum_records.py#L562) | 3940 |
-| [`_merge_linear_metadata`](07_quantum_records.py#L607) | 3985 |
-| [`_read_quantum_record`](07_quantum_records.py#L614) | 3992 |
-| [`_quantum_records`](07_quantum_records.py#L857) | 4235 |
-| [`_quantum_requested`](07_quantum_records.py#L862) | 4240 |
-| [`_quantum_sockets`](07_quantum_records.py#L873) | 4251 |
-| [`_observed_rows`](07_quantum_records.py#L880) | 4258 |
-| [`_component_observations`](07_quantum_records.py#L895) | 4273 |
-| [`_hdf5_component_axes`](07_quantum_records.py#L912) | 4290 |
-| [`_read_hdf5_electronic_labels`](07_quantum_records.py#L940) | 4318 |
-| [`_read_hdf5_configuration_at`](07_quantum_records.py#L991) | 4369 |
-| [`_read_hdf5_configurations_at`](07_quantum_records.py#L1048) | 4426 |
+| [`_QuantumRecord`](07_quantum_records.py#L35) | 3474 |
+| [`_QuantumRecord.epc`](07_quantum_records.py#L55) | 3494 |
+| [`_quantum_groups`](07_quantum_records.py#L59) | 3498 |
+| [`_quantum_field`](07_quantum_records.py#L69) | 3508 |
+| [`_quantum_layout`](07_quantum_records.py#L127) | 3566 |
+| [`_quantum_selection`](07_quantum_records.py#L144) | 3583 |
+| [`_quantum_support`](07_quantum_records.py#L156) | 3595 |
+| [`_quantum_csr_index`](07_quantum_records.py#L191) | 3630 |
+| [`_band_occupation_count`](07_quantum_records.py#L212) | 3651 |
+| [`_quantum_axis_indices`](07_quantum_records.py#L222) | 3661 |
+| [`_local_orbital_order`](07_quantum_records.py#L232) | 3671 |
+| [`_quantum_frame`](07_quantum_records.py#L237) | 3676 |
+| [`_align_quantum_reference`](07_quantum_records.py#L397) | 3836 |
+| [`_short_dynamical_reference`](07_quantum_records.py#L488) | 3927 |
+| [`_electronic_optical_inputs`](07_quantum_records.py#L536) | 3975 |
+| [`_optical_observation_metadata`](07_quantum_records.py#L562) | 4001 |
+| [`_merge_linear_metadata`](07_quantum_records.py#L607) | 4046 |
+| [`_read_quantum_record`](07_quantum_records.py#L614) | 4053 |
+| [`_quantum_records`](07_quantum_records.py#L857) | 4296 |
+| [`_quantum_requested`](07_quantum_records.py#L862) | 4301 |
+| [`_quantum_sockets`](07_quantum_records.py#L873) | 4312 |
+| [`_observed_rows`](07_quantum_records.py#L880) | 4319 |
+| [`_component_observations`](07_quantum_records.py#L895) | 4334 |
+| [`_hdf5_observation_counts`](07_quantum_records.py#L912) | 4351 |
+| [`_hdf5_component_axes`](07_quantum_records.py#L920) | 4359 |
+| [`_read_hdf5_electronic_labels`](07_quantum_records.py#L948) | 4387 |
+| [`_read_hdf5_configuration_at`](07_quantum_records.py#L1006) | 4445 |
+| [`_read_hdf5_configurations_at`](07_quantum_records.py#L1064) | 4503 |
 
 </details>

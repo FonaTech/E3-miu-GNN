@@ -20,11 +20,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -192,16 +194,29 @@ def assign_stable_group_splits(
     *,
     train: int = 80,
     val: int = 10,
+    preserve_explicit: bool = False,
 ) -> Dict[str, Any]:
-    """Assign group-safe splits and guarantee that train covers every element."""
+    """Split physical groups, promoting only unassigned groups for element coverage."""
     groups: Dict[str, List[Configuration]] = {}
     group_elements: Dict[str, set] = {}
     for index, cfg in enumerate(configurations):
         group_id = str(cfg.properties.get("group_id", f"structure-{index}"))
         groups.setdefault(group_id, []).append(cfg)
         group_elements.setdefault(group_id, set()).update(int(z) for z in cfg.atomic_numbers)
+    assigned: Dict[str, str] = {}
+    if preserve_explicit:
+        for group_id, family in groups.items():
+            for cfg in family:
+                value = str(cfg.properties.get("split") or "").strip().lower()
+                if not value:
+                    continue
+                if value not in ("train", "val", "test"):
+                    raise ValueError(f"Invalid split {value!r} for group {group_id!r}")
+                if assigned.setdefault(group_id, value) != value:
+                    raise ValueError(f"Conflicting splits for group {group_id!r}")
     assignments = {
-        group_id: stable_split(group_id, train=train, val=val) for group_id in groups
+        group_id: assigned.get(group_id) or stable_split(group_id, train=train, val=val)
+        for group_id in groups
     }
     all_elements = set().union(*group_elements.values()) if group_elements else set()
     train_elements = set().union(
@@ -210,7 +225,7 @@ def assign_stable_group_splits(
     promoted: List[str] = []
     for element in sorted(all_elements - train_elements):
         candidates = sorted(
-            (group for group in groups if element in group_elements[group]),
+            (group for group in groups if group not in assigned and element in group_elements[group]),
             key=lambda group: hashlib.sha256(f"coverage|{group}".encode("utf-8")).hexdigest(),
         )
         if not candidates:
@@ -227,7 +242,7 @@ def assign_stable_group_splits(
         for split_name in ("train", "val", "test")
     }
     return {
-        "strategy": "stable_group_hash_with_train_element_coverage",
+        "strategy": "explicit_groups_with_stable_fallback" if assigned else "stable_group_hash_with_train_element_coverage",
         "counts": counts,
         "promoted_groups": promoted,
         "train_elements": sorted(train_elements),
@@ -264,6 +279,391 @@ def download_with_sha256(
     return str(path)
 
 
+def _hdf5_metadata_row(cfg: Configuration, index: int) -> Dict[str, str]:
+    """Resolve inherited identifiers before projecting onto the runtime schema."""
+    props = cfg.properties
+
+    def text(name: str, default: str = "") -> str:
+        value = props.get(name)
+        if isinstance(value, bytes):
+            value = value.decode("utf-8")
+        return default if value is None or value == "" else str(value)
+
+    identifier = f"structure-{index}"
+    group = text("group_id", identifier)
+    parent = text("parent_id", group)
+    sample = text("sample_id", identifier)
+    method = text("method_id", "unknown")
+    defaults = {
+        "source": "unknown", "system_id": "unknown", "method_id": method,
+        "group_id": group, "parent_id": parent, "sample_id": sample,
+        "split": stable_split(group), "response_family_id": parent,
+        "perturbation_id": sample, "domain": "periodic" if any(cfg.pbc) else "molecular",
+        "energy_reference": "unknown", "provenance_id": "unknown",
+        "dataset_role": "unknown", "curriculum_role": "all",
+        "config_type": str(cfg.config_type or ""),
+        "stress_method_id": method, "stress_convention": "unknown",
+    }
+    row = {name: text(name, defaults.get(name, "")) for name in HDF5_METADATA_FIELDS}
+    row["split"] = row["split"].strip().lower()
+    if row["split"] not in ("train", "val", "test"):
+        raise ValueError(f"Invalid split {row['split']!r} for {sample}")
+    return row
+
+
+_HDF5_SPECTRA = {channel + "_spectrum": channel for channel in _core._SUPERVISED_SPECTRA}
+_HDF5_GRAPH_SHAPES = {**HDF5_STRUCTURE_LABELS, **_core._COMPONENT_GRAPH_LABELS}
+_HDF5_TARGETS = frozenset(itertools.chain(
+    _HDF5_GRAPH_SHAPES, HDF5_ATOM_LABELS, _core.HDF5_WAVEFUNCTION_LABELS, _HDF5_SPECTRA,
+))
+_HDF5_OPTICAL_DEFAULTS = {
+    "linear_retarded_eta_ev": 0., "rpa_interband_only": False,
+    "static_from_linear_spectrum": False, "shg_retarded_eta_ev": 0.,
+    "shg_observation_gain": 1., "bse_native_axis": False, "bse_resonant_eta_ev": -1.,
+}
+
+
+def _hdf5_optical_value(name, value):
+    """Apply the same observation conventions at export and graph construction."""
+    if isinstance(_HDF5_OPTICAL_DEFAULTS[name], bool):
+        if not isinstance(value, (str, bytes)) and value not in (0, 1):
+            raise ValueError(f"metadata/{name} must contain Boolean flags")
+        return _core._coerce_config_bool(value.decode() if isinstance(value, bytes) else value)
+    converter = {
+        "linear_retarded_eta_ev": _core._linear_eta,
+        "shg_retarded_eta_ev": _core._shg_pump_eta,
+        "shg_observation_gain": _core._observation_gain,
+        "bse_resonant_eta_ev": _core._bse_eta,
+    }
+    return converter[name](value)
+
+
+def _hdf5_export_row(cfg: Configuration, index: int) -> Configuration:
+    """Prepare a private row with independent physical inputs and supervision."""
+    context = f"HDF5 structure {index}"
+    numbers = np.asarray(cfg.atomic_numbers)
+    if (numbers.ndim != 1 or not numbers.size or numbers.dtype.kind not in "iuf"
+            or not np.isfinite(numbers).all() or (numbers != np.floor(numbers)).any()
+            or numbers.min() <= 0 or numbers.max() >= len(ASE_CHEMICAL_SYMBOLS)):
+        raise ValueError(f"{context}: invalid atomic numbers")
+    flags = np.asarray(cfg.pbc)
+    if flags.shape != (3,) or not np.isin(flags, [False, True]).all():
+        raise ValueError(f"{context}: pbc must contain three Boolean flags")
+    cell = cfg.cell
+    if cell is None:
+        if flags.any():
+            raise ValueError(f"{context}: periodic structures require a cell")
+        cell = np.eye(3) * 100.
+    props = dict(cfg.properties or {})
+    weights = dict(cfg.property_weights or {})
+    for alias in ("optical_gap", "egap"):
+        if "band_gap" not in props and alias in props:
+            props["band_gap"] = props[alias]
+            for suffix in ("_mask", "_weight"):
+                if alias + suffix in props:
+                    props["band_gap" + suffix] = props[alias + suffix]
+            if alias in weights:
+                weights["band_gap"] = weights[alias]
+    for name in sorted(props.keys() & _HDF5_TARGETS):
+        weight = float(weights.get(name, props.get(name + "_weight", 1.)))
+        if not math.isfinite(weight):
+            raise ValueError(f"{context}: nonfinite weight for {name}")
+        bit = np.asarray(props.get(name + "_mask", True))
+        if not np.isfinite(bit).all() or (bit < 0).any():
+            raise ValueError(f"{context}: invalid mask for {name}")
+        if not bit.size:
+            raise ValueError(f"{context}: empty mask for {name}")
+        if weight <= 0. or not np.any(bit > 0) or props[name] is None:
+            weights[name] = 0.
+            if (name not in _core._HDF5_PHYSICAL_INPUTS or props[name] is None
+                    or not np.isfinite(props[name]).any()):
+                props.pop(name)
+                continue
+        else:
+            weights[name] = weight
+        if name in _HDF5_SPECTRA:
+            channel = _HDF5_SPECTRA[name]
+            if channel == "bse":
+                _core._bse_reference(props.get("bse_resonant_reference"))
+            grid = np.atleast_1d(np.asarray(props.get(channel + "_energy"), dtype=float))
+            if (grid.ndim != 1 or not grid.size or not np.isfinite(grid).all()
+                    or grid[0] < 0 or (np.diff(grid) <= 0).any()):
+                raise ValueError(f"{context}: invalid photon grid for {name}")
+            props[channel + "_energy"] = grid
+            shape = (len(grid),) + ((3, 3, 3, 2) if channel == "shg" else (3, 3, 2))
+        elif name in _core.HDF5_WAVEFUNCTION_LABELS:
+            if bit.size != 1:
+                raise ValueError(f"{context}: {name} requires a single observation flag")
+            continue
+        elif name in HDF5_ATOM_LABELS:
+            shape = (len(numbers),) + HDF5_ATOM_LABELS[name]
+        else:
+            shape = _HDF5_GRAPH_SHAPES[name]
+        values = np.asarray(props[name], dtype=np.float64)
+        if values.shape != shape:
+            # Extended XYZ stores some tensors as a single flat vector.
+            if values.size != math.prod(shape) or (values.ndim > 1 and values.size != 1):
+                raise ValueError(f"{context}: {name} has shape {values.shape}, expected {shape}")
+            values = values.reshape(shape)
+        if name in _core._COMPONENT_GRAPH_LABELS or name in _HDF5_SPECTRA:
+            _, active = _core._clean_masked_label(np.ones(shape, dtype=bool), bit)
+            if not np.isfinite(values[active]).all():
+                raise ValueError(f"{context}: {name} has nonfinite observations")
+            props[name + "_mask"] = active
+            values = np.where(active, values, 0.)
+            if name in ("stiffness_sheet", "ionic_polarizability_reduced",
+                        "relaxed_polarizability_reduced"):
+                # A measured off-diagonal entry defines its symmetric partner.
+                # Only the measured entry retains its observation bit.
+                values = np.where(active, values, values.T)
+        elif bit.size != 1:
+            raise ValueError(f"{context}: {name} requires one observation flag per structure")
+        props[name] = float(values) if not shape else values
+
+    record = props.get("quantum_record")
+    if record is not None:
+        if (set(record.inputs) - {"band_edge_projection"} or record.targets or record.block_index
+                or any(getattr(record, key) is not None for key in vars(record)
+                       if key not in {"inputs", "targets", "block_index", "photon_axes"})):
+            raise ValueError(f"{context}: retain the electronic or EPC companion for quantum records")
+        if "band_edge_projection" in record.inputs:
+            props.setdefault("band_edge_projection", record.inputs["band_edge_projection"])
+    if "band_edge_projection" in props:
+        _core._site_population(props["band_edge_projection"], len(numbers))
+    sample = replace(cfg, properties=props, property_weights=weights, cell=cell)
+    _validate_configuration(sample, context=context)
+    return sample
+
+
+def _hdf5_column(group, name, count, shape=(), *, dtype=np.float64, fill=np.nan):
+    """Extend the leading axis, including empty rows before a label first appears."""
+    if name not in group:
+        return group.create_dataset(
+            name, shape=(count,) + shape, maxshape=(None,) + shape,
+            chunks=True, compression="gzip", dtype=dtype, fillvalue=fill,
+        )
+    dataset = group[name]
+    if dataset.shape[1:] != shape:
+        raise ValueError(f"{dataset.name} changed shape from {dataset.shape[1:]} to {shape}")
+    dataset.resize(count, axis=0)
+    return dataset
+
+
+def _hdf5_mask_column(masks, name, count, shape, partial):
+    """Use one bit per structure until individual tensor entries are observed."""
+    if name in masks:
+        current = masks[name]
+        if current.ndim > 1:
+            partial = True
+        elif partial:
+            del masks[name]
+            expanded = _hdf5_column(masks, name, count, shape, dtype=bool, fill=False)
+            for start in range(0, len(current), 512):
+                bits = current[start:start + 512]
+                expanded[start:start + len(bits)] = bits.reshape((-1,) + (1,) * len(shape))
+            return expanded
+    return _hdf5_column(masks, name, count, shape if partial else (), dtype=bool, fill=False)
+
+
+def _hdf5_sheet_axes(cfg):
+    """Orthonormal Cartesian rows for the measured in-plane Mandel components."""
+    props = cfg.properties
+    if "stiffness_sheet" not in props:
+        return np.zeros((2, 3))
+    frame = props.get("stiffness_sheet_frame")
+    cell = np.asarray(cfg.cell, dtype=float)
+    _, valid = _core._stiffness_sheet_to_model_frame(
+        props["stiffness_sheet"], cell, cfg.pbc, frame=frame,
+    )
+    if not valid:
+        raise ValueError("stiffness_sheet requires two independent periodic vectors")
+    if isinstance(frame, bytes):
+        frame = frame.decode()
+    if frame is not None and not isinstance(frame, str):
+        return np.asarray(frame, dtype=float).reshape(2, 3)
+    first, second = cell[np.asarray(cfg.pbc, dtype=bool)]
+    normal = np.cross(first, second)
+    normal /= np.linalg.norm(normal)
+    if (frame is None and abs(normal[2]) >= 1. - 1.e-8) or (
+        isinstance(frame, str) and frame.strip().lower() in ("xy", "cartesian_xy")
+    ):
+        return np.eye(3)[:2]
+    u = first / np.linalg.norm(first)
+    return np.stack((u, np.cross(normal, u)))
+
+
+def _write_hdf5_inputs(handle, batch, present, offsets, start, atom_start):
+    """Append optional frame conventions and atom-resolved electronic inputs."""
+    metadata = handle["metadata"]
+    end, atom_end = start + len(batch), atom_start + int(offsets[-1])
+    for name, default in _HDF5_OPTICAL_DEFAULTS.items():
+        if name in metadata or name in present:
+            values = [_hdf5_optical_value(name, cfg.properties.get(name, default)) for cfg in batch]
+            _hdf5_column(metadata, name, end, dtype=type(default), fill=default)[start:] = values
+    if "stiffness_sheet_frame" in metadata or "stiffness_sheet" in present:
+        _hdf5_column(metadata, "stiffness_sheet_frame", end, (2, 3))[start:] = [
+            _hdf5_sheet_axes(cfg) for cfg in batch
+        ]
+    if "band_edge_projection" in present or "electronic/band_edge_projection" in handle:
+        group = handle.require_group("electronic")
+        population = np.zeros(int(offsets[-1]))
+        bits = np.zeros(len(batch), dtype=bool)
+        for i in present["band_edge_projection"]:
+            values = batch[i].properties["band_edge_projection"]
+            population[offsets[i]:offsets[i+1]] = np.asarray(values).reshape(-1)
+            bits[i] = True
+        _hdf5_column(group, "band_edge_projection", atom_end, fill=0.)[atom_start:] = population
+        _hdf5_column(group, "band_edge_projection_mask", end, dtype=bool, fill=False)[start:] = bits
+
+
+def _write_hdf5_labels(handle, batch, present, offsets, start, atom_start, shapes, counts):
+    """Write ragged atom values and dense observations with their support masks."""
+    labels, masks = handle["labels"], handle["masks"]
+    end, atom_end = start + len(batch), atom_start + int(offsets[-1])
+    if "wavefunction_dim" in present or any(name in present for name in _core.HDF5_WAVEFUNCTION_LABELS):
+        dimension = _core._wavefunction_dimension_from_configurations(batch)
+        if dimension:
+            for name in _core.HDF5_WAVEFUNCTION_LABELS:
+                if shapes.setdefault(name, (dimension, dimension)) != (dimension, dimension):
+                    raise ValueError("Orbital subspace dimension changed between batches")
+    for name in sorted(_HDF5_TARGETS.intersection(present).difference(shapes)):
+        shapes[name] = np.shape(batch[present[name][0]].properties[name])
+    for name, channel in _HDF5_SPECTRA.items():
+        if name not in present:
+            continue
+        key = channel + "_energy"
+        grids = handle.require_group("grids")
+        if key not in grids:
+            grids.create_dataset(key, data=batch[present[name][0]].properties[key])
+        grid = grids[key][:]
+        for i in present[name]:
+            if not np.array_equal(batch[i].properties[key], grid):
+                raise ValueError(f"{name} requires a common photon grid, row {start + i}")
+
+    for name, shape in shapes.items():
+        atom = name in HDF5_ATOM_LABELS
+        first, last = (atom_start, atom_end) if atom else (start, end)
+        data = _hdf5_column(labels, name, last, shape)
+        indices = present.get(name, ())
+        component = name in _core._COMPONENT_GRAPH_LABELS or name in _HDF5_SPECTRA
+        partial = component and bool(shape) and any(
+            not np.all(batch[i].properties.get(name + "_mask", True)) for i in indices
+        )
+        mask = _hdf5_mask_column(masks, name, end, shape, partial)
+        weighted = any(batch[i].property_weights[name] not in (0., 1.) for i in indices)
+        weight_ds = None
+        if weighted or f"weights/{name}" in handle:
+            weight_ds = _hdf5_column(handle.require_group("weights"), name, end, fill=1.)
+        if not indices:
+            continue
+        values = np.full((last - first,) + shape, np.nan, dtype=np.float64)
+        bits = np.zeros((len(batch),) + mask.shape[1:], dtype=bool)
+        weights = np.zeros(len(batch), dtype=float)
+        for i in indices:
+            cfg = batch[i]
+            value = cfg.properties[name]
+            target = slice(offsets[i], offsets[i+1]) if atom else i
+            if np.shape(value) != values[target].shape:
+                raise ValueError(f"{name} changed shape at structure {start + i}")
+            values[target] = value
+            weights[i] = cfg.property_weights[name]
+            if weights[i] > 0:
+                bits[i] = cfg.properties.get(name + "_mask", True) if mask.ndim > 1 else True
+                counts[name] += 1
+        data[first:last] = values
+        mask[start:end] = bits
+        if weight_ds is not None:
+            weight_ds[start:end] = weights
+
+
+def _write_hdf5_batches(handle, configurations, batch_size):
+    structures = handle.create_group("structures")
+    handle.create_group("labels")
+    handle.create_group("masks")
+    metadata = handle.create_group("metadata")
+    strings = {
+        name: metadata.create_dataset(
+            name, shape=(0,), maxshape=(None,), dtype=h5py.string_dtype(encoding="utf-8"),
+        ) for name in HDF5_METADATA_FIELDS
+    }
+    ptr = structures.create_dataset("atom_ptr", data=np.array([0], dtype=np.int64), maxshape=(None,))
+    shapes = {**HDF5_STRUCTURE_LABELS, **HDF5_ATOM_LABELS}
+    counts = collections.Counter(dict.fromkeys(shapes, 0))
+    splits, sources = collections.Counter(), collections.Counter()
+    elements = set()
+    iterator = iter(configurations)
+    start, atom_start = 0, 0
+    while True:
+        batch = [_hdf5_export_row(cfg, i)
+                 for i, cfg in enumerate(itertools.islice(iterator, batch_size), start)]
+        if not batch:
+            break
+        end = start + len(batch)
+        offsets = np.cumsum([0] + [len(cfg.atomic_numbers) for cfg in batch], dtype=np.int64)
+        atom_end = atom_start + int(offsets[-1])
+        ptr.resize(end + 1, axis=0)
+        ptr[start + 1:end + 1] = offsets[1:] + atom_start
+        numbers = np.concatenate([cfg.atomic_numbers for cfg in batch])
+        elements.update(int(z) for z in np.unique(numbers))
+        _hdf5_column(structures, "atomic_numbers", atom_end, dtype=np.int16, fill=0)[atom_start:] = numbers
+        _hdf5_column(structures, "positions", atom_end, (3,))[atom_start:] = np.concatenate(
+            [cfg.positions for cfg in batch]
+        )
+        _hdf5_column(structures, "cell", end, (3, 3))[start:] = [cfg.cell for cfg in batch]
+        _hdf5_column(structures, "pbc", end, (3,), dtype=bool, fill=False)[start:] = [
+            cfg.pbc for cfg in batch
+        ]
+
+        rows = [_hdf5_metadata_row(cfg, i) for i, cfg in enumerate(batch, start)]
+        splits.update(row["split"] for row in rows)
+        sources.update(row["source"] for row in rows)
+        for name, column in strings.items():
+            column.resize(end, axis=0)
+            column[start:] = [row[name] for row in rows]
+
+        present = collections.defaultdict(list)
+        for i, cfg in enumerate(batch):
+            for key in cfg.properties:
+                present[key].append(i)
+        _write_hdf5_inputs(handle, batch, present, offsets, start, atom_start)
+        _write_hdf5_labels(handle, batch, present, offsets, start, atom_start, shapes, counts)
+        start, atom_start = end, atom_end
+    if not start:
+        raise ValueError("Cannot export an empty HDF5 dataset")
+    return {
+        "structures": start, "atoms": atom_start, "elements": sorted(elements),
+        "labels": dict(counts), "splits": dict(splits), "sources": dict(sources),
+    }
+
+
+def _write_canonical_hdf5(configurations, path, metadata, overwrite, batch_size, *, summary):
+    if not HAS_H5PY:
+        raise RuntimeError("HDF5 support requires h5py")
+    output = Path(path).expanduser().resolve()
+    if output.exists() and not overwrite:
+        raise FileExistsError(f"Refusing to overwrite existing dataset: {output}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".e3mu-") as folder:
+        temporary = Path(folder) / output.name
+        with h5py.File(temporary, "x") as handle:
+            handle.attrs["schema_version"] = HDF5_SCHEMA_VERSION
+            handle.attrs["created_at"] = _now()
+            handle.attrs["units_json"] = json.dumps(HDF5_UNITS, sort_keys=True)
+            counts = _write_hdf5_batches(handle, configurations, batch_size)
+            payload = dict(metadata or {})
+            if summary:
+                payload["writer_summary"] = counts
+            handle.attrs["metadata_json"] = json.dumps(_checkpoint_safe(payload), sort_keys=True)
+            _core._hdf5_structure_index(handle)
+            _core._wavefunction_dimension_from_hdf5_labels(handle["labels"])
+            _core._hdf5_optical_grids(handle)
+        if overwrite:
+            temporary.replace(output)
+        else:
+            os.link(temporary, output)
+    return str(output)
+
+
 def write_hdf5_dataset(
     configurations: Sequence[Configuration],
     path: str,
@@ -271,107 +671,8 @@ def write_hdf5_dataset(
     metadata: Optional[Dict[str, Any]] = None,
     overwrite: bool = False,
 ) -> str:
-    if not HAS_H5PY:
-        raise RuntimeError("HDF5 support requires h5py")
-    output = Path(path).expanduser().resolve()
-    if output.exists() and not overwrite:
-        raise FileExistsError(f"Refusing to overwrite existing dataset: {output}")
-    if output.exists() and overwrite:
-        output.unlink()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    n_structures = len(configurations)
-    atom_ptr = np.zeros(n_structures + 1, dtype=np.int64)
-    for index, cfg in enumerate(configurations):
-        atom_ptr[index + 1] = atom_ptr[index] + int(len(cfg.atomic_numbers))
-    n_atoms = int(atom_ptr[-1])
-    atomic_numbers = np.empty((n_atoms,), dtype=np.int16)
-    positions = np.empty((n_atoms, 3), dtype=np.float64)
-    cells = np.empty((n_structures, 3, 3), dtype=np.float64)
-    pbc = np.empty((n_structures, 3), dtype=np.bool_)
-
-    structure_values = {
-        name: np.full((n_structures,) + shape, np.nan, dtype=np.float64)
-        for name, shape in HDF5_STRUCTURE_LABELS.items()
-    }
-    structure_masks = {name: np.zeros((n_structures,), dtype=np.bool_) for name in HDF5_STRUCTURE_LABELS}
-    atom_values = {
-        name: np.full((n_atoms,) + shape, np.nan, dtype=np.float64)
-        for name, shape in HDF5_ATOM_LABELS.items()
-    }
-    atom_masks = {name: np.zeros((n_structures,), dtype=np.bool_) for name in HDF5_ATOM_LABELS}
-    meta_fields = {name: [] for name in HDF5_METADATA_FIELDS}
-
-    for structure_index, cfg in enumerate(configurations):
-        start, end = int(atom_ptr[structure_index]), int(atom_ptr[structure_index + 1])
-        atomic_numbers[start:end] = np.asarray(cfg.atomic_numbers, dtype=np.int16)
-        positions[start:end] = np.asarray(cfg.positions, dtype=np.float64)
-        cells[structure_index] = np.asarray(
-            cfg.cell if cfg.cell is not None else np.eye(3) * 100.0, dtype=np.float64
-        ).reshape(3, 3)
-        pbc[structure_index] = np.asarray(cfg.pbc, dtype=np.bool_)
-        props = dict(cfg.properties or {})
-        for name, shape in HDF5_STRUCTURE_LABELS.items():
-            if name not in props:
-                continue
-            structure_values[name][structure_index] = np.asarray(props[name], dtype=np.float64).reshape(shape)
-            structure_masks[name][structure_index] = True
-        for name, shape in HDF5_ATOM_LABELS.items():
-            if name not in props:
-                continue
-            atom_values[name][start:end] = np.asarray(props[name], dtype=np.float64).reshape((end - start,) + shape)
-            atom_masks[name][structure_index] = True
-        group_id = str(props.get("group_id", f"structure-{structure_index}"))
-        meta_fields["source"].append(str(props.get("source", "unknown")))
-        meta_fields["method_id"].append(str(props.get("method_id", "unknown")))
-        meta_fields["system_id"].append(str(props.get("system_id", "unknown")))
-        meta_fields["group_id"].append(group_id)
-        meta_fields["split"].append(str(props.get("split", stable_split(group_id))))
-        meta_fields["sample_id"].append(str(props.get("sample_id", f"structure-{structure_index}")))
-        meta_fields["parent_id"].append(str(props.get("parent_id", group_id)))
-        meta_fields["domain"].append(
-            str(props.get("domain", "periodic" if any(bool(x) for x in cfg.pbc) else "molecular"))
-        )
-        meta_fields["energy_reference"].append(str(props.get("energy_reference", "unknown")))
-        meta_fields["provenance_id"].append(str(props.get("provenance_id", "unknown")))
-        meta_fields["dataset_role"].append(str(props.get("dataset_role", "unknown")))
-        meta_fields["curriculum_role"].append(str(props.get("curriculum_role", "all")))
-        meta_fields["response_family_id"].append(
-            str(props.get("response_family_id", props.get("parent_id", group_id)))
-        )
-        meta_fields["perturbation_id"].append(
-            str(props.get("perturbation_id", props.get("sample_id", f"structure-{structure_index}")))
-        )
-        meta_fields["stress_method_id"].append(
-            str(props.get("stress_method_id", props.get("method_id", "unknown")))
-        )
-        meta_fields["stress_convention"].append(
-            str(props.get("stress_convention", "unknown"))
-        )
-
-    with h5py.File(output, "w") as handle:
-        handle.attrs["schema_version"] = HDF5_SCHEMA_VERSION
-        handle.attrs["created_at"] = _now()
-        handle.attrs["units_json"] = json.dumps(HDF5_UNITS, sort_keys=True)
-        handle.attrs["metadata_json"] = json.dumps(_checkpoint_safe(metadata or {}), sort_keys=True)
-        structures = handle.create_group("structures")
-        structures.create_dataset("atom_ptr", data=atom_ptr, compression="gzip")
-        structures.create_dataset("atomic_numbers", data=atomic_numbers, compression="gzip")
-        structures.create_dataset("positions", data=positions, compression="gzip")
-        structures.create_dataset("cell", data=cells, compression="gzip")
-        structures.create_dataset("pbc", data=pbc, compression="gzip")
-        labels = handle.create_group("labels")
-        masks = handle.create_group("masks")
-        for name, values in structure_values.items():
-            labels.create_dataset(name, data=values, compression="gzip")
-            masks.create_dataset(name, data=structure_masks[name], compression="gzip")
-        for name, values in atom_values.items():
-            labels.create_dataset(name, data=values, compression="gzip")
-            masks.create_dataset(name, data=atom_masks[name], compression="gzip")
-        metadata_group = handle.create_group("metadata")
-        string_dtype = h5py.string_dtype(encoding="utf-8")
-        for name, values in meta_fields.items():
-            metadata_group.create_dataset(name, data=np.asarray(values, dtype=object), dtype=string_dtype)
-    return str(output)
+    """Export a sequence with its supplied file metadata."""
+    return _write_canonical_hdf5(configurations, path, metadata, overwrite, 256, summary=False)
 
 
 def write_hdf5_dataset_stream(
@@ -382,242 +683,10 @@ def write_hdf5_dataset_stream(
     overwrite: bool = False,
     chunk_structures: int = 256,
 ) -> str:
-    """Write canonical HDF5 in bounded batches instead of materializing a corpus."""
-    if not HAS_H5PY:
-        raise RuntimeError("HDF5 support requires h5py")
-    output = Path(path).expanduser().resolve()
-    if output.exists() and not overwrite:
-        raise FileExistsError(f"Refusing to overwrite existing dataset: {output}")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    temporary = output.with_name(output.name + ".building")
-    batch_size = max(1, int(chunk_structures))
-    structure_count = 0
-    atom_count = 0
-    elements: set = set()
-    split_counts: Dict[str, int] = {}
-    source_counts: Dict[str, int] = {}
-    label_counts = {
-        name: 0 for name in itertools.chain(HDF5_STRUCTURE_LABELS, HDF5_ATOM_LABELS)
-    }
-
-    with h5py.File(temporary, "w") as handle:
-        handle.attrs["schema_version"] = HDF5_SCHEMA_VERSION
-        handle.attrs["created_at"] = _now()
-        handle.attrs["units_json"] = json.dumps(HDF5_UNITS, sort_keys=True)
-        structures = handle.create_group("structures")
-        atom_ptr_ds = structures.create_dataset(
-            "atom_ptr", data=np.asarray([0], dtype=np.int64), maxshape=(None,), chunks=True
-        )
-        atomic_numbers_ds = structures.create_dataset(
-            "atomic_numbers", shape=(0,), maxshape=(None,), dtype=np.int16,
-            chunks=True, compression="gzip",
-        )
-        positions_ds = structures.create_dataset(
-            "positions", shape=(0, 3), maxshape=(None, 3), dtype=np.float64,
-            chunks=True, compression="gzip",
-        )
-        cell_ds = structures.create_dataset(
-            "cell", shape=(0, 3, 3), maxshape=(None, 3, 3), dtype=np.float64,
-            chunks=True, compression="gzip",
-        )
-        pbc_ds = structures.create_dataset(
-            "pbc", shape=(0, 3), maxshape=(None, 3), dtype=np.bool_,
-            chunks=True, compression="gzip",
-        )
-        labels = handle.create_group("labels")
-        masks = handle.create_group("masks")
-        structure_label_ds = {
-            name: labels.create_dataset(
-                name, shape=(0,) + shape, maxshape=(None,) + shape,
-                dtype=np.float64, chunks=True, compression="gzip", fillvalue=np.nan,
-            )
-            for name, shape in HDF5_STRUCTURE_LABELS.items()
-        }
-        atom_label_ds = {
-            name: labels.create_dataset(
-                name, shape=(0,) + shape, maxshape=(None,) + shape,
-                dtype=np.float64, chunks=True, compression="gzip", fillvalue=np.nan,
-            )
-            for name, shape in HDF5_ATOM_LABELS.items()
-        }
-        mask_ds = {
-            name: masks.create_dataset(
-                name, shape=(0,), maxshape=(None,), dtype=np.bool_,
-                chunks=True, compression="gzip", fillvalue=False,
-            )
-            for name in itertools.chain(HDF5_STRUCTURE_LABELS, HDF5_ATOM_LABELS)
-        }
-        metadata_group = handle.create_group("metadata")
-        string_dtype = h5py.string_dtype(encoding="utf-8")
-        metadata_ds = {
-            name: metadata_group.create_dataset(
-                name, shape=(0,), maxshape=(None,), dtype=string_dtype, chunks=True
-            )
-            for name in HDF5_METADATA_FIELDS
-        }
-
-        iterator = iter(configurations)
-        while True:
-            batch = list(itertools.islice(iterator, batch_size))
-            if not batch:
-                break
-            for offset, cfg in enumerate(batch):
-                _validate_configuration(cfg, context=f"HDF5 stream structure {structure_count + offset}")
-            active_structure_labels = {
-                name
-                for cfg in batch
-                for name in HDF5_STRUCTURE_LABELS
-                if name in (cfg.properties or {})
-                and float(cfg.property_weights.get(name, 1.0)) > 0.0
-            }
-            active_atom_labels = {
-                name
-                for cfg in batch
-                for name in HDF5_ATOM_LABELS
-                if name in (cfg.properties or {})
-                and float(cfg.property_weights.get(name, 1.0)) > 0.0
-            }
-            batch_structures = len(batch)
-            batch_atoms = sum(len(np.asarray(cfg.atomic_numbers).reshape(-1)) for cfg in batch)
-            structure_start, structure_end = structure_count, structure_count + batch_structures
-            atom_start, atom_end = atom_count, atom_count + batch_atoms
-
-            atom_ptr_ds.resize((structure_end + 1,))
-            atomic_numbers_ds.resize((atom_end,))
-            positions_ds.resize((atom_end, 3))
-            cell_ds.resize((structure_end, 3, 3))
-            pbc_ds.resize((structure_end, 3))
-            for name, shape in HDF5_STRUCTURE_LABELS.items():
-                structure_label_ds[name].resize((structure_end,) + shape)
-            for name, shape in HDF5_ATOM_LABELS.items():
-                atom_label_ds[name].resize((atom_end,) + shape)
-            for dataset in mask_ds.values():
-                dataset.resize((structure_end,))
-            for dataset in metadata_ds.values():
-                dataset.resize((structure_end,))
-
-            cursor = atom_start
-            pointer_values = np.empty((batch_structures,), dtype=np.int64)
-            batch_numbers = np.empty((batch_atoms,), dtype=np.int16)
-            batch_positions = np.empty((batch_atoms, 3), dtype=np.float64)
-            batch_cells = np.empty((batch_structures, 3, 3), dtype=np.float64)
-            batch_pbc = np.empty((batch_structures, 3), dtype=np.bool_)
-            batch_structure_values = {
-                name: np.full((batch_structures,) + shape, np.nan, dtype=np.float64)
-                for name, shape in HDF5_STRUCTURE_LABELS.items()
-                if name in active_structure_labels
-            }
-            batch_atom_values = {
-                name: np.full((batch_atoms,) + shape, np.nan, dtype=np.float64)
-                for name, shape in HDF5_ATOM_LABELS.items()
-                if name in active_atom_labels
-            }
-            batch_masks = {
-                name: np.zeros((batch_structures,), dtype=np.bool_)
-                for name in active_structure_labels | active_atom_labels
-            }
-            metadata_values = {name: [] for name in HDF5_METADATA_FIELDS}
-            for local_index, cfg in enumerate(batch):
-                numbers = np.asarray(cfg.atomic_numbers, dtype=np.int16).reshape(-1)
-                next_cursor = cursor + len(numbers)
-                local_atom_start = cursor - atom_start
-                local_atom_end = next_cursor - atom_start
-                batch_numbers[local_atom_start:local_atom_end] = numbers
-                batch_positions[local_atom_start:local_atom_end] = np.asarray(
-                    cfg.positions, dtype=np.float64
-                )
-                batch_cells[local_index] = np.asarray(cfg.cell, dtype=np.float64).reshape(3, 3)
-                batch_pbc[local_index] = np.asarray(cfg.pbc, dtype=np.bool_)
-                pointer_values[local_index] = next_cursor
-                elements.update(int(value) for value in numbers)
-                props = dict(cfg.properties or {})
-                for name, shape in HDF5_STRUCTURE_LABELS.items():
-                    if name not in props or float(cfg.property_weights.get(name, 1.0)) <= 0.0:
-                        continue
-                    batch_structure_values[name][local_index] = np.asarray(
-                        props[name], dtype=np.float64
-                    ).reshape(shape)
-                    batch_masks[name][local_index] = True
-                    label_counts[name] += 1
-                for name, shape in HDF5_ATOM_LABELS.items():
-                    if name not in props or float(cfg.property_weights.get(name, 1.0)) <= 0.0:
-                        continue
-                    batch_atom_values[name][local_atom_start:local_atom_end] = np.asarray(
-                        props[name], dtype=np.float64
-                    ).reshape((len(numbers),) + shape)
-                    batch_masks[name][local_index] = True
-                    label_counts[name] += 1
-                global_index = structure_start + local_index
-                group_id = str(props.get("group_id", f"structure-{global_index}"))
-                split_name = str(props.get("split", stable_split(group_id)))
-                source_name = str(props.get("source", "unknown"))
-                defaults = {
-                    "source": source_name,
-                    "method_id": str(props.get("method_id", "unknown")),
-                    "system_id": str(props.get("system_id", "unknown")),
-                    "group_id": group_id,
-                    "split": split_name,
-                    "sample_id": str(props.get("sample_id", f"structure-{global_index}")),
-                    "parent_id": str(props.get("parent_id", group_id)),
-                    "domain": str(
-                        props.get(
-                            "domain",
-                            "periodic" if any(bool(x) for x in cfg.pbc) else "molecular",
-                        )
-                    ),
-                    "energy_reference": str(props.get("energy_reference", "unknown")),
-                    "provenance_id": str(props.get("provenance_id", "unknown")),
-                    "dataset_role": str(props.get("dataset_role", "unknown")),
-                    "curriculum_role": str(props.get("curriculum_role", "all")),
-                    "response_family_id": str(
-                        props.get("response_family_id", props.get("parent_id", group_id))
-                    ),
-                    "perturbation_id": str(
-                        props.get(
-                            "perturbation_id",
-                            props.get("sample_id", f"structure-{global_index}"),
-                        )
-                    ),
-                    "stress_method_id": str(
-                        props.get("stress_method_id", props.get("method_id", "unknown"))
-                    ),
-                    "stress_convention": str(props.get("stress_convention", "unknown")),
-                }
-                for name in HDF5_METADATA_FIELDS:
-                    metadata_values[name].append(defaults[name])
-                split_counts[split_name] = split_counts.get(split_name, 0) + 1
-                source_counts[source_name] = source_counts.get(source_name, 0) + 1
-                cursor = next_cursor
-            atomic_numbers_ds[atom_start:atom_end] = batch_numbers
-            positions_ds[atom_start:atom_end] = batch_positions
-            cell_ds[structure_start:structure_end] = batch_cells
-            pbc_ds[structure_start:structure_end] = batch_pbc
-            atom_ptr_ds[structure_start + 1 : structure_end + 1] = pointer_values
-            for name, values in batch_structure_values.items():
-                structure_label_ds[name][structure_start:structure_end] = values
-            for name, values in batch_atom_values.items():
-                atom_label_ds[name][atom_start:atom_end] = values
-            for name, values in batch_masks.items():
-                mask_ds[name][structure_start:structure_end] = values
-            for name, values in metadata_values.items():
-                metadata_ds[name][structure_start:structure_end] = np.asarray(values, dtype=object)
-            structure_count = structure_end
-            atom_count = atom_end
-
-        metadata_payload = dict(metadata or {})
-        metadata_payload["writer_summary"] = {
-            "structures": structure_count,
-            "atoms": atom_count,
-            "elements": sorted(elements),
-            "labels": label_counts,
-            "splits": split_counts,
-            "sources": source_counts,
-        }
-        handle.attrs["metadata_json"] = json.dumps(
-            _checkpoint_safe(metadata_payload), sort_keys=True
-        )
-    temporary.replace(output)
-    return str(output)
+    """Write a single pass over a canonical dataset in bounded batches."""
+    return _write_canonical_hdf5(
+        configurations, path, metadata, overwrite, max(1, int(chunk_structures)), summary=True,
+    )
 
 
 def extxyz_to_hdf5(
@@ -627,6 +696,7 @@ def extxyz_to_hdf5(
     keys: Optional[DatasetKeys] = None,
     overwrite: bool = False,
     max_frames: Optional[int] = None,
+    resplit: bool = False,
 ) -> str:
     configs, _fields = load_extxyz_configurations(
         input_path,
@@ -636,7 +706,7 @@ def extxyz_to_hdf5(
         require_field=False,
         max_frames=max_frames,
     )
-    split_diagnostics = assign_stable_group_splits(configs)
+    split_diagnostics = assign_stable_group_splits(configs, preserve_explicit=not resplit)
     return write_hdf5_dataset(
         configs,
         output_path,
@@ -3048,7 +3118,7 @@ def select_neo_stratified_hdf5_indices(
         groups = [str(value) for value in handle["metadata/group_id"].asstr()[:]]
         samples = [str(value) for value in handle["metadata/sample_id"].asstr()[:]]
         masks = {
-            name: np.asarray(handle[f"masks/{name}"], dtype=bool)
+            name: _core._component_observations(handle, name, len(groups))
             for labels in _NEO_TIER_LABEL_FAMILIES.values()
             for name in labels
             if f"masks/{name}" in handle
@@ -3697,6 +3767,8 @@ def audit_neo_tier_hierarchy(
     for name, raw_path in tiers:
         path = Path(raw_path).expanduser().resolve()
         validation = validate_neo_hdf5(str(path))
+        if not validation["valid"]:
+            raise ValueError(f"Invalid tier {name!r}: {validation['errors']}")
         with h5py.File(path, "r") as handle:
             sample_ids = [str(value) for value in handle["metadata/sample_id"].asstr()[:]]
             splits = [str(value) for value in handle["metadata/split"].asstr()[:]]
@@ -3814,10 +3886,15 @@ def _copy_configuration_with_label_policy(
 ) -> Configuration:
     props = dict(cfg.properties)
     weights = dict(cfg.property_weights)
-    for name in itertools.chain(HDF5_STRUCTURE_LABELS, HDF5_ATOM_LABELS):
+    for name in _HDF5_TARGETS:
         if name not in keep_labels:
-            props.pop(name, None)
-            weights.pop(name, None)
+            if name in _core._HDF5_PHYSICAL_INPUTS and name in props:
+                weights[name] = 0.
+            else:
+                props.pop(name, None)
+                weights.pop(name, None)
+            props.pop(name + "_mask", None)
+            props.pop(name + "_weight", None)
     original_group = str(props.get("group_id", "unknown"))
     original_sample = str(props.get("sample_id", "unknown"))
     # Canonical source shards already namespace their IDs. Preserving MPtrj IDs
@@ -3901,7 +3978,7 @@ def build_neo_mixed_dataset(
                 _validate_configuration(filtered, context=f"Neo mixed/{sample_id}")
                 report["structures_kept"] += 1
                 label_counts = report["label_counts"]
-                for name in itertools.chain(HDF5_STRUCTURE_LABELS, HDF5_ATOM_LABELS):
+                for name in sorted(_HDF5_TARGETS):
                     if name in filtered.properties and float(
                         filtered.property_weights.get(name, 1.0)
                     ) > 0.0:
@@ -3964,7 +4041,7 @@ def build_neo_smoke_dataset(
             useful = np.zeros((len(split_values),), dtype=bool)
             for label in keep_labels:
                 if label in masks:
-                    useful |= np.asarray(masks[label], dtype=bool)
+                    useful |= _core._component_observations(handle, label, len(split_values))
             indices = list(range(len(split_values)))
             indices.sort(
                 key=lambda index: hashlib.sha256(
@@ -4008,10 +4085,137 @@ def build_neo_smoke_dataset(
     return {"output": output, "validation": validation, "sources": source_report}
 
 
+def _hdf5_observations(handle, ptr):
+    """Check both sides of each mask and count structures on the observed axes."""
+    labels, masks = handle["labels"], handle["masks"]
+    count, total = len(ptr) - 1, int(ptr[-1])
+    shapes = {**_HDF5_GRAPH_SHAPES, **HDF5_ATOM_LABELS, "optical_gap": ()}
+    dimension = _core._wavefunction_dimension_from_hdf5_labels(labels)
+    if dimension:
+        shapes.update(dict.fromkeys(_core.HDF5_WAVEFUNCTION_LABELS, (dimension, dimension)))
+    grids = _core._hdf5_optical_grids(handle)
+    for channel, grid in grids.items():
+        tail = (3, 3, 3, 2) if channel == "shg" else (3, 3, 2)
+        shapes[channel + "_spectrum"] = (len(grid),) + tail
+    for name in masks:
+        if (name not in labels and name not in _core._QUANTUM_RANKS
+                and name not in ("electronic", "epc")):
+            raise ValueError(f"masks/{name} has no matching labels/{name}")
+    if "weights" in handle:
+        for name in handle["weights"]:
+            if name not in labels:
+                raise ValueError(f"weights/{name} has no matching labels/{name}")
+
+    support = {}
+    for name, data in labels.items():
+        if name.endswith(("_weight", "_mask")):
+            parent = name.rsplit("_", 1)[0]
+            if parent not in labels:
+                raise ValueError(f"labels/{name} has no matching labels/{parent}")
+            continue
+        if name == "rpa_interband_only":
+            if data.shape != (count,):
+                raise ValueError(f"labels/{name} must have one flag per structure")
+            continue
+        if name not in shapes and name not in _HDF5_SPECTRA:
+            if name in masks:
+                raise ValueError(f"Unknown canonical label labels/{name}")
+            continue
+        atom = name in HDF5_ATOM_LABELS
+        size = total if atom else count
+        if (not isinstance(data, h5py.Dataset) or data.dtype.kind not in "biuf" or not data.ndim
+                or data.shape[0] != size or (name in shapes and data.shape[1:] != shapes[name])):
+            raise ValueError(f"labels/{name} has the wrong shape or type for {size} rows")
+        component = name in _core._COMPONENT_GRAPH_LABELS
+        mask = masks.get(name)
+        weight = handle.get("weights/" + name)
+        if component:
+            if mask is None:
+                mask = labels.get(name + "_mask")
+            if weight is None:
+                weight = labels.get(name + "_weight")
+        if mask is None and not component and name not in _core._HDF5_PHYSICAL_INPUTS:
+            raise ValueError(f"labels/{name} has no matching masks/{name}")
+        if mask is not None:
+            if (not isinstance(mask, h5py.Dataset) or mask.dtype.kind not in "biuf"
+                    or not mask.ndim or len(mask) != count):
+                raise ValueError(f"masks/{name} must contain one row per structure")
+            if mask.ndim > 1:
+                if not component and name not in _HDF5_SPECTRA:
+                    raise ValueError(f"masks/{name} must have shape ({count},)")
+                try:
+                    _core._clean_masked_label(np.ones(data.shape[1:], bool), mask[0])
+                except ValueError as error:
+                    raise ValueError(f"masks/{name} is incompatible with labels/{name}") from error
+        observed = np.zeros(count, dtype=bool)
+        if weight is not None:
+            if not isinstance(weight, h5py.Dataset) or weight.shape != (count,):
+                raise ValueError(f"weights/{name} must contain one scalar per structure")
+            weight = np.asarray(weight, dtype=float)
+            if not np.isfinite(weight).all() or (weight < 0).any():
+                raise ValueError(f"weights/{name} must be finite and nonnegative")
+
+        width = max(1, math.prod(data.shape[1:]) * data.dtype.itemsize)
+        step = min(8192, max(1, (8 << 20) // width))
+        for start in range(0, count, step):
+            end = min(count, start + step)
+            if mask is None:
+                bits = np.full(end - start, component)
+            else:
+                bits = mask[start:end]
+                if not np.isfinite(bits).all() or (bits < 0).any():
+                    raise ValueError(f"masks/{name} contains nonfinite or negative entries")
+                bits = bits > 0
+            active = bits.reshape(end - start, -1).any(axis=1)
+            if weight is not None:
+                active &= weight[start:end] > 0
+            observed[start:end] = active
+            if not active.any():
+                continue
+            if atom:
+                values = data[ptr[start]:ptr[end]]
+                selected = values[np.repeat(active, np.diff(ptr[start:end+1]))]
+            elif bits.ndim == 1:
+                selected = data[start:end][active]
+            else:
+                values = data[start:end]
+                for i in np.flatnonzero(active):
+                    _, present = _core._clean_masked_label(
+                        np.ones(data.shape[1:], dtype=bool), bits[i]
+                    )
+                    if not np.isfinite(values[i][present]).all():
+                        raise ValueError(f"labels/{name} contains nonfinite observations at row {start + i}")
+                continue
+            if not np.isfinite(selected).all():
+                raise ValueError(f"labels/{name} contains nonfinite values under its mask")
+        support[name] = observed
+
+    if dimension:
+        h, v = _core.HDF5_WAVEFUNCTION_LABELS
+        if not np.array_equal(support[h], support[v]):
+            raise ValueError("Orbital Hamiltonian and eigenvector masks must agree")
+        for i in np.flatnonzero(support[h]):
+            _core._validate_reference_eigensystem_numpy(
+                labels[h][i], labels[v][i], context=f"HDF5 structure {i}",
+            )
+    return support
+
+
 def validate_neo_hdf5(path: str) -> Dict[str, Any]:
-    """Validate finite labels, masks, group splits, charge sums, and spin geometry."""
+    """Return a structured validation result, including for malformed archives."""
     if not HAS_H5PY:
         raise RuntimeError("Neo validation requires h5py")
+    try:
+        return _validate_neo_hdf5(path)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError) as error:
+        return {
+            "path": str(Path(path).expanduser().resolve()), "valid": False,
+            "errors": [str(error)], "warnings": [],
+        }
+
+
+def _validate_neo_hdf5(path: str) -> Dict[str, Any]:
+    """Validate finite labels, masks, group splits, charge sums, and spin geometry."""
     with h5py.File(path, "r") as schema_handle:
         if str(schema_handle.attrs.get("schema_version", "")) == COMPOSITE_HDF5_SCHEMA_VERSION:
             inspected = inspect_composite_dataset(str(path), verify_sources=False)
@@ -4042,25 +4246,61 @@ def validate_neo_hdf5(path: str) -> Dict[str, Any]:
         "warnings": [],
     }
     with h5py.File(path, "r") as handle:
-        ptr = np.asarray(handle["structures/atom_ptr"], dtype=np.int64)
+        ptr = _core._hdf5_structure_index(handle)
+        structure_count = len(ptr) - 1
+        for name in ("group_id", "split", "source"):
+            if f"metadata/{name}" not in handle:
+                raise ValueError(f"Missing metadata/{name}")
+        for name in HDF5_METADATA_FIELDS:
+            if name in handle["metadata"] and name not in {
+                "group_id", "split", "source", "sample_id", "response_family_id",
+                "stress_method_id", "stress_convention",
+            }:
+                column = handle["metadata"][name].asstr()
+                try:
+                    for start in range(0, structure_count, 8192):
+                        column[start:start + 8192]
+                except UnicodeError as error:
+                    raise ValueError(f"Invalid text in metadata/{name}") from error
+        for name in _HDF5_OPTICAL_DEFAULTS:
+            column = handle.get(f"metadata/{name}")
+            if column is None:
+                continue
+            if not isinstance(column, h5py.Dataset) or column.shape not in ((), (structure_count,)):
+                raise ValueError(f"metadata/{name} must be scalar or have one row per structure")
+            for value in np.atleast_1d(column[()]):
+                _hdf5_optical_value(name, value)
+        frame = handle.get("metadata/stiffness_sheet_frame")
+        if frame is not None and (
+            not isinstance(frame, h5py.Dataset) or frame.shape not in ((structure_count, 2, 3), (structure_count,))
+        ):
+            raise ValueError("metadata/stiffness_sheet_frame has the wrong shape")
+        if handle["structures/atomic_numbers"].dtype.kind not in "iu":
+            raise ValueError("structures/atomic_numbers must be integers")
         numbers = np.asarray(handle["structures/atomic_numbers"], dtype=int)
         positions = np.asarray(handle["structures/positions"], dtype=float)
         cells = np.asarray(handle["structures/cell"], dtype=float)
-        pbc = np.asarray(handle["structures/pbc"], dtype=bool)
+        pbc = np.asarray(handle["structures/pbc"])
+        if not np.isin(pbc, [False, True]).all():
+            raise ValueError("structures/pbc must contain Boolean flags")
+        pbc = pbc.astype(bool)
         groups = [str(value) for value in handle["metadata/group_id"].asstr()[:]]
         splits = [str(value) for value in handle["metadata/split"].asstr()[:]]
         sources = [str(value) for value in handle["metadata/source"].asstr()[:]]
-        structure_count = len(ptr) - 1
-        if ptr.shape != (structure_count + 1,) or ptr[0] != 0 or ptr[-1] != len(numbers):
-            report["errors"].append("atom_ptr is inconsistent with atomic_numbers")
-        if np.any(np.diff(ptr) <= 0):
-            report["errors"].append("one or more structures have no atoms")
+        if "sample_id" in handle["metadata"]:
+            identifiers = handle["metadata/sample_id"].asstr()[:]
+            if len(set(identifiers)) != structure_count or any(not value.strip() for value in identifiers):
+                report["errors"].append("metadata/sample_id must identify each structure uniquely")
+        if any(not group.strip() for group in groups):
+            report["errors"].append("metadata/group_id contains an empty identifier")
+        if set(splits) - {"train", "val", "test"}:
+            report["errors"].append("metadata/split must be train, val or test")
         if positions.shape != (len(numbers), 3) or not np.isfinite(positions).all():
             report["errors"].append("positions are non-finite or have the wrong shape")
         if cells.shape != (structure_count, 3, 3) or not np.isfinite(cells).all():
             report["errors"].append("cells are non-finite or have the wrong shape")
         if np.any(numbers <= 0) or np.any(numbers >= len(ASE_CHEMICAL_SYMBOLS)):
-            report["errors"].append("atomic numbers are outside the ASE element table")
+            raise ValueError("structures/atomic_numbers contains invalid element identifiers")
         group_split: Dict[str, str] = {}
         split_conflicts: List[str] = []
         for group, split_name in zip(groups, splits):
@@ -4071,28 +4311,22 @@ def validate_neo_hdf5(path: str) -> Dict[str, Any]:
             report["errors"].append(
                 f"{len(set(split_conflicts))} group IDs cross split boundaries"
             )
-        label_counts: Dict[str, int] = {}
-        for name in handle["masks"].keys():
-            mask = np.asarray(handle[f"masks/{name}"], dtype=bool)
-            label_counts[name] = int(mask.sum())
-            if mask.shape != (structure_count,):
-                report["errors"].append(f"mask {name} has the wrong shape")
-                continue
-            values = handle[f"labels/{name}"]
-            if name in HDF5_STRUCTURE_LABELS:
-                labeled = np.asarray(values[mask], dtype=float)
-            else:
-                atom_mask = np.zeros((len(numbers),), dtype=bool)
-                for index in np.flatnonzero(mask):
-                    atom_mask[int(ptr[index]) : int(ptr[index + 1])] = True
-                labeled = np.asarray(values[atom_mask], dtype=float)
-            if labeled.size and not np.isfinite(labeled).all():
-                report["errors"].append(f"label {name} contains non-finite values under its mask")
+        support = _hdf5_observations(handle, ptr)
+        label_counts = {key: int(bits.sum()) for key, bits in support.items()}
 
         def label_mask(name: str) -> np.ndarray:
-            if name not in handle["masks"]:
-                return np.zeros((structure_count,), dtype=bool)
-            return np.asarray(handle[f"masks/{name}"], dtype=bool)
+            return support.get(name, np.zeros(structure_count, dtype=bool))
+
+        dimensions = pbc.sum(axis=1)
+        for name, dimension in (("stress_wire", 1), ("stress_sheet", 2),
+                                ("stiffness_sheet", 2), ("binding_energy_areal", 2)):
+            if np.any(label_mask(name) & (dimensions != dimension)):
+                report["errors"].append(f"{name} requires {dimension} periodic axes")
+        for name in ("stress_sheet", "stress_wire"):
+            if label_mask(name).any():
+                values = handle[f"labels/{name}"][label_mask(name)]
+                if not np.allclose(values, values.transpose(0, 2, 1), rtol=0., atol=1e-10):
+                    report["errors"].append(f"{name} tensors must be symmetric")
 
         fully_periodic = np.all(pbc, axis=1)
         volumes = np.abs(np.linalg.det(cells))
@@ -4243,8 +4477,8 @@ def validate_neo_hdf5(path: str) -> Dict[str, Any]:
         }
         charge_residual_max = 0.0
         if label_counts.get("charges", 0) and label_counts.get("total_charge", 0):
-            charge_mask = np.asarray(handle["masks/charges"], dtype=bool)
-            total_mask = np.asarray(handle["masks/total_charge"], dtype=bool)
+            charge_mask = label_mask("charges")
+            total_mask = label_mask("total_charge")
             charge_values = handle["labels/charges"]
             total_values = handle["labels/total_charge"]
             for index in np.flatnonzero(charge_mask & total_mask):
@@ -4260,7 +4494,6 @@ def validate_neo_hdf5(path: str) -> Dict[str, Any]:
         spin_norm_error = 0.0
         spin_mask_count = label_counts.get("spins", 0)
         if spin_mask_count:
-            spin_mask = np.asarray(handle["masks/spins"], dtype=bool)
             spins = handle["labels/spins"]
             for index in np.flatnonzero(spin_mask):
                 values = np.asarray(spins[int(ptr[index]) : int(ptr[index + 1])], dtype=float)
@@ -4272,7 +4505,6 @@ def validate_neo_hdf5(path: str) -> Dict[str, Any]:
                     )
         bec_acoustic_sum_residual = 0.0
         if label_counts.get("bec", 0):
-            bec_mask = np.asarray(handle["masks/bec"], dtype=bool)
             bec_values = handle["labels/bec"]
             for index in np.flatnonzero(bec_mask):
                 tensor_sum = np.asarray(
@@ -4359,10 +4591,9 @@ def hdf5_dataset_summary(path: str) -> Dict[str, Any]:
     if not HAS_H5PY:
         raise RuntimeError("HDF5 support requires h5py")
     with h5py.File(path, "r") as handle:
-        ptr = np.asarray(handle["structures/atom_ptr"], dtype=np.int64)
+        ptr = _core._hdf5_structure_index(handle)
         z = np.asarray(handle["structures/atomic_numbers"], dtype=int)
         pbc = np.asarray(handle["structures/pbc"], dtype=bool)
-        masks = handle["masks"]
         groups = handle["metadata/group_id"].asstr()[:]
         sources = handle["metadata/source"].asstr()[:]
         return {
@@ -4370,7 +4601,7 @@ def hdf5_dataset_summary(path: str) -> Dict[str, Any]:
             "structures": int(len(ptr) - 1),
             "atoms": int(ptr[-1]),
             "elements": sorted(int(x) for x in np.unique(z)),
-            "labels": {name: int(np.asarray(masks[name], dtype=bool).sum()) for name in masks.keys()},
+            "labels": _core._hdf5_observation_counts(handle, len(ptr) - 1),
             "splits": {
                 str(key): int(value)
                 for key, value in zip(
@@ -4465,10 +4696,12 @@ def analyze_neo_dataset_formats(
                 atom_ptr = structures["atom_ptr"]
                 canonical_structures = max(0, int(atom_ptr.shape[0]) - 1)
                 canonical_atoms = int(atom_ptr[-1]) if atom_ptr.shape[0] else 0
-                canonical_labels = {
-                    str(name): int(np.count_nonzero(dataset[:]))
-                    for name, dataset in handle["masks"].items()
-                }
+                try:
+                    _core._hdf5_structure_index(handle)
+                    canonical_labels = _core._hdf5_observation_counts(handle, canonical_structures)
+                except ValueError as error:
+                    report["errors"].append(str(error))
+                    canonical_labels = {}
                 report["canonical_payload"] = {
                     "structures": canonical_structures,
                     "atoms": canonical_atoms,
@@ -4620,7 +4853,8 @@ def _neo_viewer_mask_intersection(handle: Any, names: Sequence[str]) -> int:
         return 0
     combined: Optional[np.ndarray] = None
     for name in names:
-        values = np.asarray(masks[name], dtype=np.bool_)
+        count = len(handle["structures/atom_ptr"]) - 1
+        values = _core._component_observations(handle, name, count)
         combined = values if combined is None else combined & values
     return int(np.count_nonzero(combined)) if combined is not None else 0
 
@@ -4659,10 +4893,7 @@ def _neo_viewer_tier_details(
         atom_ptr = handle["structures/atom_ptr"]
         response_structures = max(0, int(atom_ptr.shape[0]) - 1)
         response_atoms = int(atom_ptr[-1]) if atom_ptr.shape[0] else 0
-        label_counts = {
-            str(name): int(np.count_nonzero(dataset[:]))
-            for name, dataset in handle["masks"].items()
-        }
+        label_counts = _core._hdf5_observation_counts(handle, response_structures)
         omat24_structures = 0
         omat24_atoms = 0
         storage = "canonical-ragged-hdf5"
@@ -4868,10 +5099,14 @@ def _neo_viewer_canonical_example(
     numbers = np.asarray(
         handle["structures/atomic_numbers"][start:end], dtype=np.int16
     )
-    available = sorted(
-        str(name) for name, dataset in handle["masks"].items()
-        if bool(dataset[index])
-    )
+    available = []
+    for name, dataset in handle["masks"].items():
+        if not isinstance(dataset, h5py.Dataset) or not np.any(dataset[index] > 0):
+            continue
+        weight = handle.get("weights/" + name)
+        if weight is None or weight[index] > 0:
+            available.append(name)
+    available.sort()
     metadata = handle["metadata"]
 
     def text_value(name: str, default: str = "") -> str:
@@ -6002,6 +6237,27 @@ def pack_omat24_selection_in_composite(
     return result
 
 
+_HDF5_RESPONSE_GROUPS = (
+    *HDF5_CANONICAL_ROOT_GROUPS, "weights", "grids", "electronic", "epc",
+    "optical_symmetry", "responses",
+)
+
+
+def _copy_canonical_payload(source, target):
+    """Keep masks, spectral axes and observation conventions with the labels."""
+    _core._hdf5_structure_index(source)
+    _core._hdf5_optical_grids(source)
+    names = [key for key in _HDF5_RESPONSE_GROUPS if key in source]
+    for key in names:
+        source.copy(key, target, name=key)
+    for key in (*_HDF5_OPTICAL_DEFAULTS, "shg_energy_reference", "bse_resonant_reference", "collection"):
+        if key in source.attrs:
+            target.attrs[key] = source.attrs[key]
+        elif key in target.attrs:
+            del target.attrs[key]
+    return names
+
+
 def build_neo_composite_half(
     parent_composite: str,
     standard_hdf5: str,
@@ -6158,7 +6414,7 @@ def build_neo_composite_half(
                 standard_group.attrs["structures"] = int(standard_summary["structures"])
                 standard_group.attrs["atoms"] = int(standard_summary["atoms"])
                 standard_group.attrs["payload_groups_json"] = json.dumps(
-                    HDF5_CANONICAL_ROOT_GROUPS
+                    _copy_canonical_payload(standard_source, target)
                 )
 
                 selector = target.create_group("selection")
@@ -6174,8 +6430,6 @@ def build_neo_composite_half(
                         name, data=np.asarray(values, dtype=dtype),
                         chunks=(selector_chunk,), compression="gzip",
                     )
-                for name in HDF5_CANONICAL_ROOT_GROUPS:
-                    standard_source.copy(name, target, name=name)
                 source.copy(source["atomic_reference"], target, name="atomic_reference")
                 target["atomic_reference"].attrs["subset_policy"] = (
                     f"Inherited OMat24 Max normal equations; runtime fit uses the 1/{denominator} sample"
@@ -6675,8 +6929,8 @@ def materialize_omat24_selection_in_composite(
                     source.attrs.get("materialization_input_signature", "")
                 )
 
-                for name in (*HDF5_CANONICAL_ROOT_GROUPS, "atomic_reference"):
-                    source.copy(source[name], target, name=name)
+                _copy_canonical_payload(source, target)
+                source.copy("atomic_reference", target)
 
                 target_sources = target.create_group("sources")
                 source.copy(source["sources/neo_large"], target_sources, name="neo_large")
@@ -7234,10 +7488,7 @@ def build_neo_omat24_composite(
             large_periodic = int(np.count_nonzero(np.any(
                 np.asarray(large_handle["structures/pbc"][:], dtype=bool), axis=1
             )))
-            large_labels = {
-                name: int(np.count_nonzero(large_handle["masks"][name][:]))
-                for name in large_handle["masks"]
-            }
+            large_labels = _core._hdf5_observation_counts(large_handle, large_structures)
             large_sources = dict(collections.Counter(
                 str(value) for value in large_handle["metadata/source"].asstr()[:]
             ))
@@ -7334,12 +7585,10 @@ def build_neo_omat24_composite(
             large_group.attrs["source_bytes"] = int(large.stat().st_size)
             large_group.attrs["structures"] = large_structures
             large_group.attrs["atoms"] = large_atoms
-            large_group.attrs["payload_groups_json"] = json.dumps(
-                HDF5_CANONICAL_ROOT_GROUPS
-            )
             with h5py.File(large, "r") as large_handle:
-                for name in HDF5_CANONICAL_ROOT_GROUPS:
-                    large_handle.copy(name, handle, name=name)
+                large_group.attrs["payload_groups_json"] = json.dumps(
+                    _copy_canonical_payload(large_handle, handle)
+                )
             reference_group = handle.create_group("atomic_reference")
             reference_group.attrs["policy"] = (
                 "deterministic reservoir sample of selected OMat24 only; "
@@ -7439,13 +7688,12 @@ def embed_neo_large_in_composite(
                 raise ValueError("Neo Large has an unsupported HDF5 schema")
             large_group = handle["sources/neo_large"]
             already_embedded = bool(large_group.attrs.get("embedded", False))
-            present = [name for name in HDF5_CANONICAL_ROOT_GROUPS if name in handle]
+            present = [name for name in _HDF5_RESPONSE_GROUPS if name in handle]
             if (already_embedded or present) and not overwrite:
                 raise FileExistsError("Composite already contains a canonical Large payload")
             for name in present:
                 del handle[name]
-            for name in HDF5_CANONICAL_ROOT_GROUPS:
-                large_handle.copy(name, handle, name=name)
+            payload_groups = _copy_canonical_payload(large_handle, handle)
 
             metadata = json.loads(str(handle.attrs.get("metadata_json", "{}")))
             omat_metadata = dict(metadata.get("omat24", {}))
@@ -7512,9 +7760,7 @@ def embed_neo_large_in_composite(
             large_group.attrs["splits_json"] = json.dumps(
                 large_summary["splits"], sort_keys=True
             )
-            large_group.attrs["payload_groups_json"] = json.dumps(
-                HDF5_CANONICAL_ROOT_GROUPS
-            )
+            large_group.attrs["payload_groups_json"] = json.dumps(payload_groups)
             handle.attrs["metadata_json"] = json.dumps(metadata, sort_keys=True)
             handle.attrs["large_structures"] = int(large_summary["structures"])
             handle.attrs["structures"] = int(
@@ -8772,6 +9018,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     command = subparsers.add_parser("dataset-extxyz", help="Convert extXYZ to canonical HDF5")
+    command.add_argument("--resplit", action="store_true", help="Reassign all physical groups by stable hash")
     command.add_argument("input"); command.add_argument("output")
     command.add_argument("--max-frames", type=int); command.add_argument("--overwrite", action="store_true")
 
@@ -8935,7 +9182,11 @@ def _write_json(path: Optional[str], payload: Any) -> None:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _build_cli_parser().parse_args(list(sys.argv[1:] if argv is None else argv))
     command = args.command
-    if command == "dataset-extxyz": result = {"output": extxyz_to_hdf5(args.input, args.output, overwrite=args.overwrite, max_frames=args.max_frames)}
+    if command == "dataset-extxyz":
+        result = {"output": extxyz_to_hdf5(
+            args.input, args.output, overwrite=args.overwrite,
+            max_frames=args.max_frames, resplit=args.resplit,
+        )}
     elif command == "dataset-qm7x": result = {"output": rebuild_qm7x_hdf5(args.raw, args.output, max_frames=args.max_frames, overwrite=args.overwrite)}
     elif command == "dataset-so3lr": result = {"output": rebuild_so3lr_hdf5(args.raw, args.output, dataset_name=args.dataset_name, max_frames=args.max_frames, overwrite=args.overwrite)}
     elif command == "dataset-deepspin": result = {"output": rebuild_deepspin_hdf5(args.raw_directory, args.output, max_frames=args.max_frames, overwrite=args.overwrite)}
@@ -9007,6 +9258,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     elif command == "vasp-collect": result = collect_vasp_magnetic_jobs(args.jobs_root, args.output, overwrite=args.overwrite, max_constraint_penalty_per_atom=args.max_constraint_penalty_per_atom)
     else: raise RuntimeError(f"Unhandled command: {command}")
     print(json.dumps(_checkpoint_safe(result), indent=2, sort_keys=True))
+    if command in ("dataset-validate", "dataset-composite-validate") and not result["valid"]:
+        return 1
     return 0
 
 

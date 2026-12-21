@@ -1,5 +1,3 @@
-**NequIP and MACE** are force fields specialized for high-body-order representations of local atomic geometry, whereas **E3-miu-GNN** is a unified computational physics kernel built on a lightweight, strictly E(3)-equivariant backbone and centred on multiphysics conservation laws and causal response functions that recover the static limit.
-
 # E3-miu-GNN
 
 **Yufeng Zhan and Guohua Hu**
@@ -69,6 +67,8 @@ The [Python interface](docs/API.md) also accepts an existing model object. For a
 **GNN** denotes the graph neural network. Each atom receives messages from its neighbors and their periodic images. A sum of bond vectors retains information about angles even when all bond lengths stay fixed. The [three-atom experiment](docs/WHY_E3_MIU_GNN.md#local-geometry-in-e3-miu-gnn-nequip-and-mace) traces this information into a scalar feature and compares the operations used by E3-miu-GNN, NequIP and MACE.
 
 ## Architecture at a glance
+
+**NequIP and MACE** are force fields specialized for high-body-order representations of local atomic geometry, whereas **E3-miu-GNN** is a unified computational physics kernel built on a lightweight, strictly E(3)-equivariant backbone and centred on multiphysics conservation laws and causal response functions that recover the static limit.
 
 The atomic, electric and magnetic layers describe contributions to an energy. The execution stages in Socket-v6 specify which results a calculation needs. For instance, charge-dependent dispersion uses equilibrated charges. Polar scattering uses electronic states, screening and a displacement pattern.
 

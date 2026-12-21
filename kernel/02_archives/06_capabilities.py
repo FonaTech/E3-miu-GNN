@@ -60,23 +60,22 @@ def inspect_dataset_capabilities(path: str) -> Dict[str, Any]:
         with h5py.File(dataset, "r") as handle:
             if str(handle.attrs.get("schema_version", "")) == COMPOSITE_HDF5_SCHEMA_VERSION:
                 return inspect_composite_dataset(str(dataset), verify_sources=False)
-            ptr = np.asarray(handle["structures/atom_ptr"], dtype=np.int64)
+            ptr = _hdf5_structure_index(handle)
             structures = int(len(ptr) - 1)
             elements.update(
                 int(value)
                 for value in np.unique(handle["structures/atomic_numbers"][:])
             )
-            if "masks" in handle:
-                labels = {
-                    str(name): int(np.count_nonzero(handle["masks"][name][:]))
-                    for name in handle["masks"].keys()
-                }
+            labels = _hdf5_observation_counts(handle, structures)
             wavefunction_dim = _wavefunction_dimension_from_hdf5_labels(
                 handle["labels"]
             )
-            if "structures/pbc" in handle:
-                pbc = np.asarray(handle["structures/pbc"], dtype=bool).reshape(-1, 3)
-                periodic_structures = int(np.count_nonzero(np.any(pbc, axis=1)))
+            pbc = np.asarray(handle["structures/pbc"], dtype=bool)
+            ranks = pbc.sum(axis=1)
+            domain_counts = {rank: int(np.count_nonzero(ranks == rank)) for rank in range(4)}
+            periodic_structures = structures - domain_counts[0]
+            if domain_counts[2]:
+                zero_vacuum = _count_zero_vacuum_sheets_hdf5(path)
         kind = "canonical HDF5"
     else:
         with _open_text(str(dataset)) as handle:
@@ -185,8 +184,8 @@ def inspect_dataset_capabilities(path: str) -> Dict[str, Any]:
         "elements": sorted(int(value) for value in elements),
         "labels": {str(name): int(count) for name, count in labels.items()},
         "wavefunction_dim": int(wavefunction_dim),
-        **({"domain_counts": domain_counts, "zero_vacuum_sheet_count": zero_vacuum}
-           if kind == "legacy extXYZ" else {}),
+        "domain_counts": domain_counts,
+        "zero_vacuum_sheet_count": zero_vacuum,
     }
 
 

@@ -73,7 +73,7 @@ The trainer applies its own policy to the initial CPU thread count and reports t
 
 ## Source integrity
 
-The [source map](SOURCE_MAP.md) links each topic under `kernel/` to its section of the executable [Socket-v6 runtime](../E3_miu_GNN.py). The [companion suite](../tests/test_kernel_regression.py) supplies the extended regression checks called by the runtime when the test file is present. These two Python files contain 87,856 and 19,403 lines respectively in the reference calculation.
+The [source map](SOURCE_MAP.md) links each topic under `kernel/` to its section of the executable [Socket-v6 runtime](../E3_miu_GNN.py). The [companion suite](../tests/test_kernel_regression.py) supplies the extended regression checks called by the runtime when the test file is present. These two Python files contain 87,940 and 19,403 lines respectively in the reference calculation.
 
 For a Git checkout, save the revision and working tree state before the experiment. If a calculation includes local edits, retain the patch and any untracked source files used for that calculation.
 
@@ -106,11 +106,12 @@ print(count, "files verified")
 
 ```bash
 python3 -m py_compile E3_miu_GNN.py Datasets_Preparation.py \
-  tests/test_kernel_regression.py tests/test_euclidean_symmetry.py
+  tests/test_kernel_regression.py tests/test_euclidean_symmetry.py \
+  tests/test_hdf5_export.py tests/test_release.py
 python3 tools/split_kernel.py --check
 ```
 
-The [source checker](../tools/split_kernel.py) verifies that the excerpts match their listed line ranges and reconstruct the complete runtime in order. The December source contains 132 excerpts across 17 topics. Rebuilding the concatenation gave the same SHA-256 digest as the runtime, `b063598b7e18e44a4b31cd459f9c9fba0c8b5ea004926188bf6fe8e4de12f83e`.
+The [source checker](../tools/split_kernel.py) verifies that the excerpts match their listed line ranges and reconstruct the complete runtime in order. The December source contains 132 excerpts across 17 topics. Rebuilding the concatenation gave the same SHA-256 digest as the runtime, `7a8d173672af93038cc4562dbb2f329331176be31e411468d87adea3c0ae6643`.
 
 ## Symmetry and derivatives
 

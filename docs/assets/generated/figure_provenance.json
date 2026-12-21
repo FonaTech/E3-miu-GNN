@@ -1,7 +1,7 @@
 {
   "kernel_path": "E3_miu_GNN.py",
-  "kernel_sha256": "b063598b7e18e44a4b31cd459f9c9fba0c8b5ea004926188bf6fe8e4de12f83e",
-  "kernel_lines": 87856,
+  "kernel_sha256": "7a8d173672af93038cc4562dbb2f329331176be31e411468d87adea3c0ae6643",
+  "kernel_lines": 87940,
   "generator_sha256": "0c3b59a1ade5292b708904906e9336d0a6b22d9b7f4db6db33fd7c196e1b2570",
   "has_mlx": true,
   "reused_mlx_parity": false,
@@ -374,7 +374,7 @@
     },
     "architecture_scale": {
       "file": "kernel-architecture-scale.png",
-      "current_total_lines": 87856,
+      "current_total_lines": 87940,
       "registered_modules": [
         "pes_core",
         "electrostatics_qeq",
@@ -487,8 +487,8 @@
         }
       ],
       "current_subsystems": {
-        "Runtime and atomic data": 4540,
-        "Dataset preparation and sampling": 5171,
+        "Runtime and atomic data": 4621,
+        "Dataset preparation and sampling": 5179,
         "Euclidean symmetry and atomic messages": 1338,
         "Periodicity and physics sockets": 1411,
         "Optical response and physical observables": 3900,
@@ -503,7 +503,7 @@
         "Fitting electronic and vibrational observables": 6607,
         "Training, evaluation and physical tests": 6036,
         "Desktop applications and optical archives": 12258,
-        "Two-dimensional materials and public entry points": 4228
+        "Two-dimensional materials and public entry points": 4223
       },
       "source_map_sha256": "ede28df3b7a6182d3e5b08956fa2e2e652cedb534b7b3a758c8547b2bf5fe9d8",
       "baseline_total_lines": null,

@@ -391,7 +391,7 @@ Charge equilibration (QEq) constrains the sum of atomic charges to the prescribe
 | `coupling_iterations` | `int` | `2` | Fixed feedback count with at least one update when active. The residual is a diagnostic. |
 | `response_phantom_gradient` | `bool` | `True` | In response training, prior iterates may detach for multiple feedback steps when no physical derivative is requested. |
 
-The [solver controls](../kernel/02_archives/06_capabilities.py#L506-L516) retain `deq_max_iter=50`, `deq_tol=1e-6` and `coupling_tol=1e-5` for earlier configurations. Charge and spin feedback runs for a fixed number of updates. The [induced-dipole calculation](../kernel/11_energy/10_coupled_model.py#L908-L925) then solves a linear system directly using the resulting baseline charges.
+The [solver controls](../kernel/02_archives/06_capabilities.py#L505-L515) retain `deq_max_iter=50`, `deq_tol=1e-6` and `coupling_tol=1e-5` for earlier configurations. Charge and spin feedback runs for a fixed number of updates. The [induced-dipole calculation](../kernel/11_energy/10_coupled_model.py#L908-L925) then solves a linear system directly using the resulting baseline charges.
 
 ### Optical and static response
 

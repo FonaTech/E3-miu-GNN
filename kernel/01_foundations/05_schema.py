@@ -467,3 +467,76 @@ def __getattr__(name: str) -> Any:
     value = getattr(preparation, name)
     globals()[name] = value
     return value
+
+
+_HDF5_ROW_LABELS = frozenset((
+    *HDF5_ALL_STRUCTURE_LABELS, *HDF5_ATOM_LABELS, *_COMPONENT_GRAPH_LABELS, "optical_gap",
+    *(name + "_spectrum" for name in _SUPERVISED_SPECTRA),
+))
+
+
+def _hdf5_structure_index(handle):
+    """Validate the shared atom and metadata axes before selecting any rows."""
+    schema = str(handle.attrs.get("schema_version", ""))
+    if schema not in {HDF5_SCHEMA_VERSION, COMPOSITE_HDF5_SCHEMA_VERSION}:
+        raise ValueError(f"Unsupported HDF5 schema: {schema!r}")
+    missing = [key for key in HDF5_CANONICAL_ROOT_GROUPS
+               if not isinstance(handle.get(key), h5py.Group)]
+    if missing:
+        raise ValueError("HDF5 file does not contain a canonical numerical payload: "
+                         + ", ".join(missing))
+    ptr = handle.get("structures/atom_ptr")
+    if (not isinstance(ptr, h5py.Dataset) or ptr.ndim != 1 or ptr.size < 2
+            or ptr.dtype.kind not in "iu"):
+        raise ValueError("structures/atom_ptr must be a nonempty integer partition")
+    offsets = np.asarray(ptr, dtype=np.int64)
+    if offsets[0] != 0 or np.any(offsets[1:] <= offsets[:-1]):
+        raise ValueError("structures/atom_ptr must start at zero and increase strictly")
+    count, atoms = offsets.size - 1, int(offsets[-1])
+    expected = {"atomic_numbers": (atoms,), "positions": (atoms, 3),
+                "cell": (count, 3, 3), "pbc": (count, 3)}
+    for name, shape in expected.items():
+        column = handle.get(f"structures/{name}")
+        if not isinstance(column, h5py.Dataset) or column.shape != shape:
+            raise ValueError(f"structures/{name} must have shape {shape} for this atom_ptr")
+    metadata = handle["metadata"]
+    invalid = []
+    for name in HDF5_METADATA_FIELDS:
+        if name not in metadata:
+            continue
+        column = metadata[name]
+        if (not isinstance(column, h5py.Dataset) or column.shape != (count,)
+                or h5py.check_string_dtype(column.dtype) is None):
+            invalid.append(f"metadata/{name}")
+    if invalid:
+        raise ValueError(f"Expected one string per structure ({count}) in " + ", ".join(invalid))
+    labels, masks = handle["labels"], handle["masks"]
+    for name in (labels.keys() | masks.keys()) & _HDF5_ROW_LABELS:
+        data, mask = labels.get(name), masks.get(name)
+        size = atoms if name in HDF5_ATOM_LABELS else count
+        if not isinstance(data, h5py.Dataset) or not data.ndim or len(data) != size:
+            raise ValueError(f"Expected {size} rows in labels/{name}")
+        if mask is not None and (not isinstance(mask, h5py.Dataset) or not mask.ndim or len(mask) != count):
+            raise ValueError(f"Expected {count} rows in masks/{name}")
+    return offsets
+
+
+def _hdf5_label_weights(handle, count):
+    """Optional row weights refine the Boolean support of scalar and atom labels."""
+    group = handle.get("weights")
+    result = {}
+    if group is not None:
+        for name in group:
+            if name not in _HDF5_ROW_LABELS or name in _COMPONENT_GRAPH_LABELS or name.endswith("_spectrum"):
+                continue
+            values = np.asarray(group[name], dtype=float)
+            if values.shape != (count,) or not np.isfinite(values).all() or (values < 0).any():
+                raise ValueError(f"weights/{name} must contain one finite nonnegative value per structure")
+            result[name] = values
+    return result
+
+
+def _apply_hdf5_weights(weights, columns, index):
+    for name, column in columns.items():
+        if weights.get(name, 0.) > 0.:
+            weights[name] = float(column[index])

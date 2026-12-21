@@ -1,5 +1,5 @@
 {
-  "kernel_sha256": "b063598b7e18e44a4b31cd459f9c9fba0c8b5ea004926188bf6fe8e4de12f83e",
+  "kernel_sha256": "7a8d173672af93038cc4562dbb2f329331176be31e411468d87adea3c0ae6643",
   "script_sha256": "a8c4725f14f8432432d7ae68210769f9eb9e4f2d057ef9103f6932ecb58c100b",
   "reference": "ASE Lennard-Jones, epsilon 0.01 eV, sigma 3.4 angstrom, cutoff 5 angstrom",
   "group": "cluster-10",

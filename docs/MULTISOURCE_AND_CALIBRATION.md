@@ -212,7 +212,7 @@ Broadening an interband resonance spreads some of its spectral weight below the 
 
 ## Selecting a metal threshold on the training split
 
-The electronic prior estimates two quantities for each structure, a probability of zero gap and the size of a positive gap. The decision rule reports zero when the probability reaches the threshold τ and the positive estimate otherwise. The [class mask](../kernel/01_foundations/06_hdf5.py#L411-L452) marks a measured zero as metallic and a gap above 10⁻⁴ eV as gapped. A strictly positive value at or below this resolution receives neither class.
+The electronic prior estimates two quantities for each structure, a probability of zero gap and the size of a positive gap. The decision rule reports zero when the probability reaches the threshold τ and the positive estimate otherwise. The [class mask](../kernel/01_foundations/06_hdf5.py#L403-L444) marks a measured zero as metallic and a gap above 10⁻⁴ eV as gapped. A strictly positive value at or below this resolution receives neither class.
 
 The primary band gap and the independent-particle approximation (IPA) gap can describe different electronic references. On a shared axis, a valid primary observation takes precedence over an IPA label on the same row. When the two gaps refer to distinct axes, each contributes to the training count on its own axis. The [single-class check](../kernel/15_execution/03_training_loop.py#L1001-L1040) disables `w_zero_gap` when exactly one class is present, retaining the configured weights for applicable positive-gap and onset terms.
 

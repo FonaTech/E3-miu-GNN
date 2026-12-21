@@ -44,26 +44,26 @@ Open a topic for its file list and index of functions, classes and methods.
 
 | Topic | Original lines | Files |
 | --- | ---: | ---: |
-| [Runtime and atomic data](01_foundations/README.md) | 1–4540 | 7 |
-| [Dataset preparation and sampling](02_archives/README.md) | 4541–9711 | 9 |
-| [Euclidean symmetry and atomic messages](03_backbone/README.md) | 9712–11049 | 7 |
-| [Periodicity and physics sockets](04_geometry/README.md) | 11050–12460 | 5 |
-| [Optical response and physical observables](05_response/README.md) | 12461–16360 | 6 |
-| [Orbital couplings and Bloch spectra](06_orbitals/README.md) | 16361–19770 | 5 |
-| [Electronic transitions and optical matrix elements](07_transitions/README.md) | 19771–25018 | 7 |
-| [Screening and the optical baseline](08_screening/README.md) | 25019–30139 | 8 |
-| [Projected operators and lattice dynamics](09_hamiltonian/README.md) | 30140–33247 | 6 |
-| [Phonons and electron–phonon coupling](10_scattering/README.md) | 33248–39155 | 9 |
-| [Coupled energy, forces and fields](11_energy/README.md) | 39156–44944 | 10 |
-| [Apple MLX execution and portable export](12_mlx/README.md) | 44945–51237 | 11 |
-| [Optimization and model selection](13_training/README.md) | 51238–58727 | 8 |
-| [Fitting electronic and vibrational observables](14_quantum_training/README.md) | 58728–65334 | 9 |
-| [Training, evaluation and physical tests](15_execution/README.md) | 65335–71370 | 6 |
-| [Desktop applications and optical archives](16_desktop/README.md) | 71371–83628 | 9 |
-| [Two-dimensional materials and public entry points](17_interfaces/README.md) | 83629–87856 | 10 |
+| [Runtime and atomic data](01_foundations/README.md) | 1–4621 | 7 |
+| [Dataset preparation and sampling](02_archives/README.md) | 4622–9800 | 9 |
+| [Euclidean symmetry and atomic messages](03_backbone/README.md) | 9801–11138 | 7 |
+| [Periodicity and physics sockets](04_geometry/README.md) | 11139–12549 | 5 |
+| [Optical response and physical observables](05_response/README.md) | 12550–16449 | 6 |
+| [Orbital couplings and Bloch spectra](06_orbitals/README.md) | 16450–19859 | 5 |
+| [Electronic transitions and optical matrix elements](07_transitions/README.md) | 19860–25107 | 7 |
+| [Screening and the optical baseline](08_screening/README.md) | 25108–30228 | 8 |
+| [Projected operators and lattice dynamics](09_hamiltonian/README.md) | 30229–33336 | 6 |
+| [Phonons and electron–phonon coupling](10_scattering/README.md) | 33337–39244 | 9 |
+| [Coupled energy, forces and fields](11_energy/README.md) | 39245–45033 | 10 |
+| [Apple MLX execution and portable export](12_mlx/README.md) | 45034–51326 | 11 |
+| [Optimization and model selection](13_training/README.md) | 51327–58816 | 8 |
+| [Fitting electronic and vibrational observables](14_quantum_training/README.md) | 58817–65423 | 9 |
+| [Training, evaluation and physical tests](15_execution/README.md) | 65424–71459 | 6 |
+| [Desktop applications and optical archives](16_desktop/README.md) | 71460–83717 | 9 |
+| [Two-dimensional materials and public entry points](17_interfaces/README.md) | 83718–87940 | 10 |
 
 ## Source correspondence
 
-The files preserve all 87,856 lines, including comments and decorators. The program loads `E3_miu_GNN.py` from the repository root. The individual excerpts share imports and definitions in that file.
+The files preserve all 87,940 lines, including comments and decorators. The program loads `E3_miu_GNN.py` from the repository root. The individual excerpts share imports and definitions in that file.
 
 After a source change, run `python3 tools/split_kernel.py --write` from the repository root. The command `python3 tools/split_kernel.py --check` compares the assembled bytes and verifies the indexes.

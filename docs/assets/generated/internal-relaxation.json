@@ -1,6 +1,6 @@
 {
   "source": "Harmonic response of a two-site sheet at fixed strain and short circuit",
-  "kernel_sha256": "b063598b7e18e44a4b31cd459f9c9fba0c8b5ea004926188bf6fe8e4de12f83e",
+  "kernel_sha256": "7a8d173672af93038cc4562dbb2f329331176be31e411468d87adea3c0ae6643",
   "script_sha256": "136d3325be8c007f0d708cc646452b3e0de1cc7557126660ecad7416464cfe6e",
   "dtype": "float64",
   "device": "cpu",

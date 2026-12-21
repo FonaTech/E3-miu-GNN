@@ -496,9 +496,12 @@ def inspect_composite_dataset(
                     "missing embedded groups: " + ", ".join(absent)
                 )
             else:
-                wavefunction_dim = _wavefunction_dimension_from_hdf5_labels(
-                    handle["labels"]
-                )
+                try:
+                    _hdf5_structure_index(handle)
+                    _hdf5_optical_grids(handle)
+                    wavefunction_dim = _wavefunction_dimension_from_hdf5_labels(handle["labels"])
+                except ValueError as error:
+                    embedded_errors.append(str(error))
                 atom_ptr = handle["structures/atom_ptr"]
                 embedded_structures = max(0, int(atom_ptr.shape[0]) - 1)
                 embedded_atoms = int(atom_ptr[-1]) if atom_ptr.shape[0] else 0
@@ -514,16 +517,22 @@ def inspect_composite_dataset(
                         f"embedded atoms={embedded_atoms}, declared={declared_atoms}"
                     )
                 for name, dataset in handle["metadata"].items():
+                    if not isinstance(dataset, h5py.Dataset) or not dataset.ndim:
+                        continue
                     if int(dataset.shape[0]) != declared_structures:
                         embedded_errors.append(
                             f"metadata/{name} length={dataset.shape[0]}"
                         )
                 for name, dataset in handle["masks"].items():
+                    if not isinstance(dataset, h5py.Dataset) or not dataset.ndim:
+                        continue
                     if int(dataset.shape[0]) != declared_structures:
                         embedded_errors.append(
                             f"masks/{name} length={dataset.shape[0]}"
                         )
                 for name, dataset in handle["labels"].items():
+                    if not isinstance(dataset, h5py.Dataset) or not dataset.ndim:
+                        continue
                     expected = (
                         declared_atoms if name in HDF5_ATOM_LABELS
                         else declared_structures

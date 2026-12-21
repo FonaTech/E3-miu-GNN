@@ -50,7 +50,7 @@ A small measured moment and an absent magnetic measurement have distinct effects
 
 The DeepSPIN nickel oxide structures contain 32 physical atoms and 16 virtual sites. After periodic wrapping, dividing each nickel-to-virtual-site displacement by 0.4 Å gives the corresponding spin direction. Multiplying the virtual-site force by the same length gives the negative spin derivative in energy units. Each active nickel moment has a prescribed magnitude of 1.2737 Bohr magnetons.
 
-The [DFPT conversion](../Datasets_Preparation.py#L1510-L1705) retains each ion's original Born effective charge tensor so that the acoustic sum residual remains measurable. The source checks compare the largest tensor component with 50 elementary charges and the largest component of the tensor sum with 0.5 elementary charges. Among the 120 calculations selected from this collection, 112 passed the checks and entered the response dataset. Subtracting the mean tensor over ions would remove precisely the discrepancy this check measures.
+The [DFPT conversion](../Datasets_Preparation.py#L1571-L1737) retains each ion's original Born effective charge tensor so that the acoustic sum residual remains measurable. The source checks compare the largest tensor component with 50 elementary charges and the largest component of the tensor sum with 0.5 elementary charges. Among the 120 calculations selected from this collection, 112 passed the checks and entered the response dataset. Subtracting the mean tensor over ions would remove precisely the discrepancy this check measures.
 
 For the accepted stress records, a compressive-positive VASP value in kilobar acquires the factor −0.0006241509074460763 to give tensile-positive eV Å⁻³. The piezoelectric conversion expands the source columns `XX YY ZZ XY YZ ZX` into Cartesian strain indices without doubling shear components. Molecular atomic dipoles in elementary charge times bohr acquire a length factor of 0.529177210903. A dispersion coefficient in hartree times bohr⁶ also requires the energy conversion and the sixth power of the length factor.
 
@@ -66,6 +66,7 @@ structures/cell             G × 3 × 3 lattice vectors as rows
 structures/pbc              G × 3 boundary flags in lattice order
 labels/<target>             G structure records or N packed atom records
 masks/<target>              G flags for the ordinary Neo labels
+weights/<target>            G optional per-structure weights for the target
 metadata/group_id           G physical parents
 metadata/sample_id          G distinct row identifiers
 metadata/split              G assignments to train, val or test
@@ -88,15 +89,15 @@ For an unweighted squared error, let Ωₜ contain the observed pairs of structu
 
 Two fully labeled structures with four and six atoms contribute 30 force components to the denominator. If only the larger structure has forces, its 18 components alone define the mean. Selecting observed entries before reduction avoids multiplying a nonfinite value by zero. The [training objective](TRAINING_AND_VALIDATION.md#mask-aware-objective) omits an empty observation set and extends this reduction to component masks, task weights and nonlinear penalties.
 
-The [graph loader](../kernel/01_foundations/07_quantum_records.py#L1048-L1138) distinguishes conditioning variables from response targets. A supplied field, total charge, spin or reference spin can define the physical problem even without a regression weight. Record a known neutral charge explicitly when neutrality is part of the experimental design.
+The [graph loader](../kernel/01_foundations/07_quantum_records.py#L1006-L1182) distinguishes conditioning variables from response targets. A supplied field, total charge, spin or reference spin can define the physical problem even without a regression weight. Record a known neutral charge explicitly when neutrality is part of the experimental design.
 
 ## Partitioning related structures
 
-A parent identifier groups trajectory frames, conformers, field perturbations, spin variants and strained copies of one reference system. Assign every configuration of a given parent to the same partition. A separate `response_family_id` can identify the perturbation series used to estimate a derivative. The [stream planner](../kernel/01_foundations/06_hdf5.py#L477-L558) checks assigned splits against the group identifiers it receives. Resolve aliases before this check so that two names for one specimen share the same parent.
+A parent identifier groups trajectory frames, conformers, field perturbations, spin variants and strained copies of one reference system. Assign every configuration of a given parent to the same partition. A separate `response_family_id` can identify the perturbation series used to estimate a derivative. The [stream planner](../kernel/01_foundations/06_hdf5.py#L469-L572) checks assigned splits against the group identifiers it receives. Resolve aliases before this check so that two names for one specimen share the same parent.
 
 The [stable split](../kernel/01_foundations/05_schema.py#L371-L378) takes the first eight hexadecimal digits of the SHA-256 digest of the UTF-8 group identifier, then reduces the integer modulo 100. The default buckets are 0–79 for training, 80–89 for validation and 90–99 for testing. The buckets assign groups, so a long trajectory can change the fraction of individual structures in each partition.
 
-The [preparation routine](../Datasets_Preparation.py#L190-L225) can move an entire group into training to include a species absent from that partition. Once each species appears in training, a held-out structure tests a combination of elements represented in the model. Measuring transfer to unseen elements requires a different partition and an explicit treatment of unsupported species.
+The [preparation routine](../Datasets_Preparation.py#L192-L250) can move an entire group into training to include a species absent from that partition. Once each species appears in training, a held-out structure tests a combination of elements represented in the model. Measuring transfer to unseen elements requires a different partition and an explicit treatment of unsupported species.
 
 A held-out geometry can also enter through another source, another cell setting or an equivalent supercell. Map the original identifiers in all contributing archives to canonical parents before fitting offsets, subsampling or estimating a classification threshold.
 
@@ -120,7 +121,7 @@ The [coverage calculation](REPRODUCIBILITY.md#structure-counts-and-label-coverag
 
 ### Sampling and split counts
 
-The [tier builder](../Datasets_Preparation.py#L3029-L3168) stratifies on source, split, label family, element, chemical complexity and atom count. The published selection used seed 20260720 and source weights proportional to the square root of each source population. All rows from sources with at most 128 structures entered the selection. Other sources contributed at most two rows per group to Tiny and four to Small.
+The [tier builder](../Datasets_Preparation.py#L3099-L3429) stratifies on source, split, label family, element, chemical complexity and atom count. The published selection used seed 20260720 and source weights proportional to the square root of each source population. All rows from sources with at most 128 structures entered the selection. Other sources contributed at most two rows per group to Tiny and four to Small.
 
 Tiny is nested within Small, and both are subsets of Standard. For a model trained on Standard, the shared group assignments identify the held-out subset of Tiny. Large follows a separate policy with longer trajectories. Table 4 gives the [partition sizes](https://huggingface.co/datasets/FonaTech/E3-miu-GNN/blob/d1390bb8f484a4d1dee6ff1d6a762813c1e8548d/RELEASE_MANIFEST.json) and the [distribution of periodic dimensions and elements](https://github.com/FonaTech/E3-miu-GNN/blob/1f690647205e914f655842ab8f727eb9ec908981/docs/DATASETS.md#L192-L211).
 
@@ -231,7 +232,7 @@ Only the in-plane components of the Cartesian sheet stress contribute to the mec
 
 ## Spectra and electronic response
 
-For a screened linear spectrum, supply `labels/rpa_spectrum`, `masks/rpa_spectrum` and `grids/rpa_energy`. The [grid check](../kernel/01_foundations/06_hdf5.py#L453-L476) requires a finite, nonnegative, strictly increasing energy axis in eV. Each channel in Table 7 can have its own number F of energy samples.
+For a screened linear spectrum, supply `labels/rpa_spectrum`, `masks/rpa_spectrum` and `grids/rpa_energy`. The [grid check](../kernel/01_foundations/06_hdf5.py#L445-L466) requires a finite, nonnegative, strictly increasing energy axis in eV. Each channel in Table 7 can have its own number F of energy samples.
 
 | Label | Shape | Interpretation |
 | --- | --- | --- |
@@ -246,7 +247,7 @@ For a screened linear spectrum, supply `labels/rpa_spectrum`, `masks/rpa_spectru
 
 Reduced electronic and ionic tensors have units of Å³ for a molecule, Å² for a wire and Å for a sheet. For bulk material, the dimensionless dielectric increment is 4πα divided by the cell volume. Adding the identity twice when combining contributions would shift the dielectric tensor by one.
 
-The [reference resolver](../kernel/01_foundations/07_quantum_records.py#L912-L938) distinguishes a scalar direct gap from a spinor fundamental gap by the declared energy reference. The [graph conversion](../kernel/01_foundations/04_graphs.py#L202-L214) maps `direct_gap` to `direct_gap_ev` and `qp_direct_gap` to `qp_direct_gap_ev`. The distinction prevents ordering two energies calculated with different Hamiltonians.
+The [reference resolver](../kernel/01_foundations/07_quantum_records.py#L920-L945) distinguishes a scalar direct gap from a spinor fundamental gap by the declared energy reference. The [graph conversion](../kernel/01_foundations/04_graphs.py#L202-L214) maps `direct_gap` to `direct_gap_ev` and `qp_direct_gap` to `qp_direct_gap_ev`. The distinction prevents ordering two energies calculated with different Hamiltonians.
 
 Each spectrum carries an [observation convention](../kernel/01_foundations/07_quantum_records.py#L562-L604) that identifies which response the calculation represents. The retarded widths for linear response, electron–hole resonances and the pump occupy `linear_retarded_eta_ev`, `bse_resonant_eta_ev` and `shg_retarded_eta_ev` respectively. Setting `rpa_interband_only` identifies a screened spectrum from which the reference calculation excluded the intraband contribution. The optical metadata distinguish a linear spectrum of unspecified width from one computed with an explicitly zero width.
 
@@ -332,7 +333,7 @@ with h5py.File(root / "argon.h5", "x") as f:
         meta.create_dataset(key, data=values, dtype=h5py.string_dtype())
 ```
 
-The [summary and validator](../Datasets_Preparation.py#L4011-L4310) inspect structure sizes, nonempty atom slices, finite active labels, group assignments and response families. Depending on the labels present, they also examine charge sums, active spin norms, stress symmetry, periodicity and piezoelectric strain axes. For a neutral cell, the sum of the original Born tensors measures the residual in the acoustic sum rule.
+The [summary](../Datasets_Preparation.py#L4590-L4616) and [validator](../Datasets_Preparation.py#L4204-L4547) inspect structure sizes, nonempty atom slices, finite active labels, group assignments and response families. Depending on the labels present, they also examine charge sums, active spin norms, stress symmetry, periodicity and piezoelectric strain axes. For a neutral cell, the sum of the original Born tensors measures the residual in the acoustic sum rule.
 
 ```bash
 run="$PWD/build/cluster-example"
@@ -357,10 +358,19 @@ for key in ("energy", "energy_per_atom", "forces"):
 
 ### Importing structures and packing composite arrays
 
-The [`dataset-extxyz` converter](../Datasets_Preparation.py#L623-L650) assigns partitions by physical group. For the twelve argon structures it selects ten for training, one for validation and one for testing. Use the explicit partition above to compare file formats on identical structures. Each per-structure metadata column included in the archive must contain one entry per structure.
+The [`dataset-extxyz` converter](../Datasets_Preparation.py#L692-L719) keeps the eight training structures, two validation structures and two test structures in their original partitions. Frames from the same physical group stay together. The converter uses the stable hash for groups with no assigned partition. Each metadata column contains one entry per structure.
 
 ```bash
-python3 Datasets_Preparation.py dataset-extxyz "$run/clusters.extxyz" "$run/grouped.h5"
+python3 Datasets_Preparation.py dataset-extxyz "$run/clusters.extxyz" "$run/converted.h5"
+python3 Datasets_Preparation.py dataset-validate "$run/converted.h5"
+```
+
+The [Python interface](../Datasets_Preparation.py#L667-L689) accepts either a sequence of structures or an iterator over a trajectory. A prescribed spin direction or electric field can enter the Hamiltonian with zero regression weight. The mask then excludes that quantity from the loss.
+
+The `--resplit` option assigns every group by the stable hash and enforces element coverage in training. For the argon example, this partition places ten structures in training, one in validation and one in testing.
+
+```bash
+python3 Datasets_Preparation.py dataset-extxyz "$run/clusters.extxyz" "$run/grouped.h5" --resplit
 python3 Datasets_Preparation.py dataset-summary "$run/grouped.h5"
 ```
 
@@ -372,7 +382,7 @@ python3 Datasets_Preparation.py dataset-composite-pack-omat "$COMPOSITE" \
 python3 Datasets_Preparation.py dataset-composite-validate build/packed.h5
 ```
 
-For an authorized, complete Neo directory, set `NEO_ROOT` to the directory containing `canonical/`. The [hierarchy audit](../Datasets_Preparation.py#L8840-L8850) tests nesting in the order given, while the composite validator checks the sources of a packed archive.
+For an authorized, complete Neo directory, set `NEO_ROOT` to the directory containing `canonical/`. The [hierarchy audit](../Datasets_Preparation.py#L3757-L3878) tests nesting in the order given, while the composite validator checks the sources of a packed archive.
 
 ```bash
 neo="${NEO_ROOT:?Set NEO_ROOT to the Neo data directory}/canonical"
@@ -383,7 +393,7 @@ python3 Datasets_Preparation.py dataset-tier-audit \
 python3 Datasets_Preparation.py dataset-composite-validate "$neo/neo_se_l1_l2_l3.h5"
 ```
 
-The [viewer builder](../Datasets_Preparation.py#L8858-L8868) exports label coverage, tier counts and a bounded set of structure examples. The training reader continues to use the complete physical arrays. For a collection rooted at `NEO_ROOT`, the following command places the tables in a separate output directory.
+The [viewer builder](../Datasets_Preparation.py#L5300-L5562) exports label coverage, tier counts and a bounded set of structure examples. The training reader continues to use the complete physical arrays. For a collection rooted at `NEO_ROOT`, the following command places the tables in a separate output directory.
 
 ```bash
 python3 Datasets_Preparation.py dataset-viewer-build "$NEO_ROOT" \

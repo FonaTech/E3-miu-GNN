@@ -52,7 +52,7 @@ all = [
 e3mu = "e3mu.cli:main"
 
 [tool.setuptools]
-py-modules = ["E3_miu_GNN", "Verify_Program_Phonon"]
+py-modules = ["E3_miu_GNN", "Datasets_Preparation", "Verify_Program_Phonon"]
 
 [tool.setuptools.packages.find]
 include = ["e3mu*"]
