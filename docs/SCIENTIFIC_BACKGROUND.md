@@ -134,7 +134,7 @@ c_{j\leftarrow i}\simeq
 {\epsilon_i^*-\epsilon_j^*},\qquad j\ne i .
 ```
 
-Near an avoided crossing, even a weak coupling can mix the two orbitals. Place the energy origin midway between levels separated by $`\Delta>0`$. A real off-diagonal matrix element $`t`$ changes their separation and rotates the orbital basis through an angle $`\theta`$,
+Near an avoided crossing, even a weak coupling can mix the two orbitals. Place the energy origin midway between levels separated by $`\Delta\gt 0`$. A real off-diagonal matrix element $`t`$ changes their separation and rotates the orbital basis through an angle $`\theta`$,
 
 ```math
 \begin{gathered}
@@ -172,7 +172,7 @@ The energy of a bent bond pair can vary even when both bond lengths remain fixed
 ```math
 \left\|\sum_j w_{ij}\mathbf u_{ij}\right\|^2
 =\sum_j w_{ij}^2
-+2\sum_{j<k}w_{ij}w_{ik}\cos\theta_{jik}.
++2\sum_{j\lt k}w_{ij}w_{ik}\cos\theta_{jik}.
 ```
 
 The cross term couples two neighbors through their central atom, giving a three-body scalar even though each summand depends on one bond. For two opposite bonds the vector sum vanishes. Their common axis still contributes to the [anisotropy of the second moment](WHY_E3_MIU_GNN.md#local-geometry-in-e3-miu-gnn-nequip-and-mace).
@@ -185,7 +185,7 @@ Two sites can exchange charge even when no path between them fits within the ava
 \begin{aligned}
 U_q(x)&=(b_1-b_2)x+\tfrac12 \kappa_q x^2,\\
 \kappa_q&=A_{11}+A_{22}-2A_{12},\qquad
-x^*=\frac{b_2-b_1}{\kappa_q}\quad(\kappa_q>0).
+x^*=\frac{b_2-b_1}{\kappa_q}\quad(\kappa_q\gt 0).
 \end{aligned}
 ```
 
@@ -274,7 +274,7 @@ The negative derivatives in a displacement and in the electric field give a forc
 
 For a neutral finite molecule, a dipole follows directly by integrating the charge density weighted by position. In a periodic crystal the same electronic charge can be assigned to an equivalent image one lattice vector away. Even the sign of the apparent change can depend on which image represents a center as it crosses a cell face.
 
-The [modern theory of polarization](https://doi.org/10.1103/physrevb.47.1651) relates the electronic charge transported along an insulating path to a Berry phase of the occupied states. In a localized Wannier representation, the same change follows the motion of their centers. Let $`e>0`$ denote the elementary charge, $`Z_\kappa^{\mathrm{ion}}`$ the ionic charge in units of $`e`$ and $`\Omega`$ the cell volume. Counting each occupied spin orbital once gives
+The [modern theory of polarization](https://doi.org/10.1103/physrevb.47.1651) relates the electronic charge transported along an insulating path to a Berry phase of the occupied states. In a localized Wannier representation, the same change follows the motion of their centers. Let $`e\gt 0`$ denote the elementary charge, $`Z_\kappa^{\mathrm{ion}}`$ the ionic charge in units of $`e`$ and $`\Omega`$ the cell volume. Counting each occupied spin orbital once gives
 
 ```math
 \begin{aligned}

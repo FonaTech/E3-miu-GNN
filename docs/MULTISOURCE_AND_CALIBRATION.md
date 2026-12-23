@@ -123,8 +123,7 @@ All four calculations use elemental energies of $`(-5.42,-4.13,-10.85,-12.96)`$ 
 
 ```math
 \begin{array}{c|rrrr}
- & \mathrm{Si} & \mathrm{S} & \mathrm{Mo} & \mathrm{W}\\
-\hline
+ & \mathrm{Si} & \mathrm{S} & \mathrm{Mo} & \mathrm{W}\\\hline
 \mathrm A & 0 & 0 & 0 & 0\\
 \mathrm B & -0.62 & -0.58 & -0.66 & -0.60\\
 \mathrm C & 0.38 & 0.41 & 0.34 & 0.39\\

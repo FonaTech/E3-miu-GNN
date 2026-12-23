@@ -254,7 +254,7 @@ For point charges in a three-dimensional cell, write $`r_{ij\mathbf T}=\|\mathbf
 ```math
 \begin{aligned}
 U_{\rm real}&=\frac{k_e}{2}\sum_{ij\mathbf T}'q_iq_j
-\frac{\operatorname{erfc}(\kappa r_{ij\mathbf T})}{r_{ij\mathbf T}},\\
+\frac{\mathrm{erfc}(\kappa r_{ij\mathbf T})}{r_{ij\mathbf T}},\\
 U_{\rm rec}&=\frac{2\pi k_e}{V}
 \sum_{\mathbf k\ne0}\frac{e^{-k^2/(4\kappa^2)}}{k^2}|S(\mathbf k)|^2,\\
 U_{q,\rm Coul}&=U_{\rm real}+U_{\rm rec}
@@ -270,7 +270,7 @@ For physical Gaussian densities of widths $`s_i`$, the free-space kernel retains
 ```math
 \begin{aligned}
 K^{\rm G}_{ij}&=\frac{k_e}{r_{ij}}
-  \operatorname{erf}\!\left(\frac{r_{ij}}{\sqrt{2(s_i^2+s_j^2)}}\right),\quad
+  \mathrm{erf}\left(\frac{r_{ij}}{\sqrt{2(s_i^2+s_j^2)}}\right),\quad
 K^{\rm G}_{ii}=\frac{k_e}{\sqrt{\pi}\,s_i},\\
 K^{\rm dir}_{ij}&=\frac{k_e}{\sqrt{r_{ij}^2+s_{\rm pair}^2}},\quad K^{\rm dir}_{ii}=\frac{k_e}{s_{\rm pair}} .
 \end{aligned}
@@ -294,8 +294,8 @@ In periodic `gaussian_open` calculations, the corresponding fields follow from d
 ```math
 \begin{aligned}
 U_{\rm perm}&=-(p^0)^{\mathsf T}(E+E_q)-\tfrac12(p^0)^{\mathsf T}T p^0,\\
-E_{\rm drv}&=E+E_q+Tp^0,\qquad LL^{\mathsf T}=c_\alpha\operatorname{diag}_i(\alpha_i),\\
-M_p&=(1+\delta_p)I-\operatorname{sym}(L^{\mathsf T}TL),\\
+E_{\rm drv}&=E+E_q+Tp^0,\qquad LL^{\mathsf T}=c_\alpha\,\mathrm{diag}_i(\alpha_i),\\
+M_p&=(1+\delta_p)I-\mathrm{sym}(L^{\mathsf T}TL),\\
 M_p x&=L^{\mathsf T}E_{\rm drv},\qquad p=Lx,\qquad
 U_{\rm ind}=-\tfrac12 p^{\mathsf T}E_{\rm drv}.
 \end{aligned}
@@ -339,14 +339,14 @@ r&=\|\mathbf r_j+\mathbf R-\mathbf r_i\|.
 
 ### 14a. Conservative force and cell stress
 
-The strain acts through $`B=I+P\operatorname{sym}(\varepsilon)P`$ with $`P`$ projecting onto the periodic directions. The tensile stress divides the strain derivative by the measure $`M_d`$ of those directions.
+The strain acts through $`B=I+P\,\mathrm{sym}(\varepsilon)P`$ with $`P`$ projecting onto the periodic directions. The tensile stress divides the strain derivative by the measure $`M_d`$ of those directions.
 
 ```math
 \begin{aligned}
 \mathbf r_i'&=B\mathbf r_i,\quad
 A'=AB^{\mathsf T},\quad \mathbf L_{ij}'=B\mathbf L_{ij},\\
 \mathbf F_i&=-\nabla_iU,\qquad
-\sigma^{(d)}=\frac{c_d}{M_d}\operatorname{sym}\partial_\varepsilon U,\\
+\sigma^{(d)}=\frac{c_d}{M_d}\,\mathrm{sym}\,\partial_\varepsilon U,\\
 \sigma&=\sigma_{\rm L1}+\sigma_{\rm L2}+\sigma_{\rm L3}+\sigma_{\rm disp}.
 \end{aligned}
 ```
@@ -360,7 +360,7 @@ Under homogeneous strain, the atomic positions and their chosen origins retain t
 ```math
 \begin{aligned}
 e^{(f)}_{a,bc}
-&=\frac{C_e}{V_0}\operatorname{sym}_{bc}\frac{\partial\mu_{f,a}}{\partial\varepsilon_{bc}}
+&=\frac{C_e}{V_0}\,\mathrm{sym}_{bc}\,\frac{\partial\mu_{f,a}}{\partial\varepsilon_{bc}}
 =-C_e\frac{\partial\sigma_{bc}}{\partial f_a},\\
 e^{\rm proper}_{a,bc}
 &=e^{(f)}_{a,bc}/s-\tfrac12(\delta_{ab}\mathcal P_c+\delta_{ac}\mathcal P_b).
@@ -407,21 +407,21 @@ For a numerical diagonal increment $`\epsilon`$, the factorization and different
 dU_q=q^{\mathsf T}db+\tfrac12q^{\mathsf T}(dA)q-\epsilon z^{\mathsf T}dz.
 ```
 
-Gaussian charge densities give $`B^{\mathsf T}KB\succeq0`$, since a spatially uniform potential reference drops out of neutral variations. For $`1<N\le D_{\max}=2^{24}`$, a smooth hardness bound uses $`\tau_q=10^{-5}`$ eV/e²,
+Gaussian charge densities give $`B^{\mathsf T}KB\succeq0`$, since a spatially uniform potential reference drops out of neutral variations. For $`1\lt N\le D_{\max}=2^{24}`$, a smooth hardness bound uses $`\tau_q=10^{-5}`$ eV/e²,
 
 ```math
 \ell_q=-\tau_q\log\!\left[\frac{D_{\max}}{N}
  \sum_i e^{-\eta_i/\tau_q}\right]\le\min_i\eta_i.
 ```
 
-For point-charge Ewald sums and softened direct pairs, set $`M=B^{\mathsf T}[\operatorname{diag}(\eta)+K]B`$. For local dipole equilibration, use $`M=I-\operatorname{sym}(L^{\mathsf T}TL)`$. With curvature target $`f`$ and active dimension $`d\le D_{\max}`$, the normalized moments give a lower bound in the native matrix units,
+For point-charge Ewald sums and softened direct pairs, set $`M=B^{\mathsf T}[\mathrm{diag}(\eta)+K]B`$. For local dipole equilibration, use $`M=I-\mathrm{sym}(L^{\mathsf T}TL)`$. With curvature target $`f`$ and active dimension $`d\le D_{\max}`$, the normalized moments give a lower bound in the native matrix units,
 
 ```math
 \begin{aligned}
-m&=\operatorname{tr}(M)/d,\qquad C=M-mI,\qquad p=2^{24},\\
-R^{16}&=\frac{D_{\max}}{d}\operatorname{tr}[(C^2+10^{-8}I)^8],\\
+m&=\mathrm{tr}(M)/d,\qquad C=M-mI,\qquad p=2^{24},\\
+R^{16}&=\frac{D_{\max}}{d}\,\mathrm{tr}[(C^2+10^{-8}I)^8],\\
 S&=R+p(10^{-8}+0.002|f|),\qquad X=I-C/S,\\
-u_p&=\left[\frac{D_{\max}}d\operatorname{tr}(X^p)\right]^{1/p},\\
+u_p&=\left[\frac{D_{\max}}d\,\mathrm{tr}(X^p)\right]^{1/p},\\
 \ell&=m-S(u_p-1)\le \lambda_{\min}(M).
 \end{aligned}
 ```
@@ -432,7 +432,7 @@ The traces per active coordinate and the hardness average remain invariant under
 \rho_w(g)=
 \begin{cases}
 0 & g\le -w,\\
-w t^4(5-6t+2t^2) & -w<g<w,\\
+w t^4(5-6t+2t^2) & -w\lt g\lt w,\\
 g & g\ge w .
 \end{cases}
 ```
@@ -638,21 +638,21 @@ Eliminating stable internal modes can only soften the energy curvature along a p
 
 ### 24. Interband onset and linewidth
 
-For a continuum onset $`E_-`$ in eV, set $`E_+=E_-+\min(0.35,\max(0.04,0.15E_-))`$, $`l=E_-^2`$, and $`h=E_+^2`$. The retarded roots $`a=\sqrt{z^2-l}`$ and $`b=\sqrt{z^2-h}`$ have positive imaginary parts for $`\operatorname{Im}z>0`$.
+For a continuum onset $`E_-`$ in eV, set $`E_+=E_-+\min(0.35,\max(0.04,0.15E_-))`$, $`l=E_-^2`$, and $`h=E_+^2`$. The retarded roots $`a=\sqrt{z^2-l}`$ and $`b=\sqrt{z^2-h}`$ have positive imaginary parts for $`\mathrm{Im}\,z\gt 0`$.
 
 ```math
 V(z)=\frac{1}{h-l}\int_l^h \sqrt{z^2-t}\,dt
 =\frac{2}{3}\left(a+b-\frac{ab}{a+b}\right).
 ```
 
-For $`v(E)=\operatorname{Re}V(E+i0^+)`$, the width coefficient samples the continuum at the resonance and one linewidth above the onset.
+For $`v(E)=\mathrm{Re}\,V(E+i0^+)`$, the width coefficient samples the continuum at the resonance and one linewidth above the onset.
 
 ```math
 \begin{aligned}
 U(z)&=mz+(1-m)V(z),\qquad B_p=1+(\gamma_p/\Omega_p)^2,\\
 v_{\rm eff,p}&=\sqrt{v(\Omega_p)^2+v(E_-+\gamma_p)^2},\\
 \kappa_p&=\frac{2\gamma_p}{\Omega_p[m\Omega_p+(1-m)v_{\rm eff,p}]},\\
-K_p(z)&=\frac{d_p[B_p+\kappa_p\operatorname{Im}U(0)]}
+K_p(z)&=\frac{d_p[B_p+\kappa_p\,\mathrm{Im}\,U(0)]}
  {B_p-(z/\Omega_p)^2-i\kappa_pU(z)} .
 \end{aligned}
 ```
@@ -662,12 +662,12 @@ Here $`m`$ is the metallic fraction and $`d_p`$ is the static weight of pole $`p
 ```math
 \begin{aligned}
 A_D(z)&=-\frac{W_D P_\parallel}{z(z+i\gamma_D)},\\
-\operatorname{Re}\alpha_{\rm b}(0)&=\frac{2}{\pi}\int_0^\infty
-  \frac{\operatorname{Im}\alpha_{\rm b}(E+i0^+)}{E}\,dE .
+\mathrm{Re}\,\alpha_{\rm b}(0)&=\frac{2}{\pi}\int_0^\infty
+  \frac{\mathrm{Im}\,\alpha_{\rm b}(E+i0^+)}{E}\,dE .
 \end{aligned}
 ```
 
-For the intrinsic Drude term, $`E\,\operatorname{Im}A_D(E+i0^+)`$ tends to $`W_D P_\parallel/\gamma_D`$ as $`E\to0^+`$. The grid value at exactly zero records the regular Laurent coefficient $`-W_D P_\parallel/\gamma_D^2`$. A finite observation width instead gives $`A_D(i\eta)=W_D P_\parallel/[\eta(\eta+\gamma_D)]`$.
+For the intrinsic Drude term, $`E\,\mathrm{Im}\,A_D(E+i0^+)`$ tends to $`W_D P_\parallel/\gamma_D`$ as $`E\to0^+`$. The grid value at exactly zero records the regular Laurent coefficient $`-W_D P_\parallel/\gamma_D^2`$. A finite observation width instead gives $`A_D(i\eta)=W_D P_\parallel/[\eta(\eta+\gamma_D)]`$.
 
 ### 25. Spectral weight and the electron count
 
@@ -676,7 +676,7 @@ For a positive electron count, let $`M`$ be the coefficient of $`-1/z^2`$ in the
 ```math
 \begin{aligned}
 C&=k_e\,\frac{\hbar^2}{m_e}\left[\sum_i Z_i-Q\right]_+,\\
-M&=\sum_p d_p[B_p+\kappa_p\operatorname{Im}U(0)]\Omega_p^2 R_p
+M&=\sum_p d_p[B_p+\kappa_p\,\mathrm{Im}\,U(0)]\Omega_p^2 R_p
   +W_D P_\parallel .
 \end{aligned}
 ```
@@ -685,8 +685,8 @@ A trace normalization makes the moment dimensionless before eight successive squ
 
 ```math
 \begin{aligned}
-\sigma&=C+\operatorname{tr}M,\qquad c=C/\sigma,\\
-B&=\left[(M+C I)/\sigma\right]^{256},\qquad b=\operatorname{tr}(B)/3,\\
+\sigma&=C+\mathrm{tr}\,M,\qquad c=C/\sigma,\\
+B&=\left[(M+C I)/\sigma\right]^{256},\qquad b=\mathrm{tr}(B)/3,\\
 \Lambda&=\left[b+\sqrt{\tfrac23\lVert B-bI\rVert_F^2+10^{-14}b^2}\right]^{1/256},\\
 f&=\frac{c}{c+\rho_{10^{-5}}(\Lambda-2c)},\qquad f M\preceq C I .
 \end{aligned}
@@ -715,7 +715,7 @@ The window $`s_j`$ selects observed trapezoid intervals at nonnegative energies 
 
 ```math
 \begin{aligned}
-s_j&=\operatorname{sigmoid}\left[(E_g-0.25-E_j)/0.05\right],\qquad c_{ja}=s_jt_{ja},\\
+s_j&=\mathrm{sigmoid}\left[(E_g-0.25-E_j)/0.05\right],\qquad c_{ja}=s_jt_{ja},\\
 \mathcal N&=S\max\left(\sum_{ja}c_{ja},\,0.05n_{\rm axes}\right),\\
 L_{\rm edge}&=\frac{1-m}{\mathcal N}
  \sum_j\left[\sum_a c_{ja}y_{ja}
@@ -733,7 +733,7 @@ The causal pole model places the bound poles at $`\pm E_X-i\gamma_X`$ and the co
 \begin{aligned}
 K_X(z)&=\frac{d_X(E_X^2+\gamma_X^2)}{E_X^2-(z+i\gamma_X)^2},\\
 T_p&=I+(\sqrt{h_p}-1)P_\perp,\quad R_p^X=g_pT_pR_pT_p^{\mathsf T},\\
-A_X(z)&=K_X(z)R_X+\sum_{p>1}K_p(z)R_p^X .
+A_X(z)&=K_X(z)R_X+\sum_{p\gt 1}K_p(z)R_p^X .
 \end{aligned}
 ```
 
@@ -831,7 +831,7 @@ The adjoint of a complex-mode perturbation exchanges the electronic endpoints an
 In the absence of mobile carriers, the small-wave-number behavior of the longitudinal potential depends on the periodic dimension. For wire radius $`R`$ and wave number $`Q`$, the dipole factor multiplying the Green function gives
 
 ```math
-Q V_d(Q)\ \sim\
+Q V_d(Q) \sim
 \begin{cases}
 Q|\log(QR)|&d=1,\\
 \mathrm{constant}&d=2,\\
@@ -839,7 +839,7 @@ Q|\log(QR)|&d=1,\\
 \end{cases}
 ```
 
-For a sheet with normal $`\hat{\mathbf n}`$, define $`\mathbf Q=\mathbf q+\mathbf G`$, $`Q=\|\mathbf Q\|>0`$ and $`z_i=\hat{\mathbf n}\cdot(\boldsymbol\tau_i-\overline{\boldsymbol\tau})`$. In the dipole approximation with scalar range $`\xi`$, the source of a normal field and its value at an orbital center carry opposite phases,
+For a sheet with normal $`\hat{\mathbf n}`$, define $`\mathbf Q=\mathbf q+\mathbf G`$, $`Q=\|\mathbf Q\|\gt 0`$ and $`z_i=\hat{\mathbf n}\cdot(\boldsymbol\tau_i-\overline{\boldsymbol\tau})`$. In the dipole approximation with scalar range $`\xi`$, the source of a normal field and its value at an orbital center carry opposite phases,
 
 ```math
 \begin{aligned}

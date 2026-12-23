@@ -82,7 +82,7 @@ Translating both sites of the model sheet by the same amount leaves its harmonic
 
 The [regression run](docs/assets/experiments/regression.json) with PyTorch and Apple MLX available satisfied all 5,291 numerical criteria and completed 17 data-processing groups. Three criteria impose lower bounds on the antisymmetric exchange amplitude, the smallest overlap eigenvalue, and the exchange splitting. Each remaining criterion sets an upper bound on a numerical residual or a discrete indicator of failure.
 
-All 265 cases in the [pytest suite](tests/) passed. The tests distinguish a common in-plane phase from the layer height in the polar vertex and compare relaxed wire stiffness with a constrained harmonic solution. They also cover archive conversion, model selection, calculator outputs, and checkpoint evaluation. Several tests evaluate multiple [numerical bounds](docs/REPRODUCIBILITY.md#regression-suite-and-data-flow), including separate checks on observables and parameter gradients in the [backend comparison](docs/MLX_BACKEND_AND_PARITY.md).
+All 266 cases in the [pytest suite](tests/) passed. The tests distinguish a common in-plane phase from the layer height in the polar vertex and compare relaxed wire stiffness with a constrained harmonic solution. They also cover archive conversion, model selection, calculator outputs, and checkpoint evaluation. Several tests evaluate multiple [numerical bounds](docs/REPRODUCIBILITY.md#regression-suite-and-data-flow), including separate checks on observables and parameter gradients in the [backend comparison](docs/MLX_BACKEND_AND_PARITY.md).
 
 ## Training and model selection
 

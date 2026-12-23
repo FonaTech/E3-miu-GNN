@@ -136,7 +136,7 @@ Induced moments $`\mathbf p_i`$ respond to the charges and to one another, while
 
 ```math
 \boldsymbol\mu_f=-\nabla_{\mathbf f}U=s\boldsymbol\mu,\qquad
-\alpha_f=-c_\alpha^{-1}\operatorname{sym}\nabla_{\mathbf f}^2 U
+\alpha_f=-c_\alpha^{-1}\,\mathrm{sym}\,\nabla_{\mathbf f}^2 U
 =s^2\alpha .
 ```
 
@@ -151,7 +151,7 @@ The [atomic response](../kernel/11_energy/01_potential.py#L466-L511) combines po
 \frac{0.85a_i}{0.85a_i+\sqrt{\|B_i\|_{\rm F}^2+10^{-12}}}\,B_i .
 ```
 
-Here $`a_i>0`$ and $`B_i`$ is the unscaled traceless matrix. Since the Frobenius norm bounds its largest absolute eigenvalue, the correction leaves every eigenvalue of $`\alpha_i`$ above $`0.15a_i`$ in exact arithmetic. The [numerical evaluation](../kernel/11_energy/01_potential.py#L417) keeps this margin representable by rescaling the matrix before squaring its entries. The sum of these atomic tensors gives the local response before charge and dipole rearrangement.
+Here $`a_i\gt 0`$ and $`B_i`$ is the unscaled traceless matrix. Since the Frobenius norm bounds its largest absolute eigenvalue, the correction leaves every eigenvalue of $`\alpha_i`$ above $`0.15a_i`$ in exact arithmetic. The [numerical evaluation](../kernel/11_energy/01_potential.py#L417) keeps this margin representable by rescaling the matrix before squaring its entries. The sum of these atomic tensors gives the local response before charge and dipole rearrangement.
 
 An [optical residue](../kernel/04_geometry/04_elasticity.py#L95) can instead vanish along a direction forbidden by symmetry. A Cartesian factor combines an isotropic contribution, a projector onto open directions and a learned traceless tensor,
 
@@ -171,7 +171,7 @@ Transferring a small amount of charge between two atoms changes the local chemic
 \begin{aligned}
 U_q(q)&=b^{\mathsf T}q+\tfrac12 q^{\mathsf T}Aq,
 &\mathbf 1^{\mathsf T}q&=Q,\\
-A&=K+\operatorname{diag}(\eta)+\delta I,
+A&=K+\mathrm{diag}(\eta)+\delta I,
 &b&=\chi+\phi_{\rm ext}.
 \end{aligned}
 ```
@@ -240,7 +240,7 @@ Dispersion, induction, and subsequent feature updates also depend on the equilib
 
 ### Charge transfer at large separation
 
-A neutral pair at positions $`0`$ and $`L`$ illustrates how a global charge constraint affects dissociation. Writing the charges as $`q`$ and $`-q`$ leaves a single neutral curvature $`J=A_{11}+A_{22}-2A_{12}>0`$. Resolving the field along the pair axis gives the equilibrium charge and longitudinal polarizability,
+A neutral pair at positions $`0`$ and $`L`$ illustrates how a global charge constraint affects dissociation. Writing the charges as $`q`$ and $`-q`$ leaves a single neutral curvature $`J=A_{11}+A_{22}-2A_{12}\gt 0`$. Resolving the field along the pair axis gives the equilibrium charge and longitudinal polarizability,
 
 ```math
 \begin{aligned}
@@ -265,11 +265,11 @@ For Gaussian site densities, the Coulomb energy of a neutral variation is an int
 
 ```math
 x^{\mathsf T}B^{\mathsf T}
-\big[K+\operatorname{diag}(\eta)\big]Bx
+\big[K+\mathrm{diag}(\eta)\big]Bx
 \geq \min_i\eta_i\,\|x\|^2 .
 ```
 
-During a displacement, a different site can acquire the lowest hardness. The solver maintains continuity of the derivatives at such a crossing by using a smooth lower bound with fixed capacity $`D_{\max}=2^{24}`$. For $`1<N\leq D_{\max}`$ sites and $`\tau_q=10^{-5}`$ eV/e², the bound is
+During a displacement, a different site can acquire the lowest hardness. The solver maintains continuity of the derivatives at such a crossing by using a smooth lower bound with fixed capacity $`D_{\max}=2^{24}`$. For $`1\lt N\leq D_{\max}`$ sites and $`\tau_q=10^{-5}`$ eV/e², the bound is
 
 ```math
 \begin{aligned}
@@ -283,15 +283,15 @@ After factoring out the largest exponential, the sum including its prefactor lie
 
 The default chemical hardness floor of 0.25 eV/e² exceeds the stability target of 0.10 eV/e² by more than this margin. The Gaussian charge solve therefore adds zero curvature. Setting `qeq_molecular_hardness_min` above the common floor increases the free-space Gaussian hardness while retaining the same Coulomb self energy.
 
-For point charges and the direct pair kernel, the [spectral bound](../kernel/11_energy/03_electrostatics.py#L41) acts on $`M=B^{\mathsf T}[K+\operatorname{diag}(\eta)]B`$. The damped dipole equilibrium uses the same construction on its symmetric matrix in scaled coordinates. For $`d`$ active coordinates, subtracting the mean eigenvalue $`m=\operatorname{tr}M/d`$ gives the centered matrix $`C=M-mI`$. The target curvature $`f`$ sets the smoothing scale in the native units of each matrix.
+For point charges and the direct pair kernel, the [spectral bound](../kernel/11_energy/03_electrostatics.py#L41) acts on $`M=B^{\mathsf T}[K+\mathrm{diag}(\eta)]B`$. The damped dipole equilibrium uses the same construction on its symmetric matrix in scaled coordinates. For $`d`$ active coordinates, subtracting the mean eigenvalue $`m=\mathrm{tr}\,M/d`$ gives the centered matrix $`C=M-mI`$. The target curvature $`f`$ sets the smoothing scale in the native units of each matrix.
 
 ```math
 \begin{aligned}
 R^{16}&=\frac{D_{\max}}{d}
-  \operatorname{tr}\!\left[(C^2+10^{-8}I)^8\right],\\
+  \mathrm{tr}\left[(C^2+10^{-8}I)^8\right],\\
 p&=2^{24},\qquad \tau=10^{-8}+0.002|f|,\qquad S=R+p\tau,\\
 X&=I-C/S,\qquad
-u_p=\left[\frac{D_{\max}}{d}\operatorname{tr}(X^p)\right]^{1/p},\\
+u_p=\left[\frac{D_{\max}}{d}\,\mathrm{tr}(X^p)\right]^{1/p},\\
 \ell&=m-S(u_p-1).
 \end{aligned}
 ```
@@ -313,7 +313,7 @@ The solver converts the curvature deficit $`g=f-\ell`$ into a nonnegative shift,
 \delta(g)=
 \begin{cases}
 0 & g\le -w,\\
-w t^4(5-6t+2t^2) & -w<g<w,\\
+w t^4(5-6t+2t^2) & -w\lt g\lt w,\\
 g & g\ge w,
 \end{cases}
 \qquad t=\frac{1+g/w}{2}.
@@ -348,7 +348,7 @@ In other periodic calculations, `enable_pme=True` selects explicit lattice sums 
 Two spherical Gaussian charges of widths $`s_i`$ and $`s_j`$ have a relative coordinate with variance $`s_{ij}^2=s_i^2+s_j^2`$ along each axis. Averaging the free-space Coulomb potential over this relative coordinate gives the interaction and its diagonal limit,
 
 ```math
-K_{ij}=k_e\frac{\operatorname{erf}(r_{ij}/\sqrt{2s_{ij}^2})}{r_{ij}},
+K_{ij}=k_e\frac{\mathrm{erf}(r_{ij}/\sqrt{2s_{ij}^2})}{r_{ij}},
 \qquad
 K_{ii}=\frac{k_e}{\sqrt{\pi}\,s_i}.
 ```
@@ -402,11 +402,11 @@ Here $`L`$ denotes the wire period and $`A`$ the sheet area. For a cell of charg
 The [wire calculation](../kernel/11_energy/03_electrostatics.py#L586) also admits a split into real-space images and reciprocal modes. For a repeat length $`L`$, axial separation $`z`$, and transverse separation $`\rho`$, the image radii are $`r_n^2=\rho^2+(z+nL)^2`$. The Ewald parameter $`a_{\rm E}`$ sets the range of the real-space complement, with each Gaussian pair contributing a term proportional to
 
 ```math
-\frac{\operatorname{erfc}(a_{\rm E}r_n)
--\operatorname{erfc}(r_n/\sqrt{2s_{ij}^2})}{r_n}.
+\frac{\mathrm{erfc}(a_{\rm E}r_n)
+-\mathrm{erfc}(r_n/\sqrt{2s_{ij}^2})}{r_n}.
 ```
 
-For point charges the second complementary error function vanishes at finite separation. Removing the central self pair leaves the diagonal subtraction $`-2k_e a_{\rm E}/\sqrt{\pi}`$ in $`K`$. For $`k_m=2\pi m/L`$ with $`m>0`$, combining opposite reciprocal vectors gives the contribution
+For point charges the second complementary error function vanishes at finite separation. Removing the central self pair leaves the diagonal subtraction $`-2k_e a_{\rm E}/\sqrt{\pi}`$ in $`K`$. For $`k_m=2\pi m/L`$ with $`m\gt 0`$, combining opposite reciprocal vectors gives the contribution
 
 ```math
 K_{\ne0}(z,\rho)=\frac{2k_e}{L}
@@ -422,8 +422,8 @@ The uniform axial mode retains the transverse dependence and the potential refer
 \begin{aligned}
 K_0(\rho)&=\frac{k_e}{L}
 \left[2\log(2a_{\rm E}\sqrt{a_{\rm ref}})
--\operatorname{Ein}(a_{\rm E}^2\rho^2)\right],\\
-\operatorname{Ein}(x)&=\int_0^x\frac{1-e^{-t}}{t}\,dt .
+-\mathrm{Ein}(a_{\rm E}^2\rho^2)\right],\\
+\mathrm{Ein}(x)&=\int_0^x\frac{1-e^{-t}}{t}\,dt .
 \end{aligned}
 ```
 
@@ -467,7 +467,7 @@ In a point-charge Ewald sum the auxiliary width $`\sigma`$ determines how the Co
 \begin{aligned}
 \frac{U_{q,\rm Coul}}{k_e}
 ={}&\frac12\sum_{ij\mathbf T}'q_iq_j
-\frac{\operatorname{erfc}(r_{ij\mathbf T}/(\sqrt{2}\sigma))}
+\frac{\mathrm{erfc}(r_{ij\mathbf T}/(\sqrt{2}\sigma))}
      {r_{ij\mathbf T}}\\
 &+\frac{2\pi}{V}\sum_{\mathbf G\ne0}
 \frac{e^{-\sigma^2G^2/2}}{G^2}|S_0(\mathbf G)|^2\\
@@ -554,7 +554,7 @@ Substituting $`p=Lx`$ gives a symmetric linear system in which a dimensionless s
 
 ```math
 \begin{aligned}
-M&=I-\operatorname{sym}(L^{\mathsf T}TL)+\delta_p I,& y&=L^{\mathsf T}b,\\
+M&=I-\mathrm{sym}(L^{\mathsf T}TL)+\delta_p I,& y&=L^{\mathsf T}b,\\
 U_{\rm ind}(x)&=\tfrac12 x^{\mathsf T}Mx-x^{\mathsf T}y,& Mx&=y .
 \end{aligned}
 ```
@@ -568,7 +568,7 @@ In the `gaussian_open` calculation, the electric field and dipole interaction te
 \frac{c_0}{0.8}\sqrt{\|A_i\|_{\rm F}^2+10^{-22}} .
 ```
 
-The second derivative of the isolated Gaussian potential contributes a self term $`c_0 I/\sigma_i^3`$. Let $`G`$ denote the positive semidefinite matrix of the dipole-density Fourier energy, including the on-site term. With $`T=\operatorname{diag}_i(c_0 I/\sigma_i^3)-G`$ and $`\delta_p=0`$, the scaled curvature satisfies
+The second derivative of the isolated Gaussian potential contributes a self term $`c_0 I/\sigma_i^3`$. Let $`G`$ denote the positive semidefinite matrix of the dipole-density Fourier energy, including the on-site term. With $`T=\mathrm{diag}_i(c_0 I/\sigma_i^3)-G`$ and $`\delta_p=0`$, the scaled curvature satisfies
 
 ```math
 x^{\mathsf T}Mx
@@ -713,7 +713,7 @@ Positive $`J_{ij}`$ favors parallel spins in an isolated pair with fixed spin le
 Scalar gates weight the rank-two channels equally across the five components of each irreducible tensor. Converting the weighted sum to a Cartesian matrix $`B_i`$ and removing its trace gives the single-ion anisotropy,
 
 ```math
-D_i=\tfrac12(B_i+B_i^{\mathsf T})-\tfrac13\operatorname{tr}(B_i)I .
+D_i=\tfrac12(B_i+B_i^{\mathsf T})-\tfrac13\,\mathrm{tr}(B_i)I .
 ```
 
 Removing the trace separates orientational energy from a term constant at fixed spin length. For a fixed tensor, its contribution to the effective field is $`-2D_i\mathbf S_i`$. A spin along a principal axis experiences no anisotropy torque, even where this Cartesian derivative is large.
@@ -758,7 +758,7 @@ U_{ij}(\theta)=-J_{ij}\cos\theta+D_{ij,y}\sin\theta,\qquad
 U_{ij}(\theta)-U_{ij}(-\theta)=2D_{ij,y}\sin\theta .
 ```
 
-For $`J_{ij}>0`$, minimizing the pair energy at fixed spin length gives $`\tan\theta=-D_{ij,y}/J_{ij}`$ with $`\cos\theta>0`$. In the full spin energy, the off-diagonal anisotropy at site $`j`$ contributes $`4(D_j)_{xz}\sin\theta\cos\theta`$ to the same angular difference. A bond between periodic copies of the same site has zero chiral energy because the two copies carry the same spin.
+For $`J_{ij}\gt 0`$, minimizing the pair energy at fixed spin length gives $`\tan\theta=-D_{ij,y}/J_{ij}`$ with $`\cos\theta\gt 0`$. In the full spin energy, the off-diagonal anisotropy at site $`j`$ contributes $`4(D_j)_{xz}\sin\theta\cos\theta`$ to the same angular difference. A bond between periodic copies of the same site has zero chiral energy because the two copies carry the same spin.
 
 Differentiating the pair energy at fixed coefficients gives a contribution to the effective field at each endpoint,
 
@@ -830,7 +830,7 @@ M_d=\sqrt{\det(A_p A_p^{\mathsf T})},\qquad
 P=A_p^{\mathsf T}(A_p A_p^{\mathsf T})^{-1}A_p .
 ```
 
-The [strain calculation](../kernel/11_energy/02_derivatives.py#L381) applies $`I+P\operatorname{sym}(\varepsilon)P`$ to the positions, lattice vectors and periodic edge translations. Deforming the translations ensures that equivalent bonds crossing different cell faces experience the same strain. If $`G`$ is the derivative of the cell energy under an unrestricted affine deformation at the identity, the [tensile-positive stress](../kernel/11_energy/02_derivatives.py#L631) in energy per physical measure is
+The [strain calculation](../kernel/11_energy/02_derivatives.py#L381) applies $`I+P\,\mathrm{sym}(\varepsilon)P`$ to the positions, lattice vectors and periodic edge translations. Deforming the translations ensures that equivalent bonds crossing different cell faces experience the same strain. If $`G`$ is the derivative of the cell energy under an unrestricted affine deformation at the identity, the [tensile-positive stress](../kernel/11_energy/02_derivatives.py#L631) in energy per physical measure is
 
 ```math
 \sigma^{(d)}=\frac{P(G+G^{\mathsf T})P}{2M_d}.
@@ -1081,7 +1081,7 @@ For larger systems an independent Krylov projection samples up to eight directio
 
 ### Mode charges and the optical limit
 
-Mass weighting connects the static internal response to the vibrational spectrum. Let the columns of $`J`$ span the internal displacements with the inverse square roots of the masses included. For modes $`J^{\mathsf T}KJ e_\nu=\lambda_\nu e_\nu`$ with $`\lambda_\nu>0`$, the mode charge and static ionic polarizability are
+Mass weighting connects the static internal response to the vibrational spectrum. Let the columns of $`J`$ span the internal displacements with the inverse square roots of the masses included. For modes $`J^{\mathsf T}KJ e_\nu=\lambda_\nu e_\nu`$ with $`\lambda_\nu\gt 0`$, the mode charge and static ionic polarizability are
 
 ```math
 z_\nu=ZJ e_\nu,\qquad
@@ -1099,7 +1099,7 @@ Near zero frequency, the [compliance filter](../kernel/09_hamiltonian/04_superce
 f_h(\lambda)=
 \begin{cases}
 0 & \lambda\leq 0,\\
-z^3(15-24z+10z^2)/h & 0<\lambda<h,\\
+z^3(15-24z+10z^2)/h & 0\lt\lambda\lt h,\\
 1/\lambda & \lambda\geq h .
 \end{cases}
 ```
@@ -1170,17 +1170,17 @@ Collect the orthonormal reference eigenvectors of structure $`g`$ in the columns
 \begin{aligned}
 D_g'&=U_{*g}^\dagger(\widehat H_g-H_{*g})U_{*g}\\
 &=U_{*g}^\dagger\widehat H_g U_{*g}
--\operatorname{diag}(\epsilon_{*g,1},\ldots,\epsilon_{*g,K}).
+-\mathrm{diag}(\epsilon_{*g,1},\ldots,\epsilon_{*g,K}).
 \end{aligned}
 ```
 
-For nonnegative sample weights with $`W=\sum_g w_g>0`$ and $`K>1`$, the [alignment loss](../kernel/02_archives/08_reductions.py#L114) averages the diagonal shifts and the independent off-diagonal couplings separately,
+For nonnegative sample weights with $`W=\sum_g w_g\gt 0`$ and $`K\gt 1`$, the [alignment loss](../kernel/02_archives/08_reductions.py#L114) averages the diagonal shifts and the independent off-diagonal couplings separately,
 
 ```math
 \begin{aligned}
 L_{\rm d}&=\frac{1}{WK}\sum_g w_g\sum_i |D'_{g,ii}|^2,\\
 L_{\rm o}&=\frac{2}{WK(K-1)}
-            \sum_g w_g\sum_{i<j}|D'_{g,ij}|^2,\\
+            \sum_g w_g\sum_{i\lt j}|D'_{g,ij}|^2,\\
 L_{\rm WA}&=\lambda_{\rm d}L_{\rm d}+\lambda_{\rm o}L_{\rm o}.
 \end{aligned}
 ```

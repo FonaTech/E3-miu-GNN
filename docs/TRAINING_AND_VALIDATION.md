@@ -305,7 +305,7 @@ Center the initial coordinates $`\mathbf x_i`$ and set $`R^2=\sum_i|\mathbf x_i|
 F_q=\sum_i\mathbf F_i\cdot\frac{\mathbf x_i}{R}.
 ```
 
-Throughout the scan all six pair distances stay within the cutoff. Define $`K_n=\sum_{i<j}(\sigma/r_{ij})^n`$ using the initial distances and let $`U_c`$ be six times the pair energy at the cutoff before shifting. Differentiation of the Lennard–Jones energy gives
+Throughout the scan all six pair distances stay within the cutoff. Define $`K_n=\sum_{i\lt j}(\sigma/r_{ij})^n`$ using the initial distances and let $`U_c`$ be six times the pair energy at the cutoff before shifting. Differentiation of the Lennard–Jones energy gives
 
 ```math
 \begin{aligned}

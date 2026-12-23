@@ -43,7 +43,7 @@ The [electronic prior](../kernel/05_response/01_electronic_prior.py#L252) assign
 | Prior field | Physical interpretation |
 | --- | --- |
 | `fundamental_gap_pos_ev` | Positive gap conditional on an insulating state |
-| `zero_gap_logit`, `zero_gap_prob` | Raw logit $`u`$ and temperature-scaled probability $`\operatorname{sigmoid}(u/T)`$ |
+| `zero_gap_logit`, `zero_gap_prob` | Raw logit $`u`$ and temperature-scaled probability $`\mathrm{sigmoid}(u/T)`$ |
 | `fundamental_gap_ev`, `band_gap` | Gap after applying the reporting threshold |
 | `fundamental_gap_expected_ev` | Positive gap weighted by the insulating probability |
 | `direct_gap_ev` | Lowest vertical energy on the primary one-electron axis |
@@ -66,7 +66,7 @@ E_{\mathrm{dir}}=s(f+t)+\epsilon_g .
 
 The [gap floor](../kernel/05_response/01_electronic_prior.py#L14) of 0.0001 eV keeps the conditional insulating gap positive even when the softplus output approaches zero. At f = d = 0 the constant a sets the initial direct excess to 0.02 ln 2 eV. The monotonicity of s then preserves the ordering of the two one-electron gaps for any f and d.
 
-A signed shift $`c`$ on the direct-gap coordinate accounts for a quasiparticle correction of either sign. A separate sigmoid output $`0<r<1`$ sets the fraction of that gap retained by the optically excited pair. The corresponding [transition energies](../kernel/05_response/01_electronic_prior.py#L199) satisfy
+A signed shift $`c`$ on the direct-gap coordinate accounts for a quasiparticle correction of either sign. A separate sigmoid output $`0\lt r\lt 1`$ sets the fraction of that gap retained by the optically excited pair. The corresponding [transition energies](../kernel/05_response/01_electronic_prior.py#L199) satisfy
 
 ```math
 \begin{aligned}
@@ -82,7 +82,7 @@ Spin–orbit coupling can close a gap that appears in a scalar-relativistic band
 
 ### Classifying a metal and driving a current
 
-For logit $`u`$ and positive temperature $`T`$, the prior assigns a probability to a vanishing band gap, $`p=\operatorname{sigmoid}(u/T)`$. A threshold [calibrated on the training records](MULTISOURCE_AND_CALIBRATION.md) determines when the reported gap takes the value zero. Below that threshold the reported gap equals the conditional insulating value, while its expectation weights the same value by $`1-p`$.
+For logit $`u`$ and positive temperature $`T`$, the prior assigns a probability to a vanishing band gap, $`p=\mathrm{sigmoid}(u/T)`$. A threshold [calibrated on the training records](MULTISOURCE_AND_CALIBRATION.md) determines when the reported gap takes the value zero. Below that threshold the reported gap equals the conditional insulating value, while its expectation weights the same value by $`1-p`$.
 
 A separate [carrier gate](../kernel/05_response/01_electronic_prior.py#L355) uses the independent-particle probability $`p_{\mathrm{IPA}}`$ and a carrier threshold $`\tau_{\mathrm{car}}`$ that defaults to 0.5. The gate varies continuously, so a structure below the reporting threshold can still carry a finite spectral weight. A positive amplitude and the number of atoms convert this weight into the Drude coefficient $`W_D`$.
 
@@ -95,17 +95,17 @@ A_D(z)=-\frac{W_D P_\parallel}{z(z+i\gamma_D)} .
 The projector $`P_\parallel`$ permits current along the periodic axes and vanishes for an isolated molecule. Along an active direction, the [Drude response](../kernel/05_response/04_optical_kernel.py#L501-L512) at real positive photon energy has the two quadratures
 
 ```math
-\operatorname{Re} A_D=-\frac{W_D}{E^2+\gamma_D^2},\qquad
-\operatorname{Im} A_D=\frac{W_D\gamma_D}{E(E^2+\gamma_D^2)} .
+\mathrm{Re}\,A_D=-\frac{W_D}{E^2+\gamma_D^2},\qquad
+\mathrm{Im}\,A_D=\frac{W_D\gamma_D}{E(E^2+\gamma_D^2)} .
 ```
 
-The product $`E\operatorname{Im} A_D`$ tends to $`W_D/\gamma_D`$, the low-frequency transport weight in this convention. A conductor therefore has a singular dipole response even for a finite scattering rate. At exactly zero grid energy the intrinsic output stores the regular term of the Laurent expansion,
+The product $`E\,\mathrm{Im}\,A_D`$ tends to $`W_D/\gamma_D`$, the low-frequency transport weight in this convention. A conductor therefore has a singular dipole response even for a finite scattering rate. At exactly zero grid energy the intrinsic output stores the regular term of the Laurent expansion,
 
 ```math
 A_D(z)=\frac{iW_D}{\gamma_D z}-\frac{W_D}{\gamma_D^2}+O(z).
 ```
 
-The fixed-ion interband tensor excludes the entire Drude contribution, including its regular term at the origin. An observation width $`\eta>0`$ instead samples the analytic function at $`z=E+i\eta`$, giving $`W_D/[\eta(\eta+\gamma_D)]`$ at the first grid point. Sampling the imaginary axis and taking the finite part on the real axis thus yield values of opposite sign.
+The fixed-ion interband tensor excludes the entire Drude contribution, including its regular term at the origin. An observation width $`\eta\gt 0`$ instead samples the analytic function at $`z=E+i\eta`$, giving $`W_D/[\eta(\eta+\gamma_D)]`$ at the first grid point. Sampling the imaginary axis and taking the finite part on the real axis thus yield values of opposite sign.
 
 ## Absorption at the continuum edge
 
@@ -150,16 +150,16 @@ V(z)&=\frac{2}{3}\left(a+b-\frac{ab}{a+b}\right).
 \end{aligned}
 ```
 
-Factoring the difference of two cubes in this integral avoids subtracting two large terms far above threshold. Below $`E_-`$ the retarded roots remain purely imaginary on the positive real axis. Once the photon energy enters the interval $`E_-<E<E_+`$, only a fraction of them contributes to the [real part](../kernel/05_response/03_causal_response.py#L3),
+Factoring the difference of two cubes in this integral avoids subtracting two large terms far above threshold. Below $`E_-`$ the retarded roots remain purely imaginary on the positive real axis. Once the photon energy enters the interval $`E_-\lt E\lt E_+`$, only a fraction of them contributes to the [real part](../kernel/05_response/03_causal_response.py#L3),
 
 ```math
-\operatorname{Re} V(E+i0^+)=
+\mathrm{Re}\,V(E+i0^+)=
 \frac{2(E^2-E_-^2)^{3/2}}{3(E_+^2-E_-^2)} .
 ```
 
 The exponent of this continuum envelope combines the square-root onset of one channel with the increasing fraction of open channels. In a crystal, band curvatures, dimensionality and selection rules determine the actual joint density of states and its optical weight. The [orbital calculation](QUANTUM_BAND_AND_EPC.md#optical-transitions-in-the-orbital-basis) resolves those effects through transition energies and matrix elements on a wave-vector mesh.
 
-The metallic fraction $`m`$ mixes the continuum with an Ohmic damping term. Close to the edge, normalizing a width by the velocity at resonance alone would amplify a pole with vanishing phase space. Writing $`v(E)=\operatorname{Re}V(E+i0^+)`$, the normalization includes the available phase space one linewidth above the edge in quadrature,
+The metallic fraction $`m`$ mixes the continuum with an Ohmic damping term. Close to the edge, normalizing a width by the velocity at resonance alone would amplify a pole with vanishing phase space. Writing $`v(E)=\mathrm{Re}\,V(E+i0^+)`$, the normalization includes the available phase space one linewidth above the edge in quadrature,
 
 ```math
 \begin{aligned}
@@ -167,7 +167,7 @@ U(z)&=m z+(1-m)V(z),\\
 B_p&=1+(\gamma_p/\Omega_p)^2,\\
 v_{\mathrm{eff},p}&=\sqrt{v(\Omega_p)^2+v(E_-+\gamma_p)^2},\\
 \kappa_p&=\frac{2\gamma_p}{\Omega_p[m\Omega_p+(1-m)v_{\mathrm{eff},p}]},\\
-N_p&=d_p\bigl[B_p+\kappa_p\operatorname{Im}U(0)\bigr].
+N_p&=d_p\bigl[B_p+\kappa_p\,\mathrm{Im}\,U(0)\bigr].
 \end{aligned}
 ```
 
@@ -179,15 +179,15 @@ K_p(z)=\frac{N_p}{B_p-(z/\Omega_p)^2-i \kappa_p U(z)} .
 
 The numerator fixes $`K_p(0)=d_p`$, and the leading term at large energy is $`-N_p\Omega_p^2/z^2`$. For a purely insulating channel with $`m=0`$, the undisturbed continuum produces a real shift and zero absorption below $`E_-`$. A nonzero metallic fraction introduces low-energy loss even in the absence of instrumental broadening.
 
-The sign of the imaginary part of $`D_p(z)/z`$ determines whether a pole can enter the upper half-plane. For $`z=x+iy`$ with $`y>0`$, each retarded root has positive imaginary part and a real part with the sign of $`x`$. The ratio $`U(z)/z`$ therefore has a positive real part, which fixes the sign of the last term in
+The sign of the imaginary part of $`D_p(z)/z`$ determines whether a pole can enter the upper half-plane. For $`z=x+iy`$ with $`y\gt 0`$, each retarded root has positive imaginary part and a real part with the sign of $`x`$. The ratio $`U(z)/z`$ therefore has a positive real part, which fixes the sign of the last term in
 
 ```math
-\operatorname{Im}\frac{D_p(z)}{z}
+\mathrm{Im}\,\frac{D_p(z)}{z}
 =-\frac{B_p y}{|z|^2}-\frac{y}{\Omega_p^2}
--\kappa_p\operatorname{Re}\frac{U(z)}{z}<0 .
+-\kappa_p\,\mathrm{Re}\,\frac{U(z)}{z}\lt 0 .
 ```
 
-A strictly negative imaginary part excludes any zero of $`D_p`$ in the upper half-plane. On the positive real axis $`\operatorname{Im}K_p`$ has the sign of $`\operatorname{Re}U`$, so each pole contributes nonnegative absorption. For a reciprocal interband tensor decaying at high frequency, the dispersion relation connects this absorption to the static response.
+A strictly negative imaginary part excludes any zero of $`D_p`$ in the upper half-plane. On the positive real axis $`\mathrm{Im}\,K_p`$ has the sign of $`\mathrm{Re}\,U`$, so each pole contributes nonnegative absorption. For a reciprocal interband tensor decaying at high frequency, the dispersion relation connects this absorption to the static response.
 
 ```math
 \mathrm{Re}\,A_{ij}(0)=
@@ -245,7 +245,7 @@ At high energy the leading correction $`-ADA`$ falls as $`z^{-4}`$, leaving the 
 
 ### Transition-dependent charge vertices
 
-An external electric field and the induced charge can couple differently to the same transition. The [modal option](../kernel/05_response/03_causal_response.py#L911) assigns each transition a charge vertex $`1+u_p`$. The bounded corrections $`u_p`$ have zero mean under the static weights $`d_p\operatorname{Tr}R_p`$, fixing the mean charge vertex at unity.
+An external electric field and the induced charge can couple differently to the same transition. The [modal option](../kernel/05_response/03_causal_response.py#L911) assigns each transition a charge vertex $`1+u_p`$. The bounded corrections $`u_p`$ have zero mean under the static weights $`d_p\,\mathrm{Tr}\,R_p`$, fixing the mean charge vertex at unity.
 
 ```math
 \begin{aligned}
@@ -277,7 +277,7 @@ At zero energy the dipole strengths sum to one, so the intrinsic in-plane respon
 
 **Table 2. Simulated in-plane polarizability with a scalar reaction field.** The coefficient $`D`$ has inverse response units. The observed column samples $`z=i\,0.05`$ eV. The peak of the dissipative quadrature uses a grid between 0 and 6 eV in steps of 0.01 eV.
 
-| $`D`$ | Intrinsic static value | Observed real part at zero | Peak of $`\operatorname{Im}A_{xx}`$ (eV) |
+| $`D`$ | Intrinsic static value | Observed real part at zero | Peak of $`\mathrm{Im}\,A_{xx}`$ (eV) |
 | ---: | ---: | ---: | ---: |
 | 0 | 5.50000 | 5.49835 | 2.60 |
 | 0.08 | 3.81944 | 3.81865 | 4.18 |
@@ -303,10 +303,10 @@ For a real symmetric matrix $`B`$ in three dimensions, its mean eigenvalue $`b`$
 
 ```math
 \begin{aligned}
-B&=(M_\infty+C I)^{256},\qquad b=\operatorname{Tr}(B)/3,\\
+B&=(M_\infty+C I)^{256},\qquad b=\mathrm{Tr}(B)/3,\\
 \Lambda&=\left[b+\sqrt{2/3}\,\lVert B-bI\rVert_F\right]^{1/256}-C,\\
 \lambda_{\max}(M_\infty)&\le\Lambda,\qquad
-f=\frac{C}{\max(C,\Lambda)}\quad(C>0).
+f=\frac{C}{\max(C,\Lambda)}\quad(C\gt 0).
 \end{aligned}
 ```
 
@@ -351,7 +351,7 @@ The damped bound line has poles at $`\pm E_X-i\gamma_X`$. Its static weight $`d_
 ```math
 K_X(z)=\frac{d_X(E_X^2+\gamma_X^2)}
 {E_X^2-(z+i\gamma_X)^2},\qquad
-A_X(z)=K_X(z)R_X+\sum_{p>1}K_p(z)R_p^X .
+A_X(z)=K_X(z)R_X+\sum_{p\gt 1}K_p(z)R_p^X .
 ```
 
 The first decay threshold $`E_X+E_b`$ recovers the quasiparticle gap when the energy floor is inactive and both energies use the same reference. The continuum centers move upward by the binding energy relative to their positions on the exciton axis. The linewidth of the bound state can leave a low-energy tail even when the unbound continuum has no support there.
@@ -564,16 +564,16 @@ Static matching fixes an inverse energy moment of the absorption, whereas the el
 M_{\rm new}=T M T^{\mathsf T}+M_h R .
 ```
 
-A target three times the original isotropic polarizability triples the moment when the profile follows the original line shape. Thus the [oscillator budget](#spectral-weight-and-the-observed-tail) on the input poles need not survive static matching. A passive interband spectrum with onset $`E_g>0`$ and a fixed total electron budget imposes two bounds on the target,
+A target three times the original isotropic polarizability triples the moment when the profile follows the original line shape. Thus the [oscillator budget](#spectral-weight-and-the-observed-tail) on the input poles need not survive static matching. A passive interband spectrum with onset $`E_g\gt 0`$ and a fixed total electron budget imposes two bounds on the target,
 
 ```math
 E_g^2 B \preceq M_{\rm new},\qquad
 M_{\rm new}+W_D P_\parallel\preceq C I .
 ```
 
-The first inequality follows by replacing $`E^2`$ with $`E_g^2`$ inside the first moment written as an integral over $`\operatorname{Im} A(E)/E`$. These inequalities test whether a measured onset, a field curvature and an assigned carrier weight can describe the same spectrum.
+The first inequality follows by replacing $`E^2`$ with $`E_g^2`$ inside the first moment written as an integral over $`\mathrm{Im}\,A(E)/E`$. These inequalities test whether a measured onset, a field curvature and an assigned carrier weight can describe the same spectrum.
 
-Static field matching changes the oscillator strengths even when it leaves every transition energy fixed. With `optical_sum_budget=True`, the native continuum calculation therefore tests the upper bound again. For a nonzero interband trace, the residual profile carries $`M_h=\operatorname{tr}M/\operatorname{tr}A(0)`$. If the trace vanishes, the [unit-static fallback pole](../tests/test_optical_limits.py) supplies the high-frequency numerator. A negative eigenvalue of $`CI-M_{\rm new}-W_D P_\parallel`$ beyond roundoff identifies an incompatible target and stops the calculation. An external transition basis requires an independent sum over its retained states.
+Static field matching changes the oscillator strengths even when it leaves every transition energy fixed. With `optical_sum_budget=True`, the native continuum calculation therefore tests the upper bound again. For a nonzero interband trace, the residual profile carries $`M_h=\mathrm{tr}\,M/\mathrm{tr}\,A(0)`$. If the trace vanishes, the [unit-static fallback pole](../tests/test_optical_limits.py) supplies the high-frequency numerator. A negative eigenvalue of $`CI-M_{\rm new}-W_D P_\parallel`$ beyond roundoff identifies an incompatible target and stops the calculation. An external transition basis requires an independent sum over its retained states.
 
 ### Motion of the ions
 

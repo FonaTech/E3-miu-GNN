@@ -162,7 +162,7 @@ The 32 Tiny test geometries supply 397 charges, 96 dipole components, and 288 po
 
 ### Isotropic and directional response
 
-Changing only the mean diagonal of a polarizability tensor shifts the response along every axis by the same amount. For a tensor error $`D`$, write $`s=\operatorname{tr}(D)/3`$ and $`A=D-sI`$. The scalar and traceless parts are orthogonal in the Frobenius inner product. The mean squared error over the nine components then satisfies
+Changing only the mean diagonal of a polarizability tensor shifts the response along every axis by the same amount. For a tensor error $`D`$, write $`s=\mathrm{tr}(D)/3`$ and $`A=D-sI`$. The scalar and traceless parts are orthogonal in the Frobenius inner product. The mean squared error over the nine components then satisfies
 
 ```math
 \frac{1}{9}\left\langle\lVert D\rVert_F^2\right\rangle
@@ -222,7 +222,7 @@ Each field pair constrains the secant of the cell dipole along the third Cartesi
 The axial response depends on $`\alpha_{zz}`$, while the two transverse components depend on $`\alpha_{xz}`$ and $`\alpha_{yz}`$. An isotropic tensor predicts a change parallel to the applied field. A bond model assigns an axis $`\mathbf u`$ to each O–H contact within a radius $`r_c`$ of 1.5 Å. It fits separate coefficients for the identity, the weighted contact count times the identity, and the traceless bond tensor
 
 ```math
-\sum_{r<r_c} \left[1-(r/r_c)^2\right]^3
+\sum_{r\lt r_c} \left[1-(r/r_c)^2\right]^3
 \left(\mathbf u\mathbf u^{\mathsf T}-I/3\right).
 ```
 

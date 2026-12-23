@@ -144,7 +144,7 @@ Consider two identical neighbors with directions $`\mathbf u`$ and $`\mathbf w`$
 
 ```math
 \mathbf u\cdot\mathbf w=\cos\theta,\qquad
-\operatorname{Tr}\!\left[T(\mathbf u)^{\mathsf T}T(\mathbf w)\right]
+\mathrm{Tr}\left[T(\mathbf u)^{\mathsf T}T(\mathbf w)\right]
 =\cos^2\theta-\tfrac13 .
 ```
 

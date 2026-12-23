@@ -45,6 +45,7 @@ E3-miu-GNN/
 │   ├── test_checkpoint_surface.py     Selection of the potential from metadata and labels
 │   ├── test_coupled_limits.py         Limits of the coupled electric and spin energy
 │   ├── test_deepspin.py               Spin labels and field units for nickel oxide
+│   ├── test_documentation_math.py     GitHub syntax for inline and displayed equations
 │   ├── test_electric_branch.py        Electric work and periodic representatives
 │   ├── test_electrostatic_limits.py   Image sums and permanent dipoles
 │   ├── test_epc_folded_carriers.py    Carrier screening and lattice response

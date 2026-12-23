@@ -486,8 +486,8 @@ The local contribution couples adjacent angular momenta through skew matrices ac
 
 ```math
 \begin{aligned}
-o_i&=\frac{\operatorname{Tr}H_{ii}(\mathbf 0)}
-            {\operatorname{Tr}S_{ii}(\mathbf 0)},\\
+o_i&=\frac{\mathrm{Tr}\,H_{ii}(\mathbf 0)}
+            {\mathrm{Tr}\,S_{ii}(\mathbf 0)},\\
 \mathbf L_{ij}(\mathbf n)
 &=\frac{\mathbf d_{ij}(\mathbf n)}{\hbar^2/m_e}
 \left[H_{ij}(\mathbf n)-\tfrac12(o_i+o_j)S_{ij}(\mathbf n)\right].
@@ -537,14 +537,14 @@ The opposite phases of the source and the observing orbital cancel under a commo
 
 When cell replication folds several primitive wave vectors onto the same supercell momentum, the physical range of the interaction still determines which wavelengths follow the lattice. The [projection of each source](../tests/test_epc_folded_carriers.py) uses a reference wave number $`Q_c=\sqrt{\xi}`$ for the Gaussian factor $`e^{-Q^2/(4\xi)}`$. For an anisotropic factor $`e^{-\mathbf Q^{\mathsf T}A\mathbf Q}`$ the reference becomes $`1/(2\sqrt{\lambda_{\min}})`$, where $`\lambda_{\min}`$ is the smallest eigenvalue of $`A`$ in the periodic subspace.
 
-Let $`\mathbf p`$ run over the Cartesian vectors $`\mathbf q+\mathbf G`$ with magnitude $`p<Q_c`$, including the uniform pattern at the zone center. This pattern enforces invariance under translation and carries no Coulomb weight. For a cell with $`N`$ sites, the weighted translation patterns and their regularized Gram matrix take the form
+Let $`\mathbf p`$ run over the Cartesian vectors $`\mathbf q+\mathbf G`$ with magnitude $`p\lt Q_c`$, including the uniform pattern at the zone center. This pattern enforces invariance under translation and carries no Coulomb weight. For a cell with $`N`$ sites, the weighted translation patterns and their regularized Gram matrix take the form
 
 ```math
 \begin{aligned}
-h(t)&=(1-t)^3(1+3t+6t^2) \quad (0\le t<1),\\
+h(t)&=(1-t)^3(1+3t+6t^2) \quad (0\le t\lt 1),\\
 w_p&=h(p/Q_c),\qquad
 X_{a\mathbf p}=\sqrt{w_p/N}\,e^{i\mathbf p\cdot\boldsymbol\tau_a},\\
-A_X&=X^\dagger X+\operatorname{diag}(1-w_p).
+A_X&=X^\dagger X+\mathrm{diag}(1-w_p).
 \end{aligned}
 ```
 
@@ -554,7 +554,7 @@ The cutoff $`h`$ vanishes for $`t\ge 1`$, and the uniform pattern is the only on
 \begin{aligned}
 \eta_{Qp}
 &=\begin{cases}
-h\!\left(b(p/Q_c)/b(Q/Q_c)\right),&0<Q<Q_c,\\
+h\!\left(b(p/Q_c)/b(Q/Q_c)\right),&0\lt Q\lt Q_c,\\
 1,&Q\ge Q_c,
 \end{cases}\\
 Y_{\mathbf Q\mathbf p}&=\eta_{Qp}(s_{\mathbf Q} X)_{\mathbf p},\\
@@ -706,7 +706,7 @@ In the [two-site model](assets/scripts/measure_quantum.py), a wave vector along 
 
 ### Electronic linewidth and thermal occupation
 
-A large matrix element broadens an electronic level only when the energy difference and occupations admit scattering. Let $`\Delta`$ be the initial minus final electron energy and $`\Omega=\hbar\omega_\nu>0`$ the phonon energy. With Bose occupation $`N`$, final-state Fermi occupation $`f`$ and a normalized Gaussian of standard deviation $`\sigma`$, the [half-width](../kernel/10_scattering/02_strain.py#L88) is
+A large matrix element broadens an electronic level only when the energy difference and occupations admit scattering. Let $`\Delta`$ be the initial minus final electron energy and $`\Omega=\hbar\omega_\nu\gt 0`$ the phonon energy. With Bose occupation $`N`$, final-state Fermi occupation $`f`$ and a normalized Gaussian of standard deviation $`\sigma`$, the [half-width](../kernel/10_scattering/02_strain.py#L88) is
 
 ```math
 \begin{aligned}

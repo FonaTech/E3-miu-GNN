@@ -214,7 +214,7 @@ For a polarizability volume in Å³ and field in V Å⁻¹, the factor $`c_\alph
 
 The coefficient of the field in the force is the transpose of the dipole derivative. This permits two independent numerical measurements of a Born effective charge, one by mechanical displacement and the other by electric perturbation.
 
-The local response model combines polar features through scalar gates to form permanent dipoles. For each site, an isotropic coefficient $`a_i>0`$ and a traceless tensor $`B_i`$ determine its direct polarizability.
+The local response model combines polar features through scalar gates to form permanent dipoles. For each site, an isotropic coefficient $`a_i\gt 0`$ and a traceless tensor $`B_i`$ determine its direct polarizability.
 
 ```math
 \alpha_i=a_i I+
@@ -233,7 +233,7 @@ For a given atomic state, the site electronegativities $`\chi_i`$, chemical hard
 \begin{aligned}
 U_q&=\tfrac12 q^{\mathsf T}Aq+b^{\mathsf T}q,
 &\mathbf 1^{\mathsf T}q&=Q,\\
-A&=K+\operatorname{diag}(\eta)+\delta I,
+A&=K+\mathrm{diag}(\eta)+\delta I,
 &b&=\chi-D\boldsymbol{\mathcal E}.
 \end{aligned}
 ```
@@ -261,7 +261,7 @@ The electrostatic potential also enters the atomic features. Adding $`c\mathbf1\
 
 #### Curvature and replication
 
-The stability correction acts on the curvature accessible to charge transfer at fixed total charge. Since a Gaussian Coulomb kernel is positive semidefinite on that subspace, the site hardnesses alone give a lower bound. For $`N>1`$ a smooth form of this bound is
+The stability correction acts on the curvature accessible to charge transfer at fixed total charge. Since a Gaussian Coulomb kernel is positive semidefinite on that subspace, the site hardnesses alone give a lower bound. For $`N\gt 1`$ a smooth form of this bound is
 
 ```math
 \ell_q=-\tau_q\log\!\left[
@@ -271,13 +271,13 @@ The stability correction acts on the curvature accessible to charge transfer at 
 
 The bound lies within $`\tau_q\log D_{\max}\simeq1.664\times10^{-4}`$ eV/e² of the minimum chemical hardness for any allowed number of sites. The default hardness floor of 0.25 eV/e² leaves the stability shift exactly zero at the 0.10 eV/e² target.
 
-Other kernels can have a large positive eigenvalue even when the smallest eigenvalue is near the stability threshold. For the direct pair and point-charge kernels, $`M=B^{\mathsf T}[K+\operatorname{diag}(\eta)]B`$ is the neutral curvature before stabilization. The same bound applies to the symmetric matrix of the damped dipoles. On the $`d`$ active coordinates, define $`m=\operatorname{tr}M/d`$ and $`C=M-mI`$. A normalized trace controls the lower spectral edge without counting copies of the same mode as additional curvature. In the numerical units of the matrix, use $`p=2^{24}`$ and target curvature $`f`$.
+Other kernels can have a large positive eigenvalue even when the smallest eigenvalue is near the stability threshold. For the direct pair and point-charge kernels, $`M=B^{\mathsf T}[K+\mathrm{diag}(\eta)]B`$ is the neutral curvature before stabilization. The same bound applies to the symmetric matrix of the damped dipoles. On the $`d`$ active coordinates, define $`m=\mathrm{tr}\,M/d`$ and $`C=M-mI`$. A normalized trace controls the lower spectral edge without counting copies of the same mode as additional curvature. In the numerical units of the matrix, use $`p=2^{24}`$ and target curvature $`f`$.
 
 ```math
 \begin{aligned}
-R^{16}&=\frac{D_{\max}}d\operatorname{tr}\big[(C^2+10^{-8} I)^8\big],\\
+R^{16}&=\frac{D_{\max}}d\,\mathrm{tr}\big[(C^2+10^{-8} I)^8\big],\\
 S&=R+p(10^{-8}+0.002|f|),\qquad X=I-C/S,\\
-\ell&=m-S\left[\left(\frac{D_{\max}}d\operatorname{tr}X^p\right)^{1/p}-1\right].
+\ell&=m-S\left[\left(\frac{D_{\max}}d\,\mathrm{tr}\,X^p\right)^{1/p}-1\right].
 \end{aligned}
 ```
 
@@ -289,7 +289,7 @@ Let $`g=f-\ell`$ be the difference between the requested floor and the bound on 
 \delta(g)=
 \begin{cases}
 0,&g\leq-w,\\
-wt^4(5-6t+2t^2),&-w<g<w,\\
+wt^4(5-6t+2t^2),&-w\lt g\lt w,\\
 g,&g\geq w .
 \end{cases}
 ```
@@ -323,7 +323,7 @@ Removing the uniform Fourier mode fixes the potential reference and introduces t
 ```math
 \begin{aligned}
 \frac{K_{ij}}{k_e}
-&=\sum_{\mathbf R}'\frac{\operatorname{erfc}\!\left[d/(\sqrt{2}\sigma)\right]}{d}
+&=\sum_{\mathbf R}'\frac{\mathrm{erfc}\left[d/(\sqrt{2}\sigma)\right]}{d}
 -\sqrt{\frac{2}{\pi}}\frac{\delta_{ij}}{\sigma}
 -\frac{2\pi\sigma^2}{V}\\
 &\quad+\frac{4\pi}{V}\sum_{\mathbf G\ne0}
@@ -388,7 +388,7 @@ With zero-field conditioning, induction and dispersion use the reference charges
 
 ### 3.5 Orbital mixing as an electronic observable
 
-The change in a wavefunction can be first order in a perturbation that alters its eigenvalue only at second order. For two orthogonal orbitals separated by $`\Delta>0`$ and coupled by a real matrix element $`t`$,
+The change in a wavefunction can be first order in a perturbation that alters its eigenvalue only at second order. For two orthogonal orbitals separated by $`\Delta\gt 0`$ and coupled by a real matrix element $`t`$,
 
 ```math
 H(t)=\begin{pmatrix}-\Delta/2&t\\t&\Delta/2\end{pmatrix},
@@ -522,7 +522,7 @@ Z^{(f)}_{i,ab}
 &=\partial_{r_{ib}}\mu_{f,a}
 =\partial_{f_a}F_{ib}=sZ^*_{i,ab},\\
 e^{(f)}_{a,bc}
-&=\frac{C_e}{V_0}\operatorname{sym}_{bc}\partial_{\varepsilon_{bc}}\mu_{f,a}
+&=\frac{C_e}{V_0}\,\mathrm{sym}_{bc}\,\partial_{\varepsilon_{bc}}\mu_{f,a}
 =-C_e\,\partial_{f_a}\sigma_{bc}.
 \end{aligned}
 ```
@@ -634,13 +634,13 @@ N_p&=d_p[B_p+\kappa_p\,\mathrm{Im}\,U(0)] .
 For resonance width $`\gamma_p`$, the constant $`B_p=1+(\gamma_p/\Omega_p)^2`$ and the positive coefficient $`\kappa_p`$ set the [resonant damping](OPTICAL_RESPONSE.md#retarded-continuum), while the numerator fixes $`K_p(0)=d_p`$. Dividing the denominator $`D_p`$ by $`z`$ gives a quantity whose imaginary part has a definite sign,
 
 ```math
-\operatorname{Im}\frac{D_p(z)}z=
--\frac{B_p\operatorname{Im}z}{|z|^2}
--\frac{\operatorname{Im}z}{\Omega_p^2}
--\kappa_p\operatorname{Re}\frac{U(z)}z < 0 .
+\mathrm{Im}\,\frac{D_p(z)}z=
+-\frac{B_p\,\mathrm{Im}\,z}{|z|^2}
+-\frac{\mathrm{Im}\,z}{\Omega_p^2}
+-\kappa_p\,\mathrm{Re}\,\frac{U(z)}z \lt 0 .
 ```
 
-Since each retarded root divided by $`z`$ has positive real part, the denominator cannot vanish in the upper half-plane. Between the two edges, $`\ell<\omega^2<h`$, only thresholds below $`\omega^2`$ contribute to dissipation.
+Since each retarded root divided by $`z`$ has positive real part, the denominator cannot vanish in the upper half-plane. Between the two edges, $`\ell\lt\omega^2\lt h`$, only thresholds below $`\omega^2`$ contribute to dissipation.
 
 ```math
 \mathrm{Re}\,V(\omega+i0^+)
@@ -671,10 +671,10 @@ Counting electrons by atomic number $`Z_i`$ includes core states, so valence tra
 
 ```math
 \begin{aligned}
-B&=(M_\infty+CI)^{256},\qquad b=\operatorname{tr}(B)/3,\\
+B&=(M_\infty+CI)^{256},\qquad b=\mathrm{tr}(B)/3,\\
 \Lambda&=\left[b+\sqrt{2/3}\,\lVert B-bI\rVert_F\right]^{1/256}-C,\\
 \lambda_{\max}(M_\infty)&\leq\Lambda,\qquad
-f=C/\max(C,\Lambda) \quad (C>0).
+f=C/\max(C,\Lambda) \quad (C\gt 0).
 \end{aligned}
 ```
 
@@ -694,7 +694,7 @@ A bound electron–hole excitation can transfer spectral weight in the opposite 
 
 ```math
 K_X(z)=\frac{d_X(E_X^2+\gamma_X^2)}{E_X^2-(z+i\gamma_X)^2},
-\qquad A_X(z)=R_X K_X(z)+\sum_{p>1}R_p^X K_p(z).
+\qquad A_X(z)=R_X K_X(z)+\sum_{p\gt 1}R_p^X K_p(z).
 ```
 
 For a binding energy $`E_b`$ the first unbound threshold lies at $`E_X+E_b`$ whenever the energy floor is inactive. Broadening can move the observed maximum away from both the bound line and the continuum edge. The default phenomenological model allocates the oscillator strength among sixteen poles, independently of the alternative independent-particle description of the same electrons.
@@ -758,7 +758,7 @@ The Bloch sum uses a cell translation. The velocity also depends on the intracel
 \end{aligned}
 ```
 
-Under a shift of energy origin $`H\mapsto H+\Delta S`$, the additional derivative $`\Delta S_a`$ cancels the change in the mean-energy term. For excitation energy $`T_{cv}=\epsilon_c-\epsilon_v>0`$, the velocity gives the position matrix element $`r^a_{cv}=-i\hbar v^a_{cv}/T_{cv}`$. In a reciprocal insulator the independent-particle reference takes the form
+Under a shift of energy origin $`H\mapsto H+\Delta S`$, the additional derivative $`\Delta S_a`$ cancels the change in the mean-energy term. For excitation energy $`T_{cv}=\epsilon_c-\epsilon_v\gt 0`$, the velocity gives the position matrix element $`r^a_{cv}=-i\hbar v^a_{cv}/T_{cv}`$. In a reciprocal insulator the independent-particle reference takes the form
 
 ```math
 \alpha_{ab}(z)=k_e g\sum_{\mathbf k,cv}w_{\mathbf k}
@@ -814,7 +814,7 @@ The correction vanishes for equal energies or when the projected connection vani
 
 #### Polar vibrations in bulk, sheets, and wires
 
-The long-range potential depends on the physical Born tensors $`Z^*=Z^{(f)}/s`$ from Section 3.8. Requesting polar scattering also requests those derivatives at inference. A longitudinal displacement produces a source proportional to $`\mathbf Q^{\mathsf T}Z^*`$, where $`\mathbf Q`$ is the physical reciprocal vector. For $`Q=|\mathbf Q|>0`$, the bulk and sheet kernels [51, 52] and the cylindrical wire model take the forms
+The long-range potential depends on the physical Born tensors $`Z^*=Z^{(f)}/s`$ from Section 3.8. Requesting polar scattering also requests those derivatives at inference. A longitudinal displacement produces a source proportional to $`\mathbf Q^{\mathsf T}Z^*`$, where $`\mathbf Q`$ is the physical reciprocal vector. For $`Q=|\mathbf Q|\gt 0`$, the bulk and sheet kernels [51, 52] and the cylindrical wire model take the forms
 
 ```math
 \begin{aligned}
@@ -891,7 +891,7 @@ Among 12,100 Standard structures with magnetic moments, 12,000 also have stress 
 
 By holding the nuclei fixed, Gao and Remsing [17] isolated the response of the electrons to an applied field. A lattice translation of one electron changes the representative of the cell dipole by a lattice vector times the elementary charge [38]. Nearby states can thus appear far apart in a principal interval.
 
-For lattice rows $`A`$ and elementary charge $`e>0`$, the reduced dipole difference is taken component by component.
+For lattice rows $`A`$ and elementary charge $`e\gt 0`$, the reduced dipole difference is taken component by component.
 
 ```math
 \begin{aligned}
@@ -940,7 +940,7 @@ L_{\rm data}&=\sum_{t\in\mathcal A}w_t L_t .
 \end{aligned}
 ```
 
-The active set $`\mathcal A`$ includes the requested predictions with positive task weight and positive support. The confidence weights the squared residual before averaging, so a measured zero contributes through its prediction error. For a force vector or stress block, the mechanical loss uses the root mean square residual $`r`$ in orthonormal coordinates. The Huber form with crossover $`\delta>0`$ is
+The active set $`\mathcal A`$ includes the requested predictions with positive task weight and positive support. The confidence weights the squared residual before averaging, so a measured zero contributes through its prediction error. For a force vector or stress block, the mechanical loss uses the root mean square residual $`r`$ in orthonormal coordinates. The Huber form with crossover $`\delta\gt 0`$ is
 
 ```math
 \rho_\delta(r)=
@@ -1107,7 +1107,7 @@ The sensitivity to the missing element varied between sources. Refitting the obs
 
 A second experiment varied the charge of a two-site cell over 21 values between −2 and +3 e. The range of its local energy was 0.18015 eV. The local energy of the fourfold replica divided by four agreed with the primitive-cell value within 1.11 × 10⁻¹⁶ eV. Every atom received the same intensive conditioning variable $`Q/N`$ after replication.
 
-Near a soft polar mode the ionic contribution to the polarizability grows inversely with the restoring curvature. A small error in that curvature can dominate a least-squares fit in physical units. Transforming an observation $`y`$ to $`a\operatorname{asinh}(y/a)`$ retains unit slope at zero and reduces the slope to $`1/\sqrt{101}`$ at ten times the scale $`a`$. The loss compares the transformed prediction and observation, while the reported susceptibility retains its physical units.
+Near a soft polar mode the ionic contribution to the polarizability grows inversely with the restoring curvature. A small error in that curvature can dominate a least-squares fit in physical units. Transforming an observation $`y`$ to $`a\,\mathrm{asinh}(y/a)`$ retains unit slope at zero and reduces the slope to $`1/\sqrt{101}`$ at ten times the scale $`a`$. The loss compares the transformed prediction and observation, while the reported susceptibility retains its physical units.
 
 ### 5.5 Local fields, absorption edges and the static limit
 
