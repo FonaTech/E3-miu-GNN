@@ -1,11 +1,9 @@
-"""Compare checkpoint selection and a radial force in the Ar4 example.
+"""Selection, force errors and a radial scan of a distorted argon tetrahedron.
 
-Run after the extended XYZ fit in docs/TRAINING_AND_VALIDATION.md.
-    python3 docs/assets/scripts/measure_cluster.py --run-dir build/cluster-example
+    python examples/argon.py --fit --controls --response
+    python docs/assets/scripts/measure_cluster.py --run-dir build/cluster-example
 
-To plot the supplied measurements without fitting, use
-    python3 docs/assets/scripts/measure_cluster.py \
-        --record docs/assets/generated/cluster-selection.json
+Use --record docs/assets/generated/cluster-selection.json to redraw the panels.
 """
 from __future__ import annotations
 
@@ -55,6 +53,17 @@ def measure(run: Path) -> dict:
     torch.set_num_threads(1)
     folder = run / "train" / "model"
     records = criteria(folder / "multitask_metrics_history.json")
+    controls = {}
+    for schedule in ("flat", "warmup-cosine"):
+        comparison = {}
+        for kind in ("xyz", "h5"):
+            trial = run / f"{kind}-{schedule}" / "train/model"
+            trial_record = criteria(trial / "multitask_metrics_history.json")
+            loc = trial_record["score_epoch"]-1
+            comparison[kind] = {"epoch": loc+1, "score": trial_record["validation_score"][loc]}
+        controls[schedule] = comparison
+    flat = run / "xyz-flat/train/model"
+    control = criteria(flat / "multitask_metrics_history.json")
     frames = read(run / "clusters.extxyz", ":")
     test = [a for a in frames if a.info["split"] == "test"]
     if len(test) != 2 or test[0].get_chemical_formula() != "Ar4":
@@ -83,7 +92,17 @@ def measure(run: Path) -> dict:
         numerical = (observe(-step)[0] - observe(step)[0]) / (2 * step)
         at_minimum = observe(equilibrium)
         center = int(np.flatnonzero(offsets == 0)[0])
-        return dict(energy_eV=energies.tolist(), radial_force_eV_per_angstrom=forces.tolist(),
+        roots = []
+        for i in np.flatnonzero((forces[1:] <= 0.) & (forces[:-1] > 0.)):
+            left, right = offsets[i], offsets[i+1]
+            for _ in range(22):
+                mid = .5*(left + right)
+                if observe(mid)[1] > 0.:
+                    left = mid
+                else:
+                    right = mid
+            roots.append(float(.5*(left+right)))
+        return dict(minima_angstrom=roots, energy_eV=energies.tolist(), radial_force_eV_per_angstrom=forces.tolist(),
                     energy_at_reference_minimum_eV=at_minimum[0],
                     force_at_reference_minimum_eV_per_angstrom=at_minimum[1],
                     central_force_eV_per_angstrom=numerical,
@@ -106,13 +125,28 @@ def measure(run: Path) -> dict:
                                0., rtol=0, atol=1.e-13)
     results["reference"].update(
         radius_angstrom=radius, sum12=k12, sum6=k6, equilibrium_angstrom=equilibrium)
-    for criterion in ("loss", "score"):
-        epoch = records[criterion+"_epoch"]
-        model = load_checkpoint(folder / f"epoch_{epoch:04d}.pt")
+    for criterion, directory, history in (("control", flat, control), ("fit", folder, records)):
+        epoch = history["score_epoch"]
+        model = load_checkpoint(directory / f"epoch_{epoch:04d}.pt")
         model.cfg.dtype = "float64"
         calculator = E3MUCalculator(model.double(), device="cpu", model_mode="ground_only")
         results[criterion] = scan(calculator)
+    metrics = {}
+    for name in ("test", "h5test", "control-test", "response-test", "joint-test"):
+        path = run / f"{name}.json"
+        if path.exists():
+            metrics[name] = json.loads(path.read_text())["metrics"]
+    baseline = {"forces": float(np.abs(np.concatenate([a.get_forces() for a in test])).mean())}
+    if (run / "response.h5").exists():
+        import h5py
+        with h5py.File(run / "response.h5", "r") as archive:
+            mask = archive["metadata/split"].asstr()[:] == "test"
+            for key in ("dipole", "charges"):
+                values = archive["labels"][key][:].reshape(len(frames), -1)
+                keep = mask & (archive["masks"][key][:] > 0)
+                baseline[key] = float(np.abs(values[keep]).mean())
     return dict(
+        controls=controls, control_history=control, metrics=metrics, zero_mae=baseline,
         kernel_sha256=hashlib.sha256((ROOT/"E3_miu_GNN.py").read_bytes()).hexdigest(),
         script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         reference="ASE Lennard-Jones, epsilon 0.01 eV, sigma 3.4 angstrom, cutoff 5 angstrom",
@@ -127,6 +161,7 @@ def plot(data: dict, target: Path):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.ticker import FixedLocator, NullLocator
+    from matplotlib.patches import Rectangle, ConnectionPatch
 
     navy, teal, coral, purple = "#153B50", "#18757E", "#D98262", "#7B6A9B"
     gray, pale = "#628293", "#E2EBEF"
@@ -145,8 +180,8 @@ def plot(data: dict, target: Path):
     a, b, c, d = grid.flat
     for ax, letter, title in zip(
         grid.flat, "abcd",
-        ("Two criteria for the same fit", "Error in energy and force",
-         "Energy under uniform expansion", "Force along the expansion"),
+        ("Selection in the compact model", "Validation of the force fit",
+         "Uniform expansion", "Radial force and equilibrium"),
         strict=True,
     ):
         ax.set_axisbelow(True)
@@ -154,15 +189,14 @@ def plot(data: dict, target: Path):
         ax.text(-.176, 1.157, letter, transform=ax.transAxes,
                 weight="bold", size=13.8, color=teal)
         ax.text(-.068, 1.157, title, transform=ax.transAxes, weight="bold", size=11.9)
-    h = data["validation"]
+    h = data["control_history"]
     epochs = np.asarray(h["epoch"])
     for key, color, line, label in (("loss", purple, "--", "Validation loss"),
                                     ("score", teal, "-", "Selection score")):
         y = np.asarray(h["validation_"+key])
         position = h[key+"_epoch"]
         a.plot(epochs, y / y.min(), lw=1.85, ls=line, color=color, label=label)
-        for ax in (a, b):
-            ax.axvline(position, ymax=.765, lw=.95, color=color, ls=(0, (2, 2)), zorder=0)
+        a.axvline(position, ymax=.765, lw=.95, color=color, ls=(0, (2, 2)), zorder=0)
         a.scatter(position, 1., s=53, color=color, ec="white", zorder=4)
         a.annotate(str(position), (position, 1.), xytext=(-7, -2),
                    ha="right", va="center", textcoords="offset points",
@@ -171,17 +205,18 @@ def plot(data: dict, target: Path):
     a.set_yticks([1, 2, 5, 10, 20, 50], labels=["1", "2", "5", "10", "20", "50"])
     a.yaxis.set_minor_locator(NullLocator())
     a.legend(loc="upper right", handletextpad=.55)
+    h = data["validation"]
+    epochs = np.asarray(h["epoch"])
     for key, color, marker, label in (
         ("energy_mae_eV_per_atom", navy, "o", "Energy per atom"),
         ("force_mae_eV_per_angstrom", coral, "D", "Force component"),
     ):
         b.plot(epochs, np.asarray(h[key])/.05, color=color, marker=marker, ms=3.3,
-               lw=1.4, markevery=2, label=label)
+               lw=1.35, markevery=12, label=label)
     b.set(yscale="log", ylabel="Mean absolute error / task scale")
     b.legend(loc="upper right", handletextpad=.55)
-    for ax in (a, b):
-        ax.set(xlabel="Training epoch", xlim=(0, len(epochs)+1))
-        ax.set_xticks([1, 10, 20, 30, 40, 50])
+    a.set(xlabel="Training epoch", xlim=(0, 51), xticks=[1, 10, 20, 30, 40, 50])
+    b.set(xlabel="Training epoch", xlim=(0, 183), xticks=[1, 30, 60, 90, 120, 150, 180])
     q = np.asarray(data["offset_angstrom"])
     for ax in (c, d):
         ax.axvline(0, lw=1, color=gray, ls=(0, (2, 2)))
@@ -189,24 +224,43 @@ def plot(data: dict, target: Path):
         ax.xaxis.set_major_locator(FixedLocator([-.1, 0, .1, .2, .3]))
     d.axhline(0., color=gray, lw=.8)
     for kind, color, ls, marker in (("reference", navy, "-", ""),
-                                     ("loss", purple, "--", "s"),
-                                     ("score", teal, "-", "o")):
+                                     ("control", purple, "--", "s"),
+                                     ("fit", teal, "--", "o")):
         curve = data["scan"][kind]
-        label = "Lennard–Jones" if kind == "reference" else f"Epoch {h[kind+'_epoch']}"
+        label = {"reference": "Lennard–Jones", "control": "Compact model", "fit": "Force fit"}[kind]
         for ax, key in ((c, "energy_eV"), (d, "radial_force_eV_per_angstrom")):
             y = np.asarray(curve[key])*1000.
             ax.plot(q, y, ls=ls, lw=1.85, color=color, label=label, marker=marker,
                     mfc="white", mec=color, mew=1.1, ms=4.1, markevery=10)
     equilibrium = data["scan"]["reference"]["equilibrium_angstrom"]
-    d.scatter(equilibrium, 0., s=37, color=navy, ec="white", lw=.85, zorder=5)
+    fit = data["scan"]["fit"]["minima_angstrom"][0]
     for ax in (c, d):
-        ax.axvline(equilibrium, ymin=.0, ymax=.565, lw=.95, color=navy, ls=(0, (3, 3)), zorder=0)
-        ax.text(equilibrium, .585, r"$q_*$", transform=ax.get_xaxis_transform(),
-                va="bottom", ha="center", fontsize=11.5)
+        ax.axvline(equilibrium, ymin=0, ymax=.46, lw=1., color=navy, ls=(0, (2, 2)), zorder=0)
+        ax.axvline(fit, ymin=0, ymax=.46, lw=1., color=teal, ls=(0, (2, 2)), zorder=0)
+    for point, color in ((equilibrium, navy), (fit, teal)):
+        d.scatter(point, 0., s=36, color=color, ec="white", lw=.9, zorder=5)
     c.set_ylabel("Cluster energy (meV)")
     d.set_ylabel("Projected force (meV/Å)")
     c.legend(loc="upper right", handletextpad=.55)
-    d.legend(loc="upper right", handletextpad=.55)
+    zoom = d.inset_axes([.55, .58, .41, .37])
+    zoom.set_xlim(.22, .284)
+    zoom.set_ylim(-6., 8.)
+    zoom.tick_params(labelsize=8., length=2.)
+    zoom.set_xticks([.23, .25, .27])
+    zoom.set_yticks([-5, 0, 5])
+    zoom.axhline(0., color=gray, lw=.65)
+    for kind, point, color, line in (("reference", equilibrium, navy, "-"),
+                                      ("fit", fit, teal, "--")):
+        y = 1000. * np.asarray(data["scan"][kind]["radial_force_eV_per_angstrom"])
+        zoom.plot(q, y, c=color, lw=1.65, ls=line)
+        zoom.scatter(point, 0., s=36, color=color, ec="white", lw=.85, zorder=5)
+    for spine in zoom.spines.values():
+        spine.set_visible(True)
+        spine.set(edgecolor=gray, linewidth=.65)
+    d.add_patch(Rectangle((.22, -6.), .064, 14., lw=.7, edgecolor=gray, facecolor="none"))
+    d.add_artist(ConnectionPatch((.284, 8.), (.284, -6.), d.transData,
+                                 zoom.transData, lw=.7, color=gray))
+    d.set_ylim(-16., 156.)
     fig.savefig(target, dpi=240)
     plt.close(fig)
 

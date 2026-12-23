@@ -18,7 +18,7 @@ class LinearOpticsRPASocket(PhysicsSocket):
                       ControlSpec("learn_ipa_response", "Paired bare-IPA to Dyson RPA", "bool", False,
                                   help="Enable paired bare independent-particle response and Dyson local-field screening."),
                       ControlSpec("linear_normalize_multipoles", "Normalize local linear multipoles", "bool", False),
-                      ControlSpec("optical_sum_budget", "Bound electronic oscillator strength", "bool", False),
+                      ControlSpec("optical_sum_budget", "Bound the learned pole strengths", "bool", False),
                       ControlSpec("ipa_modal_screening", "Transition-dependent screening", "bool", False),
                       ControlSpec("optical_band_inline", "Live electronic features", "bool", False),
                       ControlSpec("validation_task_scope", "Validation tasks", "choice", "observed",
@@ -129,7 +129,7 @@ class NonlinearSHGSocket(PhysicsSocket):
         if grid is None:
             return {"shg_spectrum": state.s.new_zeros(
                 (state.num_graphs, 0, 3, 3, 3, 2))}
-        return self._optical_ref.shg_spectra(state,grid,batch)
+        return _equilibrium_shg(self._optical_ref.shg_spectra(state,grid,batch),_equilibrium_shg_space(batch),torch)
 
 
 class SpinHamiltonianSocket(PhysicsSocket):
@@ -166,14 +166,14 @@ class SpinHamiltonianSocket(PhysicsSocket):
                                 device=state.s.device)
         pair_scalar = torch.cat(
             (state.edge_s,
-             torch.linalg.vector_norm(state.edge_v, dim=-1),
+             _spin_edge_norm(state.edge_v, torch),
              state.edge_rbf.to(state.edge_s) if state.edge_rbf is not None
              else state.edge_s.new_zeros((state.edge_s.shape[0], 0))), dim=-1)
         output = self.layer(
             batch=batch, scalar_features=state.s, polar_features=state.v,
             axial_features=state.a, tensor_features=state.t2,
             spins=spins.to(state.s), edge_pair_scalar=pair_scalar,
-            edge_r=state.edge_r)
+            edge_r=state.edge_r, edge_vec=state.edge_vec)
         return {"energy": output["energy"], "Jij": output["Jij"],
                 "Di": output["Di"], "DMIij": output["DMIij"]}
 
@@ -200,6 +200,8 @@ class ElectronPhononSocket(PhysicsSocket):
                       ControlSpec("epc_lab_frame", "Fixed electronic coordinates", "bool", False,
                                   help="Include the translational connection for laboratory-frame vertices. "
                                        "The epc_lab_frame value for each sample takes priority."),
+                      ControlSpec("epc_sheet_dipoles", "Normal dipoles in a sheet", "bool", True,
+                                  help="Include the leading open-circuit normal field in two dimensions."),
                       ControlSpec("frohlich_metal_gate", "Carrier screening", "bool", True),
                       ControlSpec("epc_ewald", "Ewald parameter (1/Å²)", "float", .12, minimum=1.e-5),
                       ControlSpec("epc_wire_radius", "Wire radius (Å)", "float", 1., minimum=1.e-5),

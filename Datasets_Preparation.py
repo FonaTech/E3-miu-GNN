@@ -504,6 +504,15 @@ def _write_hdf5_inputs(handle, batch, present, offsets, start, atom_start):
         _hdf5_column(metadata, "stiffness_sheet_frame", end, (2, 3))[start:] = [
             _hdf5_sheet_axes(cfg) for cfg in batch
         ]
+    if "polarization_origins" in present or "structures/polarization_origins" in handle:
+        structures = handle["structures"]
+        origins = np.zeros((int(offsets[-1]), 3))
+        active = np.zeros(len(batch), dtype=bool)
+        for i in present["polarization_origins"]:
+            origins[offsets[i]:offsets[i+1]] = batch[i].properties["polarization_origins"]
+            active[i] = True
+        _hdf5_column(structures, "polarization_origins", atom_end, (3,), fill=0.)[atom_start:] = origins
+        _hdf5_column(structures, "has_polarization_origins", end, dtype=bool, fill=False)[start:] = active
     if "band_edge_projection" in present or "electronic/band_edge_projection" in handle:
         group = handle.require_group("electronic")
         population = np.zeros(int(offsets[-1]))
@@ -902,6 +911,7 @@ def _iter_extxyz_records(
                     "spins": ({"spins", "spin"}, 3),
                     "magnetic_moments": ({"magmoms", "magmom", "magnetic_moments"}, None),
                     "effective_field": ({"effective_field", "spin_field"}, 3),
+                    "polarization_origins": ({"polarization_origins"}, 3),
                 }
                 for atom_index, row in enumerate(rows):
                     tokens = row.split()
@@ -913,6 +923,8 @@ def _iter_extxyz_records(
                             raise ValueError(
                                 f"Frame {frame_index} atom {atom_index}: short {name!r} field"
                             )
+                        if name == "polarization_origins" and width != 3:
+                            raise ValueError("polarization_origins requires three fractional coordinates per atom")
                         if name in ("species", "symbol") and width == 1:
                             symbols.append(str(values[0]).capitalize())
                         elif name in ("Z", "atomic_number", "atomic_numbers") and width == 1:
@@ -985,6 +997,8 @@ def _configuration_from_extxyz_record(
     if "total_charge" in info:
         props["total_charge"] = float(info["total_charge"])
         weights["total_charge"] = 1.0
+    if "polarization_origins" in arrays:
+        props["polarization_origins"] = arrays["polarization_origins"]
     for name in HDF5_ATOM_LABELS:
         if name in arrays:
             value = np.asarray(arrays[name], dtype=float)
@@ -1933,7 +1947,12 @@ def rebuild_deepspin_hdf5(
     max_frames: Optional[int] = None,
     overwrite: bool = False,
 ) -> str:
-    """Convert the official DeepSPIN NiO pseudo-atom representation."""
+    """Convert the DeepSPIN NiO moment derivatives to unit-spin derivatives.
+
+    DeepMD's ener_spin compares its magnetic output directly to the last
+    sixteen force labels. The 0.4 Å virtual displacement enters only when
+    decoding coordinates. For m = M S, the chain rule gives H_S = M H_m.
+    """
     raw_dir = Path(raw_directory).expanduser().resolve()
     required = {name: raw_dir / name for name in ("box.raw", "coord.raw", "energy.raw", "force.raw", "type.raw")}
     missing = [str(path) for path in required.values() if not path.is_file()]
@@ -1946,11 +1965,17 @@ def rebuild_deepspin_hdf5(
     types = np.loadtxt(required["type.raw"], ndmin=1, dtype=int).reshape(-1)
     if not (len(boxes) == len(coordinates) == len(energies) == len(all_forces)):
         raise ValueError("DeepSPIN raw files have inconsistent frame counts")
-    if len(types) != 48 or tuple(np.bincount(types, minlength=3)) != (16, 16, 16):
-        raise ValueError("DeepSPIN NiO type.raw must contain 16 Ni, 16 O, and 16 pseudo-atoms")
+    if not np.array_equal(types, np.repeat(np.arange(3), 16)):
+        raise ValueError("DeepSPIN NiO requires 16 Ni, 16 O and 16 virtual sites in that order")
+    for name, table, width in (("box", boxes, 9), ("coord", coordinates, 144),
+                               ("force", all_forces, 144)):
+        if table.shape[1] != width or not np.isfinite(table).all():
+            raise ValueError(f"DeepSPIN {name}.raw must have {width} finite values per row")
+    if not np.isfinite(energies).all():
+        raise ValueError("DeepSPIN energy.raw must be finite")
     frame_count = len(energies) if max_frames is None else min(len(energies), max(0, int(max_frames)))
-    virtual_length = 0.4
-    spin_magnitude = 1.2737
+    virtual_length = _core.DEEPSPIN_NIO_RADIUS
+    spin_magnitude = _core.DEEPSPIN_NIO_MOMENT
     configurations: List[Configuration] = []
     spin_norm_errors: List[float] = []
     virtual_length_errors: List[float] = []
@@ -1961,17 +1986,19 @@ def rebuild_deepspin_hdf5(
         real_positions = coords[:32]
         pseudo_positions = coords[32:]
         displacement = pseudo_positions - real_positions[:16]
+        if abs(np.linalg.det(cell)) < 1.e-12:
+            raise ValueError(f"DeepSPIN frame {index}: singular periodic cell")
         fractional = np.linalg.solve(cell.T, displacement.T).T
         fractional -= np.rint(fractional)
         displacement = fractional @ cell
         lengths = np.linalg.norm(displacement, axis=1)
-        if np.any(lengths <= 1e-12):
-            raise ValueError(f"DeepSPIN frame {index}: zero pseudo-atom displacement")
+        if not np.allclose(lengths, virtual_length, atol=1e-5, rtol=0.):
+            raise ValueError(f"DeepSPIN frame {index}: expected a {virtual_length} Å virtual radius")
         spins = np.zeros((32, 3), dtype=float)
         spins[:16] = displacement / lengths[:, None]
         magnetic_moments = spins * spin_magnitude
         effective_field = np.zeros((32, 3), dtype=float)
-        effective_field[:16] = force[32:] * virtual_length
+        effective_field[:16] = force[32:] * spin_magnitude
         block = index // 20
         group_id = f"DeepSPIN-NiO:block-{block:03d}"
         props: Dict[str, Any] = {
@@ -1989,7 +2016,7 @@ def rebuild_deepspin_hdf5(
             "parent_id": group_id,
             "domain": "periodic-spin",
             "energy_reference": "DeepSPIN-NiO:DeltaSpin:absolute",
-            "provenance_id": "github:yangtengleo/DeepSPIN@526ade353906f21cf4d8cb32db3d53ce83e1ed53",
+            "provenance_id": _core.DEEPSPIN_NIO_SOURCE,
         }
         cfg = Configuration(
             atomic_numbers=np.asarray([28] * 16 + [8] * 16, dtype=int),
@@ -2021,7 +2048,9 @@ def rebuild_deepspin_hdf5(
             "license": "GPL-3.0",
             "virtual_length_angstrom": virtual_length,
             "spin_magnitude_mu_B": spin_magnitude,
-            "effective_field_conversion": "0.4 * pseudo_atom_force (eV/spin)",
+            "effective_field_conversion": "1.2737 mu_B * magnetic_force (eV/mu_B)",
+            "field_coordinate": "unit spin",
+            "magnetic_force_rows": "force.raw, rows 32:48 in each reshaped frame",
             "split_strategy": "author five 20-frame blocks; blocks 0-3 train, block 4 val",
             "max_spin_unit_norm_error": max(spin_norm_errors, default=0.0),
             "max_virtual_length_error_angstrom": max(virtual_length_errors, default=0.0),
@@ -3996,7 +4025,7 @@ def build_neo_mixed_dataset(
             "incompatible absolute references are masked."
         ),
         "domain_policy": (
-            "Default mixed preset uses QEq/Spin/FiLM; PME, DEQ, and molecular D4 "
+            "Default mixed preset uses QEq/Spin/FiLM. Ewald, DEQ, and molecular D4 "
             "remain disabled and are trained with domain-specific source shards."
         ),
     }
@@ -4284,6 +4313,14 @@ def _validate_neo_hdf5(path: str) -> Dict[str, Any]:
         if not np.isin(pbc, [False, True]).all():
             raise ValueError("structures/pbc must contain Boolean flags")
         pbc = pbc.astype(bool)
+        if "structures/has_polarization_origins" in handle:
+            active = np.asarray(handle["structures/has_polarization_origins"])
+            for i in range(0, structure_count, 4096):
+                j = min(i + 4096, structure_count)
+                origins = handle["structures/polarization_origins"][ptr[i]:ptr[j]]
+                axes = np.repeat(pbc[i:j] & active[i:j, None], np.diff(ptr[i:j+1]), axis=0)
+                if not np.isfinite(origins).all() or (origins[~axes] != 0.).any():
+                    raise ValueError("polarization_origins must be finite and zero on inactive rows and nonperiodic axes")
         groups = [str(value) for value in handle["metadata/group_id"].asstr()[:]]
         splits = [str(value) for value in handle["metadata/split"].asstr()[:]]
         sources = [str(value) for value in handle["metadata/source"].asstr()[:]]

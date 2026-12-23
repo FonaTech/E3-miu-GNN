@@ -134,13 +134,21 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
         wanted = self.socket_stage_sets()[stage]
         self.set_active_sockets([name for name in self.sockets.ids() if name in wanted])
 
+    def ground_auxiliary_outputs(self):
+        """Sheet readouts enabled on the local energy surface of this checkpoint."""
+        if not getattr(self, "_ground_auxiliary_heads", False):
+            return frozenset()
+        enabled = getattr(self, "_ground_auxiliary_outputs", _SHEET_AUX_SOCKETS)
+        return frozenset(name for name, socket in _SHEET_AUX_SOCKETS.items()
+                         if name in enabled and socket in self.active_sockets)
+
     def ground_auxiliary(self, batch: Any) -> Dict[str, torch.Tensor]:
         """Sheet stiffness and bilayer binding from one ground backbone pass.
 
         Base-mode batches take the L1-only early return, which carries no
         ``BackboneState``. When a positive ``w_stiffness_sheet`` or
         ``w_binding_energy_areal`` asks for these two heads in Base mode, this
-        pass evaluates only them: no QEq, PME, D4, spin or optical energy term
+        pass evaluates only them: no QEq, Ewald, D4, spin or optical energy term
         is built, and the early-return branch stays unchanged. A head whose
         socket is inactive returns zeros.
         """
@@ -165,7 +173,7 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
                         "nonlinear_shg")
 
     def _optical_terms(self, state: Optional[BackboneState], batch: Any,
-                       grids: Optional[Dict[str, torch.Tensor]], *, electronic=None) -> Dict[str, torch.Tensor]:
+                       grids: Optional[Dict[str, torch.Tensor]], *, electronic=None, capture_sum=False) -> Dict[str, torch.Tensor]:
         """Evaluate the optical sockets, or return their zero schema.
 
         A base-only batch reaches the early return without a response state;
@@ -275,8 +283,17 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
                      if optical.enable_drude and "rpa" in grids else None)
             return _ipa_fuse(zero_schema, band, plan, state.positions, geo.cell, pbc, geo.measure(),
                              geo.parallel, state.s, {k: getattr(optical, k) for k in _IPA_PARAMETERS},
-                             grids, active, self.cfg, job, shells, soc, width, max(optical.bank.gamma_floor, .02), torch,
+                             grids, active, self.cfg, job, shells, soc, width, 0., torch,
                              components["pooled"], components["atom_count"], state.node_batch)
+        if capture_sum and components["oscillator_capacity"] is not None:
+            zero_schema["_closure_capacity"] = components["oscillator_capacity"]
+            inter = _electronic_moment(components["centers"], components["widths"], components["pole_dc"],
+                                       prior["egap"], prior.get("ipa_zero_gap_prob", prior["p_metal"]),
+                                       components["rank2"], torch)
+            strength = components["effective_drude"]
+            zero_schema["_closure_interband"] = inter
+            zero_schema["_closure_carrier"] = (torch.zeros_like(inter) if strength is None else
+                                               strength[:, None, None]*state.geometry.parallel)
         return zero_schema
 
     def _ground_modules(self):
@@ -358,12 +375,14 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
         super()._load_from_state_dict(state_dict,prefix,local_metadata,*args)
 
     def save(self, path: str, extra: Optional[Dict[str, Any]] = None) -> None:
+        extra = self._saved_inference_mode(extra)
         checkpoint: Dict[str, Any] = {
             "format": "e3mu_mixed_granularity_v1",
             "schema_version": 1,
             "metadata": {
                 "gap_calibration": _model_gap_calibration(self),
                 "active_sockets": sorted(self.active_sockets),
+                "ground_auxiliary_outputs": sorted(self.ground_auxiliary_outputs()),
                 **({"electric_position":self.optical_position_sha256} if getattr(self,"_position_fit",None) is not None else {}),
             },
             "model_config": asdict(self.cfg),
@@ -465,7 +484,7 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
                 if state is not None:
                     spin_kwargs = dict(
                         edge_pair_scalar=self._spin_pair_scalar(state),
-                        edge_r=state.edge_r,
+                        edge_r=state.edge_r, edge_vec=state.edge_vec,
                     )
                 spin = self.spin_layer(
                     batch=batch,
@@ -554,7 +573,15 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
                 batch._bse_train_eta = trained_width
         if ("epc_socket" in self.active_sockets and _quantum_requested(batch, "epc_socket")
                 and (use_response_terms if use_response is None else use_response)):
-            compute_bec = bool(compute_bec or not getattr(batch, "_epc_no_born", False))
+            # The training scheduler may omit the Jacobian for short-range
+            # records or external Born tensors. A general prediction always
+            # computes the missing electric derivative for polar rows.
+            skip = bool(getattr(batch, "_epc_no_born", False))
+            if skip and not getattr(batch, "_quantum_label_filter", False):
+                flags = _mlx_numpy_of(batch.pbc).reshape(-1, 3)
+                skip = all(not axes.any() or _epc_arrays(batch, "epc_born_input", i, 3) is not None
+                           for i, axes in enumerate(flags))
+            compute_bec = bool(compute_bec or not skip)
         selected = getattr(batch, "_ionic_anchor_rows", None)
         if ((use_response_terms if use_response is None else use_response)
                 and (self.cfg.ionic_closure=="exact_delta" or
@@ -596,9 +623,16 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
         if _engine_out is not None:
             return _exact_elastic_output(self,batch,_engine_out,options)
         if torch.is_grad_enabled():
+            # Backpropagating a field Hessian through field-dependent FiLM
+            # differentiates normalization statistics a third time.
+            field_feedback = (self.cfg.enable_film and not self.cfg.film_zero_field
+                              and self.qeq is not None)
             high_order = ((self.training if training is None else training)
                           and (getattr(batch, "_ionic_layout", None)
-                               or (self.cfg.static_em_closure_mode!="legacy" and compute_polarizability)))
+                               or compute_magnetoelastic
+                               or (field_feedback and (compute_bec or compute_piezoelectric
+                                                       or compute_polarizability))
+                               or (self.cfg.static_em_closure_mode != "legacy" and compute_polarizability)))
             view = _exact_norm_view(self) if high_order else self
             return _exact_elastic_output(self,batch,view._forward_coupled_torch(batch, **options),options)
         with torch.enable_grad():
@@ -733,7 +767,12 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
         )
         domain_activity = one_graph
         polarization_activity = one_graph
-        dispersion_activity = one_graph
+        if not use_dispersion or self.d4 is None:
+            dispersion_activity = torch.zeros_like(one_graph)
+        elif self.d4.periodic:
+            dispersion_activity = one_graph
+        else:
+            dispersion_activity = (~_batch_cell_pbc(batch, n_graphs)[1].any(dim=1)).to(one_graph)
         spin_activity = one_graph if use_spin else torch.zeros_like(one_graph)
         need_dipole = bool(compute_dipole or compute_polarizability or compute_bec or compute_piezoelectric)
         external_field = _batch_field(batch, n_graphs)
@@ -806,7 +845,10 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
             # physical derivatives, preserve the entire field/geometry tape.
             derivative = bool(need_dipole or compute_forces or compute_stress
                               or compute_stress_components or compute_magnetoelastic
-                              or compute_effective_field)
+                              or compute_effective_field or getattr(batch, "_curvature_probe", False)
+                              or getattr(batch, "epc_anchor", False)
+                              or batch.positions.requires_grad or getattr(batch.cell, "requires_grad", False)
+                              or external_field.requires_grad)
             phantom = bool(training and getattr(self, "_response_phantom_active", False)
                            and n_steps > 1 and not derivative)
             for _ in range(n_steps):
@@ -858,8 +900,8 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
                 coupling_residual = torch.maximum(
                     electric_coupling_residual, spin_coupling_residual
                 )
-                # Under-relax the feedback state to prevent charge/FiLM
-                # oscillations while retaining the converged physical output.
+                # Only the inputs of the next feedback step are mixed.
+                # The energy uses the response of the final pass.
                 previous_q = 0.5 * previous_q + 0.5 * domain["charges"]
                 potential = domain["potential"]
                 previous_potential = .5 * (previous_potential + potential) if self.cfg.periodic_charge_flow else potential
@@ -948,26 +990,18 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
         polarization, d4 = self.sockets.plan().response_energy(solve_polarization, solve_d4)
         induced = polarization["induced_dipoles"]
 
-        center = scatter_mean(batch.positions, batch.batch, dim_size=n_graphs)
-        rel = minimal_image_relative_positions(
-            positions=batch.positions,
-            center=center,
-            batch=batch.batch,
-            cell=batch.cell,
-            pbc=getattr(batch, "pbc", None),
-            num_graphs=n_graphs,
-        )
         mu_permanent = scatter_sum(atomic_dipoles, batch.batch, dim_size=n_graphs)
-        mu_charge = scatter_sum(rel * charges.unsqueeze(-1), batch.batch, dim_size=n_graphs)
-        if not self.cfg.periodic_charge_displacement and getattr(batch, "pbc", None) is not None:
-            mu_charge = mu_charge * (~batch.pbc.reshape(n_graphs, 3).any(dim=1))[:, None]
+        mu_charge = None
+        if use_response_terms and (self.qeq is None or not use_domain):
+            rel = _electric_charge_coordinates(batch, n_graphs, self.cfg.periodic_charge_displacement)
+            mu_charge = scatter_sum(rel * charges.unsqueeze(-1), batch.batch, dim_size=n_graphs)
         e_response = zero_graph
         if use_response_terms:
             electric_activity = torch.maximum(
                 domain_activity, polarization_activity
             )
             e_response = _permanent_field_energy(mu_permanent,field,electric_activity,polarization["energy"],torch,
-                                                  mu_charge if self.qeq is None or not use_domain else None)
+                                                  mu_charge)
 
         e_qeq = domain["energy_local"] if use_domain else zero_graph
         e_pme = domain["energy_coulomb"] if use_domain else zero_graph
@@ -1012,21 +1046,9 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
                     else torch.zeros_like(geometry.base_positions)
                 )
             bec = torch.stack(bec_rows, dim=1)
-        piezo_dipole = mu
-        if (use_response_terms and self.cfg.periodic_charge_flow and not self.cfg.periodic_charge_displacement
-                and (compute_bec or compute_piezoelectric)
-                and getattr(batch, "pbc", None) is not None and bool(batch.pbc.any().detach().cpu())):
-            local_born, local_piezo = _periodic_charge_flow_torch(
-                charges, batch, geometry, born=compute_bec, piezo=compute_piezoelectric, training=bool(training),
-                metric_sigma=self.cfg.qeq_smearing if self.cfg.physics_revision >= 3 else None)
-            if local_born is not None:
-                bec = bec + float(self.cfg.field_scale) * local_born
-            if local_piezo is not None:
-                piezo_dipole = mu + float(self.cfg.field_scale) * local_piezo
-
         piezoelectric = (
             _piezoelectric_from_dipole(
-                piezo_dipole, geometry, training=bool(training)
+                mu, geometry, training=bool(training)
             )
             if compute_piezoelectric and use_response_terms
             else torch.zeros(
@@ -1240,7 +1262,8 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
             # One fused evaluation of all requested spectral channels.
             readout=(replace(state.detach(),band_inline=state.band_inline,band_edge_projection=state.band_edge_projection)
                      if shield and state is not None else state)
-            optical = self._optical_terms(readout, batch, optics_grids, electronic=electronic)
+            optical = self._optical_terms(readout, batch, optics_grids, electronic=electronic,
+                capture_sum=compute_polarizability and self.cfg.static_em_closure_mode != "legacy")
             if "shg" in (optics_grids or {}) and "nonlinear_shg" in self.active_sockets:
                 _equilibrium_shg(optical,_equilibrium_shg_space(batch),torch)
             if (compute_polarizability and self.cfg.static_em_closure_mode != "legacy" and self.optical is not None
@@ -1266,6 +1289,9 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
         if band and "epc_socket" in self.active_sockets and _quantum_requested(batch,"epc_socket"):
             def solve_epc():
                 rows = _epc_plan(self,batch,graph.geometry,plan,graph.edge_rev_index,training,"torch")
+                if not compute_bec and any(row.dimension and not row.short_only and row.born_input is None
+                                           for row in rows):
+                    raise RuntimeError("Polar EPC needs a dipole-position Jacobian or explicit Born tensors")
                 return self.socket_modules["epc_socket"](graph,batch,rows,{**band,**optical,"bec":bec},
                                                            paired=blocks[4:] or None)
             perturbation = self.sockets.execute_stage(3,state,batch,context,operations={"epc_socket":solve_epc},

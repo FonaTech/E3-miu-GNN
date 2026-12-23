@@ -102,6 +102,8 @@ def _validate_configuration(cfg: Configuration, *, context: str) -> None:
     pbc = tuple(bool(value) for value in cfg.pbc)
     fully_periodic = all(pbc)
     volume = abs(float(np.linalg.det(cell)))
+    if "polarization_origins" in cfg.properties:
+        _validate_polarization_origins(cfg.properties["polarization_origins"], len(atomic_numbers), pbc)
     for name, value in cfg.properties.items():
         if (
             name not in HDF5_STRUCTURE_LABELS

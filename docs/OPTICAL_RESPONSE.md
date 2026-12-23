@@ -1,30 +1,28 @@
-# Optical response from the static limit to the second harmonic
+# Causal optical response and second-harmonic generation
 
-**Yufeng Zhan and Guohua Hu**
+An insulating sheet polarizes even when the photon energy is too low to create a free electron and hole. Near an optical resonance, the induced dipole acquires a phase lag and the field transfers energy to the electrons. The same spectrum of electronic excitations determines both the static displacement of charge and the power absorbed by the sheet.
 
-An electric field displaces the electrons of an insulating layer even when its photon energy lies below the absorption edge. The electronic polarizability measures the induced dipole per unit field when all ions remain at their equilibrium positions. Near a resonance, the phase lag of the induced dipole also measures the energy transferred to the electrons. A retarded response connects these observations.
-
-The [`UniversalOpticalKernel`](../kernel/05_response/04_optical_kernel.py#L3) assigns a transition energy, a width and a tensor residue to each group of excitations. The [E(3)-equivariant atomic state](WHY_E3_MIU_GNN.md) determines how these quantities change when the atomic environment deforms or the sample rotates. In Figure 1 the time traces at lower left and the absorption curves at upper right describe the same elementary response. Causality makes each trace vanish before the pulse and links the dispersive and absorptive parts of the spectrum.
+The [electronic representation](WHY_E3_MIU_GNN.md) supplies transition energies, widths and Cartesian dipole strengths to the [optical kernel](../kernel/05_response/04_optical_kernel.py#L3). Local electric fields screen the induced dipoles, while electron–hole attraction can place a resonance below the free-pair continuum. A second field factor probes a different aspect of the crystal, since inversion symmetry forbids an electric-dipole response at twice the incident frequency.
 
 ![A shared electronic prior feeds screened spectra, bound excitons and a symmetry test for second-harmonic generation.](assets/proposal/optical-dyson-bse-shg-pipeline.png)
 
-*Figure 1. Optical pathways from an electronic transition.* The independent-particle approximation (IPA) gives the bare spectrum in blue. The random phase approximation (RPA) branch illustrates the change in spectral weight as induced dipoles screen the field. A bound electron–hole pair shifts strength below the continuum in the Bethe–Salpeter equation (BSE) branch. The coral waves illustrate second-harmonic generation (SHG) under identical illumination in structures with different spatial symmetries. Restoring inversion symmetry cancels the electric-dipole signal. The gold line marks the optional constraint on linear spectral weight set by the number of electrons.
+**Figure 1. Optical excitations in an atomic layer.** The independent-particle approximation (IPA) supplies the bare susceptibility for local-field screening in a reduced random phase approximation (RPA). The exciton branch represents spectral features of a Bethe–Salpeter equation (BSE) calculation with an effective bound line and a continuum. In second-harmonic generation, dipoles on inversion-related units cancel under a spatially uniform pump. The electron count sets an optional upper bound on linear spectral weight.
 
 ## A cell dipole and an optical spectrum
 
-The horizontal axis of each damped trace in Figure 1 measures time since the perturbation began. Take the field to be the real part of a complex amplitude with time dependence exp(−iωt) and photon energy E = ℏω. A causal dipole response vanishes before the perturbation and has the following transform in the upper half of the complex energy plane.
+For a monochromatic field with time dependence $`\exp(-i\omega t)`$, let $`E=\hbar\omega`$ denote photon energy. A pulse at time zero can induce a dipole only at later times. The support of the response in time fixes the sign of the imaginary energy in its Fourier transform.
 
 ```math
 \begin{aligned}
-p_i(t)&=\sum_j\int_0^\infty a_{ij}(s)\mathcal{E}_j(t-s)\,ds,\\
+\frac{p_i(t)}{4\pi\epsilon_0}&=\sum_j\int_0^\infty a_{ij}(s)\mathcal{E}_j(t-s)\,ds,\\
 A_{ij}(z)&=\int_0^\infty a_{ij}(s)e^{izs/\hbar}\,ds,
 \qquad z=E+i\eta .
 \end{aligned}
 ```
 
-Here **p** denotes the induced electric dipole of one cell divided by 4πε₀, where ε₀ is the vacuum permittivity. This convention gives the response tensor A units of volume. [Kubo's formulation of linear response](https://www.jstage.jst.go.jp/article/jpsj1946/12/6/12_6_570/_article) relates complex susceptibilities to fluctuations of the underlying degrees of freedom. The pole model represents this susceptibility by a sum of damped transitions whose energies and strengths depend on the local structure.
+Here $`p_i`$ is the induced cell dipole in SI units and $`\epsilon_0`$ is the vacuum permittivity. The field derivative of the dipole divided by $`4\pi\epsilon_0`$ gives $`A`$ in units of volume. Doubling the cell at fixed field doubles the dipole and hence the trace of $`A`$. The microscopic correlations in [Kubo's linear response theory](https://www.jstage.jst.go.jp/article/jpsj1946/12/6/12_6_570/_article) enter the model through the energies, widths and dipole tensors of the electronic transitions.
 
-For a real response in time, complex conjugation relates each positive photon energy to its negative counterpart. At zero magnetic bias the reciprocal electric response has symmetric Cartesian indices, including its absorptive part. Replacing the transpose with a Hermitian adjoint during symmetrization would remove the absorptive part of a reciprocal spectrum. For incident light with unit polarization vector **e** and positive photon energy E, the dissipated power is proportional to
+A real response to a real pulse requires the frequency components at opposite energies to satisfy $`A(-E)=A(E)^*`$. Reciprocity at zero magnetic bias also gives $`A^{\mathsf T}=A`$, a symmetry that allows a nonzero imaginary part. For a complex unit polarization $`\mathbf e`$, the power absorbed at positive energy is proportional to
 
 ```math
 E\,\mathbf e^\dagger
@@ -32,26 +30,26 @@ E\,\mathbf e^\dagger
 \mathbf e .
 ```
 
-Throughout the continuum calculation, the extensive response of a cell scales with the number of identical copies under replication. The local field acts on that cell before the model converts its response to a sheet polarizability or a bulk dielectric tensor.
+Symmetrization by transposition preserves the power absorbed by a reciprocal medium, while averaging with the Hermitian adjoint would erase it. The induced field couples to the entire dipole of the cell before normalization converts the response to a dielectric tensor or sheet polarizability.
 
 ## Transition energies and electronic character
 
-The highest occupied and lowest empty states that define the fundamental gap occur at different wave vectors in an indirect semiconductor. An optical photon supplies little crystal momentum, restricting a vertical transition to bands at the same wave vector. The lowest vertical transition can therefore cost more energy than the fundamental gap. At an indirect onset, a [phonon can supply the missing momentum](QUANTUM_BAND_AND_EPC.md#electronphonon-matrix-elements).
+In an indirect semiconductor the lowest electron addition and removal energies occur at different wave vectors. A vertical excitation typically costs more energy than the fundamental gap because a photon transfers little crystal momentum. Absorption near the indirect edge can proceed through a [phonon](QUANTUM_BAND_AND_EPC.md#electronphonon-matrix-elements) that supplies the difference in crystal momentum.
 
-The [`UnifiedElectronicPrior`](../kernel/05_response/01_electronic_prior.py#L252) assigns separate energies to vertical excitation and the subsequent binding of the electron and hole. The metal probability controls the reported fundamental gap, while the direct gap sets a reference for absorption (Table 1).
+The [electronic prior](../kernel/05_response/01_electronic_prior.py#L252) assigns separate energies to a vertical excitation and to the binding of its electron and hole. The probability of a metallic state enters the reported fundamental gap and the optical broadening through different functions.
+
+**Table 1. Energies and probabilities in the electronic prior.** The independent-particle approximation (IPA) can use a different electronic Hamiltonian than the supplied band calculation. All energies are in electronvolts.
 
 | Prior field | Physical interpretation |
 | --- | --- |
 | `fundamental_gap_pos_ev` | Positive gap conditional on an insulating state |
-| `zero_gap_logit`, `zero_gap_prob` | Classification logit and probability after temperature scaling |
+| `zero_gap_logit`, `zero_gap_prob` | Raw logit $`u`$ and temperature-scaled probability $`\operatorname{sigmoid}(u/T)`$ |
 | `fundamental_gap_ev`, `band_gap` | Gap after applying the reporting threshold |
 | `fundamental_gap_expected_ev` | Positive gap weighted by the insulating probability |
 | `direct_gap_ev` | Lowest vertical energy on the primary one-electron axis |
 | `ipa_direct_gap_ev`, `optical_onset_ev` | Bare vertical energy used by the continuum branch |
 | `qp_direct_gap_ev`, `qp_correction_ev` | Quasiparticle energy and its signed change from the direct gap |
 | `exciton_edge_ev`, `bse_native_edge_ev` | Bound-state edge on the quasiparticle and archive axes |
-
-*Table 1. Energies and probabilities in the electronic prior.* Energies are in electronvolts. The independent-particle approximation (IPA) can refer to a different one-electron Hamiltonian from the primary band-gap target.
 
 ### Ordering within one Hamiltonian
 
@@ -68,7 +66,7 @@ E_{\mathrm{dir}}=s(f+t)+\epsilon_g .
 
 The [gap floor](../kernel/05_response/01_electronic_prior.py#L14) of 0.0001 eV keeps the conditional insulating gap positive even when the softplus output approaches zero. At f = d = 0 the constant a sets the initial direct excess to 0.02 ln 2 eV. The monotonicity of s then preserves the ordering of the two one-electron gaps for any f and d.
 
-A signed correction c acts on the direct coordinate before the softplus map determines the quasiparticle energy. For a sigmoid output r between zero and one, the [transition axis](../kernel/05_response/01_electronic_prior.py#L199) separates the binding energy Eᵦ from the bound-state threshold Eₓ.
+A signed shift $`c`$ on the direct-gap coordinate accounts for a quasiparticle correction of either sign. A separate sigmoid output $`0<r<1`$ sets the fraction of that gap retained by the optically excited pair. The corresponding [transition energies](../kernel/05_response/01_electronic_prior.py#L199) satisfy
 
 ```math
 \begin{aligned}
@@ -78,23 +76,36 @@ E_X&=\max(E_{\mathrm{QP}}-E_b,\epsilon_X).
 \end{aligned}
 ```
 
-The excitonic floor εₓ of 0.001 eV limits the threshold while leaving the reported binding energy unchanged. A reference calculation with an additional rigid shift can have a different onset even at the same binding energy. For a [band-derived reference](../kernel/05_response/01_electronic_prior.py#L142) the prior starts from the transition energies of the orbital Hamiltonian on its integration mesh. Earlier checkpoints retain their recorded gap convention.
+For a strongly bound pair, the floor $`\epsilon_X=0.001`$ eV acts only on the energy of the bound state. Shifting the entire spectrum by a common amount moves the line and its continuum together, preserving the inferred binding energy. A [band reference](../kernel/05_response/01_electronic_prior.py#L142) places these transitions on the energy axis of the orbital Hamiltonian for the chosen reciprocal mesh.
 
-A scalar-relativistic band calculation and one with spin–orbit coupling can disagree even on the presence of a gap. Enabling `independent_ipa` adds opposite increments to the gap coordinates and metal logits assigned to the two Hamiltonians. Within each Hamiltonian the direct-gap constraint holds independently, allowing a gap to open or close between the two descriptions.
+Spin–orbit coupling can close a gap that appears in a scalar-relativistic band calculation. With `independent_ipa`, the primary and independent-particle Hamiltonians receive opposite increments to their gap coordinates and metal logits. Monotonicity fixes the order of the fundamental and vertical gaps *within* each Hamiltonian, allowing either spectrum to be metallic.
 
 ### Classifying a metal and driving a current
 
-For a logit u and positive temperature T, the zero-gap probability is the sigmoid of u/T. The [training calibration](MULTISOURCE_AND_CALIBRATION.md) supplies the probability threshold at which the reported gap switches from its positive value to zero. Below that threshold the reported value is the full positive gap, whereas the expectation weights it by the insulating probability.
+For logit $`u`$ and positive temperature $`T`$, the prior assigns a probability to a vanishing band gap, $`p=\operatorname{sigmoid}(u/T)`$. A threshold [calibrated on the training records](MULTISOURCE_AND_CALIBRATION.md) determines when the reported gap takes the value zero. Below that threshold the reported gap equals the conditional insulating value, while its expectation weights the same value by $`1-p`$.
 
-Changing the reporting threshold alters the class assigned to a borderline structure without changing its optical response. The [carrier gate](../kernel/05_response/01_electronic_prior.py#L355) uses the probability p on the independent-particle axis and a separate carrier threshold. The default carrier threshold is 0.5. The resulting oscillator strength also depends on a positive learned amplitude and the number of atoms in the cell.
+A separate [carrier gate](../kernel/05_response/01_electronic_prior.py#L355) uses the independent-particle probability $`p_{\mathrm{IPA}}`$ and a carrier threshold $`\tau_{\mathrm{car}}`$ that defaults to 0.5. The gate varies continuously, so a structure below the reporting threshold can still carry a finite spectral weight. A positive amplitude and the number of atoms convert this weight into the Drude coefficient $`W_D`$.
 
 ```math
-g_{\mathrm{car}}=p\,\mathrm{sigmoid}\bigl[12(p-\tau_{\mathrm{car}})\bigr],
+g_{\mathrm{car}}=p_{\mathrm{IPA}}\,\mathrm{sigmoid}\bigl[12(p_{\mathrm{IPA}}-\tau_{\mathrm{car}})\bigr],
 \qquad
 A_D(z)=-\frac{W_D P_\parallel}{z(z+i\gamma_D)} .
 ```
 
-The projector P∥ restricts free motion to periodic directions, leaving an isolated molecule without a Drude term. The [finite-resolution evaluation](../kernel/05_response/04_optical_kernel.py#L500) samples the carrier pole at a fixed positive imaginary energy, which regularizes its contribution at zero grid energy. Refining the photon grid changes the sampling of the peak while preserving both the resolution and the carrier relaxation rate. The bound-electron static limit excludes the singular carrier term.
+The projector $`P_\parallel`$ permits current along the periodic axes and vanishes for an isolated molecule. Along an active direction, the [Drude response](../kernel/05_response/04_optical_kernel.py#L501-L512) at real positive photon energy has the two quadratures
+
+```math
+\operatorname{Re} A_D=-\frac{W_D}{E^2+\gamma_D^2},\qquad
+\operatorname{Im} A_D=\frac{W_D\gamma_D}{E(E^2+\gamma_D^2)} .
+```
+
+The product $`E\operatorname{Im} A_D`$ tends to $`W_D/\gamma_D`$, the low-frequency transport weight in this convention. A conductor therefore has a singular dipole response even for a finite scattering rate. At exactly zero grid energy the intrinsic output stores the regular term of the Laurent expansion,
+
+```math
+A_D(z)=\frac{iW_D}{\gamma_D z}-\frac{W_D}{\gamma_D^2}+O(z).
+```
+
+The fixed-ion interband tensor excludes the entire Drude contribution, including its regular term at the origin. An observation width $`\eta>0`$ instead samples the analytic function at $`z=E+i\eta`$, giving $`W_D/[\eta(\eta+\gamma_D)]`$ at the first grid point. Sampling the imaginary axis and taking the finite part on the real axis thus yield values of opposite sign.
 
 ## Absorption at the continuum edge
 
@@ -102,24 +113,33 @@ A single oscillator with frequency-independent damping would absorb even below t
 
 ### Resonance positions, resolution and static weight
 
-Starting from the transition reference E₀, successive positive energy increments place the poles in strictly increasing order. For raw outputs u and v and initial offsets b, the [parameter map](../kernel/04_geometry/04_elasticity.py#L74) uses the following numerical values in electronvolts.
+Starting from the transition reference $`E_0`$, successive positive increments place the resonances in order of increasing energy. For network outputs $`u_j,v_j`$ and initial offsets $`b_j`$, the [parameter map](../kernel/04_geometry/04_elasticity.py#L82) expresses all energies in electronvolts.
 
 ```math
 \begin{aligned}
-\Omega_p&=E_0+\sum_{j\le p}\bigl[10^{-5}+s(u_j+b_j)\bigr],\\
-h_p&=\Omega_p\,s(v_p)/Q_0,\\
+\widetilde\Omega_p&=E_0+\sum_{j\le p}\bigl[10^{-5}+s(u_j+b_j)\bigr],\\
+\Omega_p&=\max(\widetilde\Omega_p,10^{-3}),\qquad
+h_p=\widetilde\Omega_p\,s(v_p)/Q_0,\\
+\gamma_p^{\mathrm{int}}&=h_p+\gamma_0,\\
 \gamma_p&=h_p+\max(\gamma_0,1.5\,\Delta E),\\
-d_p&=\left[1+\left((h_p+\gamma_0)/\Omega_p\right)^2\right]^{-1}.
+d_p&=\left[1+\left(\gamma_p^{\mathrm{int}}/\Omega_p\right)^2\right]^{-1}.
 \end{aligned}
 ```
 
-The upper-case Ω denotes a resonance energy. The static weight d uses the intrinsic floor γ₀, even when the smallest grid spacing ΔE broadens the sampled resonance. This distinction prevents a change in the sampling density from altering the static response of an otherwise identical material. Enabling the oscillator bound also decouples the damping used in its moment calculation from the spectral mesh.
+The softplus function $`s`$ orders the unrounded centers, which set the damping through the scale $`Q_0`$. The denominator uses a minimum resonance energy of 1 meV. Finite grid spacing $`\Delta E`$ can broaden an unresolved peak, while the static weight $`d_p`$ depends only on the intrinsic width. Enabling the oscillator bound also removes the spectral mesh from the damping used to evaluate the high-energy moment.
 
-The [linear bank](../kernel/05_response/04_optical_kernel.py#L13) starts with logarithmically spaced increments from 0.10 to 1.60 eV, Q₀ = 6 and γ₀ = 0.08 eV. Smaller steps for the first bound states give the exciton spectrum finer resolution near its edge. The exciton bank uses increments from 0.06 to 1.40 eV and a quality factor 1.5 times the linear value. The second-harmonic bank uses 1.25 times the linear quality factor before training adjusts the individual increments and damping rates.
+The [linear bank](../kernel/05_response/04_optical_kernel.py#L13) begins with logarithmically spaced increments of 0.10–1.60 eV, a damping scale of six and an intrinsic width floor of 0.08 eV. The exciton bank places its initial transitions closer together to resolve spectral changes near the bound line. Its increments span 0.06–1.40 eV, and the damping scales for excitons and second-harmonic generation are 1.5 and 1.25 times the linear value, respectively. Training adjusts both the increments and the widths.
 
 ### Retarded continuum
 
-The [threshold interval](../kernel/05_response/02_residues.py#L390) has half-width σ equal to 15% of the onset energy E₀, clipped to the range 0.04–0.35 eV. Its lower endpoint is E₋ = max(E₀ − σ, 0), while the upper endpoint is E₊ = E₀ + σ. The continuum average over squared onset energies uses the branch with positive imaginary part throughout the upper half-plane.
+A transition can decay into several channels whose thresholds lie above the absorption edge. To describe their gradual opening, the kernel averages a square-root response over a uniform distribution of squared threshold energies. The lowest threshold coincides with the assigned gap $`E_0`$, and the [last threshold](../kernel/05_response/02_residues.py#L390) determines the energy range over which new channels open. With all energies in electronvolts, the endpoints are
+
+```math
+E_-=E_0,\qquad E_+=E_0+\sigma,\qquad
+\sigma=\min(0.35,\max(0.04,0.15E_0))
+```
+
+The retarded branch of each square root has a positive imaginary part throughout the open upper half-plane. Integrating over the available thresholds gives a single function of the complex photon energy,
 
 ```math
 \begin{aligned}
@@ -130,28 +150,44 @@ V(z)&=\frac{2}{3}\left(a+b-\frac{ab}{a+b}\right).
 \end{aligned}
 ```
 
-Factoring the difference of the endpoint cubes gives the [last expression](../kernel/05_response/03_causal_response.py#L3) without subtracting two large quantities far above threshold. Below E₋ the square root is imaginary throughout the integration interval on the positive real energy axis. Above that edge an increasing fraction of the interval contributes a real part to V, opening the absorptive channel continuously.
+Factoring the difference of two cubes in this integral avoids subtracting two large terms far above threshold. Below $`E_-`$ the retarded roots remain purely imaginary on the positive real axis. Once the photon energy enters the interval $`E_-<E<E_+`$, only a fraction of them contributes to the [real part](../kernel/05_response/03_causal_response.py#L3),
 
-The metallic fraction m on the selected energy axis mixes the continuum and Ohmic contributions to U(z). The constants below set the damping at resonance and the normalization at zero frequency.
+```math
+\operatorname{Re} V(E+i0^+)=
+\frac{2(E^2-E_-^2)^{3/2}}{3(E_+^2-E_-^2)} .
+```
+
+The exponent of this continuum envelope combines the square-root onset of one channel with the increasing fraction of open channels. In a crystal, band curvatures, dimensionality and selection rules determine the actual joint density of states and its optical weight. The [orbital calculation](QUANTUM_BAND_AND_EPC.md#optical-transitions-in-the-orbital-basis) resolves those effects through transition energies and matrix elements on a wave-vector mesh.
+
+The metallic fraction $`m`$ mixes the continuum with an Ohmic damping term. Close to the edge, normalizing a width by the velocity at resonance alone would amplify a pole with vanishing phase space. Writing $`v(E)=\operatorname{Re}V(E+i0^+)`$, the normalization includes the available phase space one linewidth above the edge in quadrature,
 
 ```math
 \begin{aligned}
 U(z)&=m z+(1-m)V(z),\\
 B_p&=1+(\gamma_p/\Omega_p)^2,\\
-b_p&=\frac{2\gamma_p}{\Omega_p\,\mathrm{Re}\,U(\Omega_p)},\\
-N_p&=d_p\bigl[B_p+b_p\,\mathrm{Im}\,U(0)\bigr].
+v_{\mathrm{eff},p}&=\sqrt{v(\Omega_p)^2+v(E_-+\gamma_p)^2},\\
+\kappa_p&=\frac{2\gamma_p}{\Omega_p[m\Omega_p+(1-m)v_{\mathrm{eff},p}]},\\
+N_p&=d_p\bigl[B_p+\kappa_p\operatorname{Im}U(0)\bigr].
 \end{aligned}
 ```
 
-Each pole p in the [interband propagator](../kernel/05_response/03_causal_response.py#L27) uses both quadratures of the same continuum response U.
+The [propagator](../kernel/05_response/03_causal_response.py#L29) uses the real and imaginary parts of this same function.
 
 ```math
-K_p(z)=\frac{N_p}{B_p-(z/\Omega_p)^2-i b_p U(z)} .
+K_p(z)=\frac{N_p}{B_p-(z/\Omega_p)^2-i \kappa_p U(z)} .
 ```
 
-Substitution gives Kₚ(0) = dₚ. For an insulator with m = 0 and zero observation width, the continuum contributes a real shift below E₋. At positive frequencies the absorptive numerator has the sign of Re U. At high energy the leading term is −NₚΩₚ²/z². These limits constrain the static polarizability, spectral sign and oscillator strength with the same parameters.
+The numerator fixes $`K_p(0)=d_p`$, and the leading term at large energy is $`-N_p\Omega_p^2/z^2`$. For a purely insulating channel with $`m=0`$, the undisturbed continuum produces a real shift and zero absorption below $`E_-`$. A nonzero metallic fraction introduces low-energy loss even in the absence of instrumental broadening.
 
-A causal response that vanishes sufficiently rapidly at large complex energy satisfies a dispersion relation. For each reciprocal component, the zero-energy form of the Kramers–Kronig relation is
+The sign of the imaginary part of $`D_p(z)/z`$ determines whether a pole can enter the upper half-plane. For $`z=x+iy`$ with $`y>0`$, each retarded root has positive imaginary part and a real part with the sign of $`x`$. The ratio $`U(z)/z`$ therefore has a positive real part, which fixes the sign of the last term in
+
+```math
+\operatorname{Im}\frac{D_p(z)}{z}
+=-\frac{B_p y}{|z|^2}-\frac{y}{\Omega_p^2}
+-\kappa_p\operatorname{Re}\frac{U(z)}{z}<0 .
+```
+
+A strictly negative imaginary part excludes any zero of $`D_p`$ in the upper half-plane. On the positive real axis $`\operatorname{Im}K_p`$ has the sign of $`\operatorname{Re}U`$, so each pole contributes nonnegative absorption. For a reciprocal interband tensor decaying at high frequency, the dispersion relation connects this absorption to the static response.
 
 ```math
 \mathrm{Re}\,A_{ij}(0)=
@@ -159,7 +195,7 @@ A causal response that vanishes sufficiently rapidly at large complex energy sat
 \frac{\mathrm{Im}\,A_{ij}(E)}{E}\,dE .
 ```
 
-Restricting the spectral window omits part of that integral, while broadening shifts the evaluation away from the real axis. The [observation rule](../kernel/05_response/03_causal_response.py#L64) accepts zero or a width of at least 0.00001 eV. The first grid sample at E = 0 and nonzero η belongs to z = iη.
+A finite integration window omits the unmeasured high-energy tail of this Kramers–Kronig integral. The [observation rule](../kernel/05_response/03_causal_response.py#L66) accepts zero width or a width of at least 0.00001 eV. A comparison with the static tensor uses the intrinsic zero-energy response, while an instrument with nonzero width samples $`A(i\eta)`$.
 
 ## Screening a pair of transitions
 
@@ -173,11 +209,11 @@ A(z)&=\sum_p K_p(z)R_p .
 \end{aligned}
 ```
 
-Since the cell amplitude is positive, contracting Rₚ along any real direction gives a nonnegative sum of squares. The tensor can carry anisotropy and off-diagonal terms while its absorption along a fixed direction remains nonnegative. Summing over sites makes the polarizability extensive under exact replication.
+For any polarization $`\mathbf e`$ the contraction $`\mathbf e^\dagger R_p\mathbf e`$ is a positive amplitude times a sum of squared norms. Tilting a dipole toward a second Cartesian axis introduces off-diagonal terms while preserving the sign of the absorption. Replication of a cell adds another copy of each term, making the bare response extensive.
 
 ### Eliminating the induced field
 
-Suppose a cell dipole **p** generates a reaction field −D**p**. The bare response acts on the total local field. Eliminating the induced dipole gives the Dyson equation in the [common-vertex model](../kernel/05_response/03_causal_response.py#L819).
+In a uniform local-field approximation, the dipole $`\mathbf p`$ driven by the external field produces a reaction field $`-D\mathbf p`$. Solving for the dipole in the sum of these two fields gives the Dyson equation
 
 ```math
 \begin{aligned}
@@ -186,14 +222,14 @@ A_{\mathrm{scr}}&=(I+AD)^{-1}A=A(I+DA)^{-1}.
 \end{aligned}
 ```
 
-This expression also applies to a singular bare polarizability. For a positive semidefinite D, set B equal to the positive square root of A(0). The static expression makes the reduction in each polarization direction explicit.
+A crystal can have vanishing oscillator strength along one direction, making the bare response singular at zero energy. Writing $`B`$ for the positive semidefinite square root of $`A(0)`$ avoids inverting this tensor. For a positive semidefinite reaction matrix, screening can only reduce the static response along any polarization,
 
 ```math
 A_{\mathrm{scr}}(0)=B(I+BDB)^{-1}B
 \preceq B^2=A(0).
 ```
 
-The same matrix calculation preserves the sign of the power absorbed from an external field. Write P = I + DA and let H(X) denote the anti-Hermitian part of X divided by i. For real symmetric D, multiplication by P and its adjoint gives
+Screening can still increase absorption in a narrow interval of positive energies by moving a transition into resonance. To determine the sign of the absorbed power, define $`P=I+DA`$ and resolve the Dyson equation into its Hermitian and anti-Hermitian parts. A real symmetric $`D`$ then gives the identities
 
 ```math
 \begin{aligned}
@@ -203,13 +239,13 @@ H(A_{\mathrm{scr}})&=P^{-\dagger}H(A)P^{-1}.
 \end{aligned}
 ```
 
-The second term on the middle line is Hermitian, so it drops out of the power balance. A positive semidefinite absorptive part remains positive semidefinite after this change of the local field.
+The quadratic term $`A^\dagger DA`$ is Hermitian and drops out of the power balance. The final congruence preserves nonnegative absorption while changing the polarization that samples the bare spectrum.
 
-The leading correction to A at high energy is −ADA. It falls as the inverse fourth power of z and leaves the leading oscillator moment unchanged. The learned D scales inversely with cell size. Replicating a sheet in plane scales A and D in opposite directions, preserving DA before any area division.
+At high energy the leading correction $`-ADA`$ falls as $`z^{-4}`$, leaving the coefficient of $`z^{-2}`$ unchanged. In-plane replication multiplies the dipole response of a sheet by the number of copies and divides the reaction tensor by the same factor. The resulting dimensionless product $`DA`$ has the same eigenvalues before and after replication.
 
 ### Transition-dependent charge vertices
 
-An external electric field and an induced charge fluctuation can couple differently to the same transition. The [modal option](../kernel/05_response/03_causal_response.py#L843) assigns that transition a charge vertex 1 + uₚ. Centering uₚ with static trace weights dₚ Tr Rₚ removes the arbitrary common shift of the vertex.
+An external electric field and the induced charge can couple differently to the same transition. The [modal option](../kernel/05_response/03_causal_response.py#L911) assigns each transition a charge vertex $`1+u_p`$. The bounded corrections $`u_p`$ have zero mean under the static weights $`d_p\operatorname{Tr}R_p`$, fixing the mean charge vertex at unity.
 
 ```math
 \begin{aligned}
@@ -219,31 +255,39 @@ A_{\mathrm{scr}}&=A-L(I+DM)^{-1}DL .
 \end{aligned}
 ```
 
-L connects an external dipole to the charge fluctuation and M describes the response in the charge channel. Setting every uₚ to zero recovers the common-vertex equation. The [matrix implementation](../kernel/05_response/03_causal_response.py#L866) retains the order of the factors. It rearranges the difference to preserve precision when screening nearly cancels the bare response.
+Here $`L`$ couples the external dipole to a charge fluctuation and $`M`$ describes the response of that charge to its own field. The [matrix calculation](../kernel/05_response/03_causal_response.py#L934) preserves the order of these factors when induced and external fields nearly cancel. Setting every $`u_p`$ to zero gives $`L=M=A`$ and recovers the common-vertex equation.
+
+The joint dipole and charge response places the three tensors in a single block matrix. A pole with vertex $`c_p=1+u_p`$ contributes the following residue to that matrix,
+
+```math
+\begin{pmatrix}1&c_p\\c_p&c_p^2\end{pmatrix}\otimes R_p .
+```
+
+The outer product of $`(1,c_p)`$ with itself makes the enlarged residue positive semidefinite for every real vertex. Applying the preceding power balance with a reaction field confined to the charge block establishes passivity of the externally measured response.
 
 ### A two-pole calculation
 
-Figure 2 uses a [controlled spectrum](assets/scripts/generate_kernel_figures.py#L533) with pole energies of 2.6 and 3.8 eV, widths of 0.18 and 0.25 eV and static weights of 0.65 and 0.35. The nominal edge of 1.8 eV gives a threshold interval from 1.53 to 2.07 eV. The dashed vertical line in panel a marks the lowest allowed continuum energy, well below the first resonance. The gold and purple curves extend into the shaded region as the observation width grows.
+The [two-pole example](assets/scripts/generate_kernel_figures.py#L564-L577) assigns a static weight of 0.65 to a transition at 2.6 eV and the remaining 0.35 to one at 3.8 eV. The higher transition has the larger width, 0.25 eV compared with 0.18 eV for the lower transition. Decay into the continuum begins at 1.8 eV and all channels contribute above 2.07 eV. Finite observation width broadens the spectrum below this onset even where the intrinsic absorption vanishes.
 
 ![Interband onset, screened resonance shifts, a spectral-weight bound and the absorption loss on a broadened reference.](assets/generated/optical-causal-kernel-and-dyson.png)
 
-*Figure 2. Absorption and screening in a simulated insulator.* Panel a separates the intrinsic absorption threshold from the low-energy tails induced by a finite observation width. Panel b compares the independent-particle approximation (IPA) with two screened random phase approximation (RPA) spectra at a common width of 0.05 eV. In panel c, the largest eigenvalue approaches the Thomas–Reiche–Kuhn (TRK) bound differently for isotropic and strongly anisotropic moments. The shaded region in panel d marks excess absorption relative to a broadened reference, with the dashed window on the right axis.
+**Figure 2. Threshold, screening and spectral weight in a simulated insulator.** (a) The real and imaginary parts of a retarded continuum change together as the observation width increases. (b) Local-field screening redistributes absorption between transitions of the independent-particle approximation (IPA) in a reduced random phase approximation (RPA). (c) A common scale factor preserves the ratio of principal oscillator strengths up to the all-electron bound. (d) An added peak below the gap increases the positive excess over a broadened spectrum. The [numerical record](assets/generated/figure_provenance.json) contains the line positions and the integrated loss.
 
-The static weights sum to unity, so the intrinsic response equals the [in-plane factor](assets/scripts/generate_kernel_figures.py#L583) of 5.5 in model units. For a scalar reaction coefficient D, the exact screened value is 5.5/(1 + 5.5D). Table 2 compares this calculation with the [sampled values](assets/generated/figure_provenance.json).
+At zero energy the dipole strengths sum to one, so the intrinsic in-plane response equals the [input amplitude](assets/scripts/generate_kernel_figures.py#L609-L618) of 5.5 in reduced units. A scalar reaction coefficient $`D`$ changes this value to $`5.5/(1+5.5D)`$.
 
-| D | Intrinsic static response | Real part at zero grid energy with 0.05 eV width | Absorption maximum (eV) |
+**Table 2. Simulated in-plane polarizability with a scalar reaction field.** The coefficient $`D`$ has inverse response units. The observed column samples $`z=i\,0.05`$ eV. The peak of the dissipative quadrature uses a grid between 0 and 6 eV in steps of 0.01 eV.
+
+| $`D`$ | Intrinsic static value | Observed real part at zero | Peak of $`\operatorname{Im}A_{xx}`$ (eV) |
 | ---: | ---: | ---: | ---: |
-| 0 | 5.50000 | 5.49832 | 2.60 |
-| 0.08 | 3.81944 | 3.81863 | 4.17 |
-| 0.22 | 2.48869 | 2.48834 | 4.94 |
+| 0 | 5.50000 | 5.49835 | 2.60 |
+| 0.08 | 3.81944 | 3.81865 | 4.18 |
+| 0.22 | 2.48869 | 2.48835 | 4.95 |
 
-*Table 2. Intrinsic and observed in-plane response of the two-pole model.* D has inverse response units. The peak is the grid maximum of the imaginary part on a 0–6 eV mesh with 0.01 eV spacing.
-
-The dashed teal curve in panel b of Figure 2 already has a stronger high-energy peak than its low-energy partner. Increasing D both suppresses the static response and transfers the dominant maximum to a different resonance. Following a single excitation through this change requires tracking its pole and oscillator strength, since the position of the largest peak changes branches.
+Between $`D=0`$ and $`D=0.08`$ the upper resonance overtakes the lower one in peak height. The change in the position of the global maximum therefore includes a transfer of spectral weight between branches. Tracking a single excitation requires following both peaks through the change of screening.
 
 ### Spectral weight and the observed tail
 
-The Thomas–Reiche–Kuhn sum sets an all-electron scale for the coefficient of −1/z². The [electronic moment](../kernel/05_response/02_residues.py#L409) sums the actual high-energy numerators, including the free-carrier coefficient when active. For total charge Q in elementary-charge units, the kernel uses
+The Thomas–Reiche–Kuhn sum sets the oscillator strength available to all electrons in the cell. The coefficient of $`-1/z^2`$ combines the interband numerators with the free-carrier weight. For net charge $`Q`$ in units of the elementary charge and atomic numbers $`Z_i`$,
 
 ```math
 \begin{aligned}
@@ -253,23 +297,32 @@ C&=N_e\,\frac{e^2}{4\pi\epsilon_0}\frac{\hbar^2}{m_e}.
 \end{aligned}
 ```
 
-Here C has units of eV² Å³ per cell. A finite band window can omit core and high-energy transitions. The [optional bound](../kernel/05_response/02_residues.py#L415) allows this missing strength by applying a common scale factor to the residues and carrier weight.
+A spectrum restricted to valence transitions can exhaust only part of the all-electron budget $`C`$, expressed in eV² Å³ per cell. The [oscillator constraint](../kernel/05_response/02_residues.py#L422) imposes $`f M_\infty\preceq C I`$ with one nonnegative multiplier, preserving the ratios of the principal strengths.
+
+For a real symmetric matrix $`B`$ in three dimensions, its mean eigenvalue $`b`$ and the norm of its traceless part bound the largest eigenvalue. Write $`\delta`$ for the largest deviation above $`b`$. The remaining deviations have sum $`-\delta`$, so their squares add to at least $`\delta^2/2`$. Applying this result to a power of the shifted moment gives
 
 ```math
-f=\frac{C}{\left(C^8+\mathrm{Tr}\left[M_\infty^8\right]\right)^{1/8}} .
+\begin{aligned}
+B&=(M_\infty+C I)^{256},\qquad b=\operatorname{Tr}(B)/3,\\
+\Lambda&=\left[b+\sqrt{2/3}\,\lVert B-bI\rVert_F\right]^{1/256}-C,\\
+\lambda_{\max}(M_\infty)&\le\Lambda,\qquad
+f=\frac{C}{\max(C,\Lambda)}\quad(C>0).
+\end{aligned}
 ```
 
-For positive capacity, the trace of the eighth power bounds the eighth power of the largest moment eigenvalue. This inequality places each scaled eigenvalue below the all-electron limit C, while repeated squaring of rescaled inputs avoids overflow. A strongly anisotropic moment can concentrate almost all its strength in one direction. An isotropic moment shares the constraint between three equal eigenvalues, so the navy curve in Figure 2c approaches 3⁻¹ᐟ⁸, approximately 0.872.
+Eight squarings with trace normalization compute this bound without forming a large power in physical units. At equal eigenvalues the analytical bound reduces to their common value, so an isotropic spectrum can approach the full budget. The implementation smooths the norm at degeneracy and rounds the maximum over a narrow dimensionless interval. The [principal-axis test](../tests/test_optical_limits.py) includes isotropic saturation, anisotropic spectra and second derivatives at a repeated eigenvalue.
 
-The exciton branch evaluates its own bound after modifying the transition energies and residues. The nonlinear tensor carries other physical units, so a bound on the linear oscillator moment applies only to the linear channels.
+The bound applies separately to the learned electronic and excitonic residues, before mixing in an external spectrum or matching a static field curvature. Adding the independent-particle and excitonic moments would count the same electrons twice. The nonlinear susceptibility has different dimensions and a different asymptotic expansion.
 
-The gold and purple tails in Figure 2a illustrate how finite resolution alone produces a signal below the onset. The [excess absorption objective](../kernel/13_training/08_optical_losses.py#L112) compares the interband prediction with the measured or simulated reference at the corresponding resolution. A detached window gives greatest weight to energies below the onset. For a gap estimate G the default profile is
+### Subgap absorption with finite resolution
+
+Figure 2a illustrates why an absorption penalty must account for the resolution of the reference spectrum. The [excess absorption objective](../kernel/13_training/08_optical_losses.py#L112) compares the predicted interband absorption with this reference on the same grid. For gap $`G`$ and photon energy $`E_j`$, the window is
 
 ```math
 s_j=\mathrm{sigmoid}\left(\frac{G-0.25\,\mathrm{eV}-E_j}{0.05\,\mathrm{eV}}\right).
 ```
 
-Each diagonal component contributes trapezoids only where both endpoints are observed. Let tⱼₐ sum the half-widths of such intervals touching energy j for Cartesian direction a. The [quadrature coefficients](../kernel/13_training/08_optical_losses.py#L144) include the window sⱼ at nonnegative energies and vanish elsewhere. Write y and b for the predicted and reference absorptive components. The reference enters the loss where its weighted diagonal sum is positive.
+On a nonuniform mesh, each observed interval contributes half its width to the trapezoidal weight $`t_{ja}`$ of either endpoint along direction $`a`$. The [quadrature](../kernel/13_training/08_optical_losses.py#L139-L155) includes the window $`s_j`$ at nonnegative energies and assigns zero weight elsewhere. Let $`y_{ja}`$ and $`b_{ja}`$ denote the predicted and reference absorptive components. For each eligible spectrum the uncapped penalty is
 
 ```math
 \begin{aligned}
@@ -277,21 +330,37 @@ c_{ja}&=s_j t_{ja},\qquad M=\sum_{j,a}c_{ja},\\
 L_{\mathrm{edge}}&=
 \frac{1-p_{\mathrm{metal}}}
 {S\max(M,n_{\mathrm{axes}}w)}
-\sum_j\left[\sum_a c_{ja}(y_{ja}-b_{ja})\right]_+ .
+\sum_j\left[\sum_a c_{ja}y_{ja}-\left[\sum_a c_{ja} b_{ja}\right]_+\right]_+ .
 \end{aligned}
 ```
 
-Here the positive part acts on the sum over directions. For complete observations this sum measures excess absorption in the trace and is invariant under a rotation. The count of observed axes times the window width w = 0.05 eV sets a lower bound on the normalization interval. The factor S is the magnitude of the mean static diagonal after removal of the vacuum identity in bulk, with a floor of one. A single observation at zero energy carries no information about absorption below the gap.
+At each frequency the inner positive part removes a negative reference sum arising from noise. The outer positive part measures the excess above this baseline. Complete diagonal data give a trace comparison that is invariant under rotation. Each observed axis contributes at least $`w=0.05`$ eV to the minimum normalization interval. The scale $`S`$ equals the magnitude of the mean static diagonal after subtracting the bulk vacuum contribution, with a lower bound of one.
 
-The [model spectrum in Figure 2d](assets/scripts/generate_kernel_figures.py#L647) contains a Gaussian peak at 1.05 eV with a standard deviation of 0.22 eV. The prediction coincides with the reference near the main resonance but exceeds it throughout the shaded region. For a gap of 2.0 eV the additional peak raises the dimensionless penalty from zero to 0.0996. Differentiation keeps the reference, classification weights and integration window fixed, so the loss acts directly on the predicted excess.
+An eligible spectrum contains an observed interval with at least one endpoint strictly between zero and the gap. Differentiation holds the reference, the metallic fraction and the window fixed while varying the predicted excess. With a positive cap $`c`$, the loss averages $`c\tanh(L_{\mathrm{edge}}/c)`$ over eligible spectra.
+
+Adding a Gaussian peak at 1.05 eV to the [broadened spectrum](assets/scripts/generate_kernel_figures.py#L674-L686) places weight where the reference has only a weak tail. With amplitude 0.95 and a standard deviation of 0.22 eV, the extra line raises the dimensionless loss from zero to 0.11064. Raising the window threshold from 1.8 to 2.0 eV at fixed spectra lowers the loss to 0.09962. The wider interval increases the normalization more than the integrated excess because most of the added line lies below both thresholds.
 
 ## Bound electron–hole pairs
 
-The purple trace in Figure 1 places several sharp excitations below the dashed continuum onset. Attraction between an excited electron and the hole it leaves behind can bind a pair at these lower energies. The [`ExcitonBSESocket`](../kernel/05_response/06_response_sockets.py#L74) represents this redistribution using a separate sequence of poles above the excitonic edge. This edge is a threshold parameter. The first maximum also depends on transition increments, damping and oscillator strengths.
+Electron–hole attraction can lower the optical excitation energy below the cost of creating a widely separated pair. The [exciton socket](../kernel/05_response/06_response_sockets.py#L74) uses a phenomenological response with one bound line and a separate continuum. An orbital calculation supplies an alternative description in a space of electronic transitions.
+
+### A bound line and an unbound continuum
+
+The damped bound line has poles at $`\pm E_X-i\gamma_X`$. Its static weight $`d_X`$ fixes the numerator, and its high-energy coefficient enters the oscillator budget together with the continuum,
+
+```math
+K_X(z)=\frac{d_X(E_X^2+\gamma_X^2)}
+{E_X^2-(z+i\gamma_X)^2},\qquad
+A_X(z)=K_X(z)R_X+\sum_{p>1}K_p(z)R_p^X .
+```
+
+The first decay threshold $`E_X+E_b`$ recovers the quasiparticle gap when the energy floor is inactive and both energies use the same reference. The continuum centers move upward by the binding energy relative to their positions on the exciton axis. The linewidth of the bound state can leave a low-energy tail even when the unbound continuum has no support there.
+
+The energy of a pole, the maximum of the broadened spectrum and the onset of unbound absorption are three distinct experimental quantities. A spectrum containing several resolved bound states calls for a transition basis that can distinguish them. Their relative intensities depend on dipole projections as well as binding energies.
 
 ### Changes in polarization
 
-The [transverse transformation](../kernel/05_response/03_causal_response.py#L624) applies a positive gain gₚ to each residue and a further gain hₚ to motion perpendicular to the periodic subspace. For a sheet or wire,
+The [transverse transformation](../kernel/05_response/03_causal_response.py#L692) applies a positive gain gₚ to each residue and a further gain hₚ to motion perpendicular to the periodic subspace. For a sheet or wire,
 
 ```math
 T_p=I+(\sqrt{h_p}-1)P_\perp,\qquad
@@ -302,11 +371,11 @@ The gains of the in-plane, normal and mixed blocks in a sheet are gₚ, gₚhₚ
 
 ### A Hamiltonian for an electron and a hole
 
-An optical dipole can vanish for the lowest bound state of an electron and a hole. A measurement of the binding energy then constrains a state that contributes no peak to the absorption spectrum. Separating the transition energies from the dipole matrix elements lets the model represent this distinction explicitly.
+In a transition basis the eigenvalue of a bound state and its oscillator strength depend on different matrix elements. The intensity probes the projection of its eigenvector onto the optical dipoles. A state orthogonal to those dipoles has zero weight at electric-dipole order.
 
-The [electronic basis](../kernel/08_screening/03_electron_hole_pairs.py#L205) contains independent transition energies and extensive Cartesian dipole dyads. The electronic calculation can use a different spin treatment and mesh from the reference for the independent-particle spectrum. Coupling the pairs requires a frozen frame with `optical_axis_policy` set to `electronic` or `calibrate`. The [pair calculation](../kernel/08_screening/06_baseline.py#L23) then has a fixed reference for both the gap and the binding energy.
+The [electronic basis](../kernel/08_screening/03_electron_hole_pairs.py#L205) stores independent transition energies and extensive Cartesian dipole dyads. The mesh and spin treatment can differ from those of the bare optical reference. The [pair calculation](../kernel/08_screening/06_baseline.py#L23) uses a frozen electronic frame with `optical_axis_policy` set to `electronic` or `calibrate`. This choice fixes the reference for the gap and the binding energy.
 
-For `optical_pair_model="ladder"` the [Tamm–Dancoff approximation](../kernel/08_screening/04_excitons.py#L132) retains the forward transitions in a pair Hamiltonian H. Let T be diagonal in the independent transitions, X the matrix of weighted dipoles and D a positive semidefinite exchange interaction. An attractive interaction with strength g couples the columns of Y.
+The `ladder` option retains forward transitions in a [Tamm–Dancoff model](../kernel/08_screening/04_excitons.py#L132). Stacking the real and imaginary parts of the weighted Cartesian transition dipoles gives a real matrix $`X`$ with three columns. Each diagonal entry of $`T`$ supplies the transition energy for the corresponding row. The exchange matrix $`D`$ is positive semidefinite, while an attraction of strength $`g`$ acts on the columns of $`Y`$.
 
 ```math
 \begin{aligned}
@@ -316,9 +385,7 @@ Y_{j a}&=X_{j a}\,\frac{b}{b+T_j-T_{\mathrm{dir}}}.
 \end{aligned}
 ```
 
-The [transition weights](../kernel/08_screening/03_electron_hole_pairs.py#L458) use the direct edge of the pair reference on the same energy axis as T. The energy span b is set by `optical_pair_span_ev` and defaults to 0.1 eV. The factor multiplying X approaches unity at the edge and falls to one half at a separation b above it. In the reciprocal representation the real and imaginary parts of the dipoles contribute separate real vectors.
-
-The optical response involves a projection of the resolvent onto the dipole directions. Factoring out the exchange contribution gives
+The [attractive kernel](../kernel/08_screening/03_electron_hole_pairs.py#L458) gives the greatest weight to transitions within an energy $`b`$ of the direct edge, with `optical_pair_span_ev` initially 0.1 eV. Its rank never exceeds three, even for a densely sampled band structure. The resolvent identity reduces the interacting inverse to a small correction in the space spanned by the columns of $`Y`$.
 
 ```math
 \begin{aligned}
@@ -329,28 +396,28 @@ X^{\mathsf T}(H-zI)^{-1}X
 \end{aligned}
 ```
 
-The inverse on the last line acts in three Cartesian dimensions regardless of the number of transitions. A second application of the same identity evaluates the exchange contribution from diagonal denominators. Both factors V use the same complex energy z. Conjugating the transpose would mix the retarded and advanced responses.
+The last inverse acts on the three Cartesian components. A second application of the same identity recovers the exchange contribution using the diagonal resolvent of $`T`$. A transition subspace orthogonal to both $`X`$ and $`Y`$ has no direct interaction through either of these separable terms.
 
-For an energy s below the lowest independent transition, H₀ − sI is positive definite. Congruence by its inverse square root gives a sufficient condition for a lower bound on the pair spectrum.
+For an energy $`s`$ below all independent transitions, $`H_0-sI`$ is positive definite. Multiplying on both sides by its inverse square root gives a lower bound on the interacting spectrum,
 
 ```math
 H\succeq sI\quad\mathrm{if}\quad
 g\,\lambda_{\max}\left[Y^{\mathsf T}(H_0-sI)^{-1}Y\right]\le 1 .
 ```
 
-The [interaction strength](../kernel/08_screening/04_excitons.py#L110) uses a smooth upper bound on this eigenvalue from the Schatten norm of order 64. The `projected` option bounds the attractive operator directly, allowing a dark state to set the binding energy. The [orbital option](../kernel/08_screening/04_excitons.py#L281) instead uses a screened operator constructed in the orbital frame.
+The [ladder solver](../kernel/08_screening/04_excitons.py#L110) uses a Schatten norm of order 64 to bound this eigenvalue. The `projected` option bounds the attractive operator directly. The [orbital option](../kernel/08_screening/04_excitons.py#L281) constructs screened interactions in an orbital frame that can resolve pair amplitudes outside the three dipole channels. A microscopic Bethe–Salpeter calculation requires a specified transition space and screened kernel coupling its wave vectors.
 
-The [dense comparison](../tests/test_kernel_regression.py#L12315) starts from 17 simulated complex transitions, including a pair at 2.1 eV. It doubles the dimension to represent both real and imaginary parts, then directly solves the full pair system. On 45 energies between 0 and 6 eV, the relative norm difference was 1.82 × 10⁻¹⁵ for the two-sided response at a width of 0.074 eV. For the positive-energy projection alone, the difference was 2.16 × 10⁻¹⁵ at a width of 0.093 eV. The reduction preserves the spectrum of the same optically active pairs under both observation conventions. The [regression report](../tests/test_kernel_regression.py#L12361) identifies these comparisons as `v24_pair_dense_full` and `v24_pair_dense_resonant`.
+The [dense comparison](../tests/test_kernel_regression.py#L12374-L12421) uses 17 simulated complex transitions, including two at 2.1 eV. Separating real and imaginary parts doubles the dimension of the matrix. A dense linear solve and the reduced resolvent agree over 45 energies between 0 and 6 eV. The relative norm differences are $`1.82\times10^{-15}`$ for the two-sided response at 0.074 eV width and $`2.16\times10^{-15}`$ for the resonant projection at 0.093 eV.
 
 ### A spectrum on a shifted energy axis
 
-Some reference calculations apply a rigid shift to transition energies. The [resonant sampling rule](../kernel/05_response/03_causal_response.py#L206) accepts `bse_resonant_reference` values `kernel`, `direct` and `ipa`. They select the quasiparticle, primary direct or independent-particle reference, respectively. For a reference energy Eᵣ the observation samples the underlying kernel at
+Some reference calculations apply a rigid shift to transition energies. The [resonant sampling rule](../kernel/05_response/03_causal_response.py#L208) accepts `bse_resonant_reference` values `kernel`, `direct` and `ipa`. They select the quasiparticle, primary direct or independent-particle reference, respectively. For a reference energy Eᵣ the observation samples the underlying kernel at
 
 ```math
 E_{\mathrm{sample}}=E_{\mathrm{archive}}+E_{\mathrm{QP}}-E_r .
 ```
 
-A resonant-only spectrum also omits the negative-energy counterpart. Keeping only half the real or imaginary part would give an incorrect line shape. The [positive-energy projection](../kernel/05_response/03_causal_response.py#L361) uses the same analytic kernel on the imaginary axis.
+A resonant-only calculation retains the positive-energy part of the spectrum. The negative-energy partner also contributes to dispersion at positive energies, so halving either quadrature misses part of the response. The [resonant projection](../kernel/05_response/03_causal_response.py#L418) evaluates the analytic kernel on the imaginary axis,
 
 ```math
 K_+(z)=\frac{K(z)}{2}
@@ -358,13 +425,13 @@ K_+(z)=\frac{K(z)}{2}
 \frac{K(z)-K(ix)}{x^2+z^2}\,dx .
 ```
 
-The divided difference has a removable singularity at z = iη and x = η. The quadrature shifts its mesh away from this point using the observation width. The intrinsic two-sided spectrum keeps its original static sum.
+The pole at $`x=\eta`$ for $`z=i\eta`$ is removable, so the quadrature offsets its sampling points using the specified observation width. This change of integration nodes leaves the static sum of the intrinsic two-sided spectrum unchanged.
 
-The [observation width](../kernel/05_response/03_causal_response.py#L223) distinguishes full spectra from resonant data. Zero selects the full kernel, while a positive value of at least 0.00001 eV selects the broadened resonant projection. The training default of −1 requests width inference from training data. The returned `bse_spectrum` and optional `bse_observable_spectrum` preserve the two conventions separately.
+The [observation convention](../kernel/05_response/03_causal_response.py#L225) assigns zero width to the full response and a positive width of at least 0.00001 eV to the broadened resonant projection. A training value of −1 requests estimation from training records. The outputs `bse_spectrum` and `bse_observable_spectrum` keep the intrinsic response and the corresponding observation separate.
 
 ## Second-harmonic generation
 
-Two photons of energy E can drive a polarization at 2E. In the electric-dipole approximation the first Cartesian index of the susceptibility selects the emitted polarization. The other indices refer to the two incident fields. At equal input frequencies only their symmetric combination contributes. In a bulk crystal the induced polarization at the second harmonic obeys
+A monochromatic field drives an electric dipole at twice the incident frequency when the electronic restoring force contains a quadratic term. With identical input frequencies, the incident field product selects the part of the susceptibility symmetric in its last two indices. For a bulk crystal the first index selects the Cartesian component of the induced nonlinear polarization.
 
 ```math
 \frac{P_i^{(2)}(2\omega)}{\epsilon_0}=\sum_{jk}
@@ -372,11 +439,11 @@ Two photons of energy E can drive a polarization at 2E. In the electric-dipole a
 \mathcal E_j(\omega)\mathcal E_k(\omega) .
 ```
 
-The [`NonlinearSHGSocket`](../kernel/05_response/06_response_sockets.py#L107) predicts this tensor with the spatial parity required by the electric-dipole approximation. Spatial inversion reverses the outgoing polarization. The product of incident fields retains its sign. In a centrosymmetric crystal the inverted structure is equivalent to the original one, forcing the electric-dipole tensor to vanish. Surfaces, an applied symmetry-breaking field or higher electromagnetic multipoles require separate physical models.
+An inversion center forces the bulk electric-dipole tensor to vanish because inversion reverses the polarization but preserves the applied field product. A surface can break this symmetry even when the underlying crystal has an inversion center. The [nonlinear response](../kernel/05_response/06_response_sockets.py#L107) applies the selection rule to the atomic geometry supplied to the calculation.
 
 ### Directed bonds and inversion
 
-The third-rank readout [`UniversalRank3Residue`](../kernel/05_response/02_residues.py#L76) resolves each pole into a fully symmetric tensor S and a mixed tensor T. A local cubic moment of the bond direction contributes to S. A product of a polar vector with a quadrupole supplies an input-symmetric tensor. Subtracting its full permutation average leaves the mixed part.
+For each pole, the [residue calculation](../kernel/05_response/02_residues.py#L76) combines a cubic bond moment with products of polar vectors and quadrupoles. The full permutation average of an input-symmetric tensor $`X`$ gives its symmetric part $`S`$. Subtracting that average leaves a mixed tensor $`T`$ with a vanishing cyclic sum.
 
 ```math
 \begin{aligned}
@@ -387,7 +454,7 @@ T_{ijk}+T_{jik}+T_{kij}&=0 .
 \end{aligned}
 ```
 
-An optional [bond polarization term](../kernel/05_response/02_residues.py#L37) pairs an exchange-odd chemical coefficient with odd angular moments. A representative term has the form
+A [bond contribution](../kernel/05_response/02_residues.py#L37) can distinguish the two chemical environments at opposite ends of a bond. For an exchange-odd coefficient $`c_{ij}`$ and radial envelope $`f`$, one such term is
 
 ```math
 B=\frac12\sum_{i\to j}
@@ -395,11 +462,13 @@ c_{ij} f(r_{ij})\,\hat{\mathbf u}_{ij}^{\otimes 3},
 \qquad c_{ji}=-c_{ij}.
 ```
 
-Reversing a directed edge preserves the contribution by changing the signs of both the coefficient and the direction. Inverting the entire geometry without exchanging the site labels changes only the direction. Inversion partners therefore cancel in the cell sum. The distinction between relabeling a bond and inverting a crystal fixes the parity of the result.
+Reversing the order of a directed pair changes the signs of both $`c_{ij}`$ and the bond direction, preserving their product. Inverting the positions at fixed atomic identities changes only the direction. Summing over a centrosymmetric cell then cancels every contribution against its inversion partner.
 
 ### Two resonances and the static limit
 
-A transition of energy Ωₚ can contribute near incident energies Ωₚ/2 and Ωₚ. In the [three-propagator model](../kernel/05_response/03_causal_response.py#L424) the virtual intermediate states form a weighted sum J. For positive masses mₚ the normalization uses the zero-energy weights dₚ.
+The pump and the emitted field sample the material at different energies. Consider a unit-mass oscillator with potential $`V(x)=\Omega^2x^2/2+gx^3/3`$ and linear damping. Its first-order displacement is proportional to the retarded propagator $`G(z)`$. The quadratic force drives an oscillation at $`2z`$, giving a response proportional to $`-gG(2z)G(z)^2`$ [Bassani and Lucarini, Eq. 7](https://doi.org/10.1007/bf03185520). The repeated pump factor can enhance a one-photon resonance even when the outgoing field is far off resonance.
+
+The [three-propagator model](../kernel/05_response/03_causal_response.py#L481) replaces the intermediate displacement by a collective coordinate $`J`$. Positive spectral weights $`m_p`$ and the static values $`d_p=K_p(0)`$ fix its normalization.
 
 ```math
 \begin{aligned}
@@ -410,7 +479,7 @@ B_p(z)&=K_p(z)J(z)J(2z).
 \end{aligned}
 ```
 
-The outgoing transition contributes through Aₚ, while Bₚ describes the two equivalent placements on the input legs. The cyclic identity for T leaves a difference between the outgoing and incoming products. The [frequency weights](../kernel/05_response/03_causal_response.py#L450) are
+Placing transition $`p`$ on the outgoing leg gives $`A_p`$, while either incident leg gives $`B_p`$. The symmetric part averages all three placements, with equal weight for the two indistinguishable pump fields. For the mixed tensor, the cyclic identity makes the incident terms enter the [frequency weights](../kernel/05_response/03_causal_response.py#L500-L517) with the opposite sign.
 
 ```math
 \begin{aligned}
@@ -419,25 +488,27 @@ W_{p,T}(z)&=d_p\,[A_p(z)-B_p(z)].
 \end{aligned}
 ```
 
-At z = 0 the symmetric weight equals dₚ³ and the mixed weight vanishes, giving the static [Kleinman symmetry](https://doi.org/10.1103/PhysRev.126.1977). Near resonance only the exchange of identical inputs is required. The two incident legs use the same complex energy, with no phase conjugation. A pump width η places the outgoing leg at imaginary energy 2η.
+At zero energy $`W_{p,S}=d_p^3`$ and $`W_{p,T}=0`$, which enforces static [Kleinman symmetry](https://doi.org/10.1103/PhysRev.126.1977). Both incident amplitudes enter without conjugation. A finite pump width $`\eta`$ places each of them at $`E+i\eta`$ and the emitted leg at $`2E+2i\eta`$.
 
-The [virtual-moment option](../kernel/05_response/03_causal_response.py#L572) reweights the same positive measure by Ωₚ⁻² and Ωₚ². It subtracts the primary path from each reweighted path. Both differences vanish in the intrinsic static limit. Their finite-energy contributions can change the line shape without changing that limit.
+Two optional [spectral moments](../kernel/05_response/03_causal_response.py#L629-L646) weight the intermediate states by $`\Omega_p^{-2}`$ and $`\Omega_p^2`$. Subtracting the primary contribution after normalization preserves the static susceptibility and changes the dispersion. This causal oscillator representation learns its residues from local geometry. The microscopic [length-gauge theory of Aversa and Sipe](https://doi.org/10.1103/PhysRevB.52.14636) resolves the phases and interference of interband and intraband matrix elements over the Brillouin zone.
 
 ### Symmetry controls on model sheets
 
-Figure 3 separates the variation of the propagators with photon energy from the effect of changing the atomic structure. The [frequency calculation](assets/scripts/generate_kernel_figures.py#L717) uses poles at 2.4 and 3.5 eV with widths of 0.16 and 0.22 eV. The [geometry calculation](assets/scripts/generate_kernel_figures.py#L767) holds one network fixed while moving an outer atomic site to its inversion partner.
+At a pump energy of 1.2 eV the emitted light is resonant with a transition at twice that energy. The [frequency calculation](assets/scripts/generate_kernel_figures.py#L745) pairs this 2.4 eV transition with a second resonance at 3.5 eV, assigning widths of 0.16 and 0.22 eV, respectively. The input and output resonance conditions identify the same transition at two different pump energies. Damping and the contribution of the second oscillator shift the first two maxima of the symmetric amplitude to 1.18 and 2.30 eV on the sampled grid.
 
 ![Two resonance conditions, polar and centrosymmetric sheets, and symmetry components of the optical response in a Janus sheet.](assets/generated/shg-bond-and-sectors.png)
 
-*Figure 3. Second-harmonic generation in model sheets.* Panel a shows the magnitudes of propagator products at a pump width of 0.06 eV. The vertical lines mark the two-photon and one-photon conditions for the lower pole. Panel b compares tensor norms on a logarithmic scale for trigonal-prismatic and centrosymmetric octahedral geometries. Panel c resolves the response of a Janus sheet with chemically distinct outer layers. The symmetric traceless rank-three (STF3) component is teal, while the dashed coral curve follows a mixed-symmetry vector.
+**Figure 3. Resonance and inversion in second-harmonic generation.** (a) The two frequency conditions for the lower oscillator occur at half and all of its transition energy. The pump width is 0.06 eV. (b) Moving one outer site in a trigonal prism creates an inversion partner in an octahedral layer. (c) Chemically distinct outer planes in a Janus layer permit both symmetric and mixed contributions. STF3 denotes the symmetric traceless rank-three tensor.
 
-In Figure 3a the first navy peak lies near half the lower pole energy, where the outgoing field is resonant. The coral curve rises more slowly because the outgoing and incoming propagator products nearly cancel at low energy. The [recorded mixed weight](assets/generated/figure_provenance.json) vanishes at the intrinsic static point. Its broadened sum at the first grid point has magnitude 0.0001174 for imaginary pump and output energies of 0.06 and 0.12 eV.
+In the [frequency record](assets/generated/figure_provenance.json) the mixed weight vanishes at the intrinsic static point. The magnitude of the complex sum $`\lvert\sum_p W_{p,T}\rvert`$ is $`1.134\times10^{-4}`$ at the zero-energy grid point with the observation width applied. This difference results from evaluating the response above the real axis.
 
-The structural calculation in panel b of Figure 3 uses double precision, random seed 11 and eight poles on a common grid of incident energies. The trigonal prism permits a signal, while the inversion partners of the octahedral model cancel to numerical precision. Across 161 energies from 0 to 4 eV, their peak tensor norms are 5.33 × 10⁻³ and 5.05 × 10⁻¹⁸ in model units, respectively. This comparison tests the selection rule with the same untrained parameters for both geometries.
+The [structural calculation](assets/scripts/generate_kernel_figures.py#L796-L835) holds eight poles and one set of initial network parameters fixed in double precision (seed 11). Across 161 energies between 0 and 4 eV, the maximum tensor norm falls from $`5.45\times10^{-3}`$ to $`5.17\times10^{-18}`$ in model units when the structure acquires an inversion center.
 
 ### Tensor projections
 
-In Figure 3c, the dashed coral component becomes the dominant contribution near a pump energy of 2 eV. At zero energy only the navy and teal curves have appreciable weight. Their separation follows from the decomposition of a polar tensor with three output components and six symmetric input pairs. Its 18 independent entries divide into a ten-dimensional fully symmetric part and an eight-dimensional mixed part. The [orthogonal projection](../kernel/05_response/05_objectives.py#L523) retains the remaining nine Cartesian directions to diagnose input-odd reference data. Table 3 shows how the dimensions arise.
+Figure 3c uses a separate three-species model with fixed polar, mixed and bond weights. The Janus layer has weight in the two fully symmetric sectors at zero frequency, yet the mixed vector dominates near 2 eV. Three output directions and six symmetric input pairs give eighteen independent entries, ten fully symmetric and eight of mixed symmetry. The [orthogonal projection](../kernel/05_response/05_objectives.py#L523) also resolves nine directions that change sign under interchange of the incident fields.
+
+**Table 3. Rotation sectors of a polar third-rank tensor.** The first four sectors span the response to two identical incident fields.
 
 | Sector | Dimension | Construction |
 | --- | ---: | --- |
@@ -447,24 +518,22 @@ In Figure 3c, the dashed coral component becomes the dominant contribution near 
 | Mixed rank-two sector | 5 | Remaining input-symmetric anisotropy |
 | Input-odd residual | 9 | Antisymmetry between incident fields |
 
-*Table 3. Rotation sectors of the second-harmonic tensor.* The first four blocks are symmetric under exchange of incident fields. The input-odd block is a diagnostic subspace.
-
-For example, define the vector v by tracing the final two indices of S. Its contribution to S is
+Tracing the last two indices of $`S`$ isolates a vector $`v_i=\sum_j S_{ijj}`$ whose contribution to the fully symmetric tensor is
 
 ```math
 S^{(1)}_{ijk}=
 \frac{v_i\delta_{jk}+v_j\delta_{ik}+v_k\delta_{ij}}{5}.
 ```
 
-The denominator of five accounts for the three equal diagonal terms and the two additional permutations in the trace. Orthogonality makes the squared Cartesian norm equal to the sum of the squared sector norms, separately for real and imaginary parts. In the Janus simulation the largest discrepancy across the grid was 1.74 × 10⁻¹⁸. The [sector objective](../kernel/05_response/05_objectives.py#L552) projects a tensor only at frequencies where all required complex components have been observed.
+The trace of the first term contains three copies of the vector and the two permutations supply one each. Orthogonality preserves the squared norm separately for each quadrature. Summing the five squared norms over both quadratures reproduced the Cartesian result to $`8.67\times10^{-19}`$ across the Janus grid. The [sector loss](../kernel/05_response/05_objectives.py#L551-L609) applies this decomposition at frequencies where all complex components are available.
 
 ## Electronic and ionic response
 
-The right-hand column of Figure 1 separates the displacement of the electron cloud from the subsequent motion of the ions. With the ions fixed, spectroscopy and a static field calculation probe the same electronic response through different observables. One measures the bound-electron limit of the spectrum, the other the curvature of the total energy. The default optical calculation evaluates the screened static sum using the same pole residues as its interband spectrum. Equating that sum with a separate energy curvature requires a specified coupling mode.
+Above the vibrational frequencies and below the electronic absorption edge, a field displaces the electronic cloud while the nuclei remain nearly stationary. As the field varies more slowly, polar vibrations acquire time to follow it. The two limits differ by the susceptibility of the internal coordinates at fixed macroscopic strain.
 
 ### Static matching at fixed positions
 
-The first two energy derivatives in a uniform electric field give the electric dipole and its linear response. The negative sign follows from the coupling of the dipole to the applied field.
+For a crystal with fixed nuclei, the coupling $`-\boldsymbol{\mathcal E}\cdot\boldsymbol\mu`$ sets the signs of the dipole and the field curvature.
 
 ```math
 \mu_i=-\frac{\partial E_{\mathrm{tot}}}{\partial\mathcal E_i},
@@ -474,11 +543,11 @@ The first two energy derivatives in a uniform electric field give the electric d
 {\partial\mathcal E_i\,\partial\mathcal E_j}.
 ```
 
-For energy in electronvolts and field in volts per ångström, a [conversion factor](../kernel/01_foundations/01_imports.py#L282) of 0.0694461542 converts a polarizability in Å³ to this curvature. The [static response calculation](../kernel/06_orbitals/01_angular_couplings.py#L215) divides the curvature by this factor to recover the polarizability volume. A rescaling of the input field requires division by the square of the field scale as well.
+For an energy in electronvolts and a physical field in volts per ångström, one cubic ångström of polarizability contributes [0.0694461542](../kernel/01_foundations/01_imports.py#L276) to the curvature in these units. The [static calculation](../kernel/06_orbitals/01_angular_couplings.py#L231) divides the curvature by this factor and, for a scaled input, by the square of the field scale.
 
-The [coupled calculation](../kernel/11_energy/10_coupled_model.py#L1246) uses `static_em_closure_mode` to select the target electronic tensor in the zero-energy limit of the interband response. The default `legacy` retains the optical sum, while `coupled_exact` matches the tensor obtained from the converted field curvature. The `coupled_delta` option applies a bounded congruence correction to the curvature target before the static matching step.
+The [coupled calculation](../kernel/11_energy/10_coupled_model.py#L1269) uses the interband sum for its fixed-ion target when `static_em_closure_mode` retains the default `legacy`. The `coupled_exact` setting uses the converted field curvature, while `coupled_delta` allows a bounded congruence correction to that target.
 
-For a source tensor A and target B at zero energy, a frequency-independent map T transports the spectral tensors. If the source lacks a target direction, the [matching calculation](../kernel/06_orbitals/01_angular_couplings.py#L243) supplies a residual spectral profile h with unit static value.
+A frequency-independent map $`T`$ transports the interband spectrum $`A(z)`$ toward the target $`B`$. The [matching calculation](../kernel/06_orbitals/01_angular_couplings.py#L260) assigns residual spectral weight to directions that the transport misses, with a profile normalized to $`h(0)=1`$.
 
 ```math
 \begin{aligned}
@@ -487,80 +556,66 @@ A_{\mathrm{new}}(z)&=T A(z)T^{\mathsf T}+h(z)R .
 \end{aligned}
 ```
 
-After removal of the vacuum background, direct substitution gives the target cell tensor B at zero energy. Both quadratures undergo the same transformation, and the free-carrier term remains separate.
+The electronic cell tensor then satisfies $`A_{\rm new}(0)=B`$ before the addition of the vacuum background. The same transformation acts on both quadratures, leaving the intraband response of mobile carriers separate.
+
+Static matching fixes an inverse energy moment of the absorption, whereas the electron count bounds its first energy moment. If $`M`$ and $`M_h`$ are the high-frequency coefficients of $`A`$ and $`h`$, the transformation gives
+
+```math
+M_{\rm new}=T M T^{\mathsf T}+M_h R .
+```
+
+A target three times the original isotropic polarizability triples the moment when the profile follows the original line shape. Thus the [oscillator budget](#spectral-weight-and-the-observed-tail) on the input poles need not survive static matching. A passive interband spectrum with onset $`E_g>0`$ and a fixed total electron budget imposes two bounds on the target,
+
+```math
+E_g^2 B \preceq M_{\rm new},\qquad
+M_{\rm new}+W_D P_\parallel\preceq C I .
+```
+
+The first inequality follows by replacing $`E^2`$ with $`E_g^2`$ inside the first moment written as an integral over $`\operatorname{Im} A(E)/E`$. These inequalities test whether a measured onset, a field curvature and an assigned carrier weight can describe the same spectrum.
+
+Static field matching changes the oscillator strengths even when it leaves every transition energy fixed. With `optical_sum_budget=True`, the native continuum calculation therefore tests the upper bound again. For a nonzero interband trace, the residual profile carries $`M_h=\operatorname{tr}M/\operatorname{tr}A(0)`$. If the trace vanishes, the [unit-static fallback pole](../tests/test_optical_limits.py) supplies the high-frequency numerator. A negative eigenvalue of $`CI-M_{\rm new}-W_D P_\parallel`$ beyond roundoff identifies an incompatible target and stops the calculation. An external transition basis requires an independent sum over its retained states.
 
 ### Motion of the ions
 
-A static field also shifts the equilibrium ionic positions. At fixed strain and short circuit, let u collect internal displacements, K be their force-constant matrix and Z the derivative of the dipole along those displacements. Near a stable stationary structure the field-dependent energy contains
+A soft vibrational mode contributes to the static dielectric response when its displacement transports charge. The same [internal relaxation](PHYSICS.md#internal-relaxation-elasticity-and-the-dielectric-response) that softens the elastic tensor adds $`Z K^{-1}Z^{\mathsf T}`$ to the fixed-ion field response. Here $`K`$ acts on internal displacements at fixed strain, and $`Z`$ maps those displacements to a dipole. Modes with opposite effective charges can draw strength from different collective coordinates even at nearly equal frequencies.
 
-```math
-\Delta E=\tfrac12\mathbf u^{\mathsf T}K\mathbf u
--\boldsymbol{\mathcal E}^{\mathsf T} Z\mathbf u .
-```
-
-Minimizing the energy over internal coordinates gives the ionic contribution ZK⁻¹Zᵀ in the same field units as the electronic term. The inverse acts only on internal modes because rigid translations have zero restoring force throughout the cell. The [internal-coordinate calculation](../kernel/09_hamiltonian/04_supercells.py#L462) centers the Born effective charges and projects the mass-weighted Hessian onto internal motion. The resulting quadratic form gives a polarizability volume after conversion by the same factor as the electronic curvature.
-
-The default `ionic_closure` uses the [`IonicPolarizabilityHead`](../kernel/05_response/02_residues.py#L263) to predict a positive semidefinite tensor. The `distill` option draws supervision from selected force-constant calculations. The `exact_delta` option evaluates a filtered susceptibility from the internal displacements and allows a bounded tensor correction. An internal vibration with a small positive eigenvalue can dominate the lattice response when its mode charge is large. In this regime the [compliance filter](../kernel/09_hamiltonian/04_supercells.py#L356) replaces the divergent inverse by a smooth interpolation within a narrow interval. For a squared frequency λ, a positive cutoff δ in the same units and x = λ/δ, its weight is
-
-```math
-c_\delta(\lambda)=
-\begin{cases}
-0 & \lambda\le 0,\\
-x^3(15-24x+10x^2)/\delta & 0\lt\lambda\lt\delta,\\
-1/\lambda & \lambda\ge\delta.
-\end{cases}
-```
-
-The polynomial matches both the value and the first two derivatives of its neighboring branches at the endpoints. A mode inside the interval contributes a regularized compliance, making the minimum eigenvalue part of the physical interpretation. The status fields `ionic_probed`, `ionic_stable`, `ionic_min_thz2` and `ionic_unstable_modes` identify the tested structures, the lowest curvature and the number of unstable modes.
+The default `ionic_closure` predicts a [positive semidefinite ionic tensor](../kernel/05_response/02_residues.py#L263), with selected force-constant calculations providing targets in `distill` mode. The `exact_delta` route instead applies a bounded tensor correction to the sum over modes weighted by the [compliance filter](PHYSICS.md#mode-charges-and-the-optical-limit) $`f_h(\lambda)`$. Its first two derivatives match those of the inverse eigenvalue at $`h`$. Before filtering, `ionic_probed`, `ionic_stable`, `ionic_min_thz2` and `ionic_unstable_modes` record the stability of the sampled modes.
 
 ### Dimensional reduction
 
-Let αₑ and αᵢ denote the electronic and ionic cell tensors in Å³. The [dimensional projection](../kernel/05_response/04_optical_kernel.py#L233) includes the identity tensor of the vacuum once when forming the bulk dielectric response. Table 4 lists the units used by the [spectral metrics](../kernel/13_training/01_configuration.py#L480) for each number of independent periodic directions.
+The [dimensional projection](../kernel/05_response/04_optical_kernel.py#L233) divides each extensive cell tensor by the measure of the periodic domain. For an isolated sheet, doubling the vacuum spacing preserves the in-plane area, including when the measured tensor index points along the normal. Normalization by the enclosing volume would halve the apparent response.
 
-| System | Fixed-ion response | Ionic increment | Linear unit | Second harmonic |
-| --- | --- | --- | --- | --- |
-| Molecule | Cell polarizability | Ionic cell polarizability | Å³ | nm² Å²/V |
-| Wire | Electronic tensor per repeat length | Ionic tensor per repeat length | Å² | nm² Å/V |
-| Sheet | Electronic tensor per area | Ionic tensor per area | Å | nm²/V |
-| Bulk | Relative electronic permittivity | Ionic dielectric increment | Dimensionless | nm²/(Å V) |
+**Table 4. Assembly of the reduced tensors at fixed strain.** Here $`m`$ is the [physical measure](PHYSICS.md#mechanical-normalization), and $`\alpha_e`$ and $`\alpha_i`$ are electronic and ionic polarizability volumes. The coefficients $`w`$ and $`D`$ equal $`1/m`$ and zero below rank three. In bulk they equal $`4\pi/V`$ and the identity.
 
-*Table 4. Reduced optical observables.* The fixed-ion column gives the electronic contribution. Adding the ionic increment gives the relaxed response at fixed strain. The last column lists the stored second-harmonic units.
+| Output | Tensor | Measurement |
+| --- | --- | --- |
+| `static_polarizability_reduced` | $`D+w\alpha_e`$ | Fixed ions |
+| `ionic_polarizability_reduced` | $`w\alpha_i`$ | Change as the internal coordinates relax |
+| `relaxed_polarizability_reduced` | $`D+w(\alpha_e+\alpha_i)`$ | Static field at fixed strain |
 
-For a bulk cell of volume V, the clamped and relaxed dielectric tensors are related by the ionic increment.
+For a bulk cell of volume $`V`$, the electronic and ionic polarizability volumes $`\alpha_e`$ and $`\alpha_i`$ enter the dielectric response with the [vacuum term](../kernel/05_response/04_optical_kernel.py#L317) counted once.
 
 ```math
 \epsilon_\infty=I+\frac{4\pi}{V}\alpha_e,\qquad
 \epsilon_{\mathrm{rel}}=\epsilon_\infty+\frac{4\pi}{V}\alpha_i .
 ```
 
-The [spectral projection](../kernel/05_response/04_optical_kernel.py#L317) divides the complete sheet tensor by the in-plane area, including its normal and mixed components. Doubling the vacuum spacing in an isolated sheet leaves that area unchanged. Dividing by the enclosing cell volume would halve the reported response without changing the material.
-
 ## Model and training settings
 
-The [spectral objective](../kernel/05_response/05_objectives.py#L994) integrates complex residuals over observed energies, combining a line-shape error with envelope and peak terms. A nonuniform grid needs interval weights. Otherwise a densely sampled exciton peak can dominate the objective simply through its sampling density.
+Spectra on a nonuniform energy grid often sample an exciton peak much more densely than the neighboring continuum. Integrating complex residuals with interval weights keeps the sampling density from setting the importance of that peak. A separate line-shape objective measures deviations in both the smooth envelope and the positions of the dominant peaks.
 
-The [physical windows](../kernel/05_response/05_objectives.py#L413) can emphasize the absorption edge, the bound-state region and the one- and two-photon resonances. The [quadrature](../kernel/05_response/05_objectives.py#L445) normalizes the energy weights separately over the observed support of each complex component. The physical error and spectral moments retain their original integration measures.
+Physical windows can emphasize the absorption edge, the bound state and the one- and two-photon resonances. The quadrature normalizes these weights on the observed energies of each component, retaining a Cartesian comparison for partially observed nonlinear tensors. With a positive cap $`c`$, a per-structure loss $`L`$ contributes $`c\tanh(L/c)`$. This limits the influence of a sharp, poorly fitted resonance on the parameter update.
 
-The [mask handling](../kernel/05_response/05_objectives.py#L1040) routes incomplete nonlinear tensors to Cartesian comparisons even when other samples use the orthogonal sectors. For a positive cap c the [per-structure loss](../kernel/13_training/08_optical_losses.py#L9) becomes c tanh(loss/c). This transformation limits the influence of large residuals while preserving the small-error slope.
+The [optical configuration](API.md#optical-and-static-response) specifies the pole bank, carrier response and screening. The independent-particle approximation and the random phase approximation can share a pole bank. The excitonic and second-harmonic calculations select their energy references separately. The parameter `optical_pole_model` selects the continuum representation by default.
 
-Table 5 gives the constructor settings of [ModelConfig](../kernel/03_backbone/01_configuration.py) and [TrainConfig](../kernel/13_training/01_configuration.py). A checkpoint, data-driven configuration or training preset can select a different combination.
+**Table 5. Ionic regularization and optical fitting weights.** IPA denotes the independent-particle approximation, RPA the random phase approximation, BSE the Bethe–Salpeter equation and SHG second-harmonic generation. Zero target weights exclude their terms from the objective.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `optics_poles`, `optical_pole_model` | `16`, `continuum` | Size and type of the pole representation |
-| `optics_enable_drude` | `True` | Free-carrier response in periodic directions |
-| `independent_ipa` | `None` | Option for separate single-particle reference axes |
-| `learn_ipa_response` | `False` | Learned reaction field for paired bare and screened spectra |
-| `ipa_modal_screening` | `False` | Transition-specific microscopic charge vertices |
-| `optical_sum_budget` | `False` | Upper bound on the electronic oscillator moment |
-| `shg_energy_reference` | `ipa` | Select the bare or excitonic energy axis for nonlinear poles |
-| `shg_bond_response`, `shg_virtual_moments` | `False` | Independent bond and intermediate-state options |
-| `linear_normalize_multipoles`, `shg_normalize_multipoles` | `False` | Rescale local angular components before constructing residues |
-| `static_em_closure_mode`, `ionic_closure` | `legacy` | Optical static sum and learned ionic response |
 | `ionic_soft_thz2` | `0.001` | Upper edge of the softened compliance interval in THz² |
 | `w_ipa`, `w_rpa`, `w_bse`, `w_shg`, `w_alpha_static` | `0.0` | Spectral and electronic static target weights |
 | `w_exciton_binding`, `w_ionic_dielectric`, `w_relaxed_dielectric` | `0.0` | Binding and lattice-response target weights |
-| `w_gap_pos`, `w_zero_gap`, `w_optical_onset_consistency` | `0.6`, `0.8`, `0.2` | Gap regression, metal classification and excess absorption |
+| `w_gap_pos`, `w_zero_gap`, `w_optical_onset_consistency` | `0.6`, `0.8`, `0.2` | Gap regression, metal classification and consistency of gap ordering and subgap absorption |
 | `bse_resonant_eta_ev` | `-1.0` | Infer the resonant observation width on training data |
 | `shg_irrep_loss`, `enable_optical_phys_window` | `False` | Sector comparisons and transition-specific weighting |
 | `w_win_rpa_edge`, `w_win_rpa_sub` | `2.2`, `0.65` | [Window coefficients](../kernel/13_training/01_configuration.py#L235) near and below the absorption edge |
@@ -569,14 +624,10 @@ Table 5 gives the constructor settings of [ModelConfig](../kernel/03_backbone/01
 | `w_win_metal_drude` | `1.0` | Intraband window for the total response of periodic systems |
 | `optical_sample_loss_cap` | `20.0` | Smooth scale for limiting large per-sample losses |
 
-*Table 5. Optical settings and supervision.* IPA denotes the independent-particle approximation, RPA the random phase approximation, BSE the Bethe–Salpeter equation and SHG second-harmonic generation. A zero target weight removes the corresponding contribution from the training loss even when the archive contains that observable.
+### Optical reference data
 
-### Checks for a new optical archive
+A reference spectrum specifies the one-electron Hamiltonian, spin treatment, energies, observation width, periodic measure and Cartesian frame. A paired bare and screened calculation keeps the electronic reference and observation width fixed, isolating the reaction field. For a bound excitation, the choice of free-pair reference sets the inferred binding energy. The [tensor order](INTERFACES.md) and [observation masks](DATASETS.md) retain the orientation and measured support of each spectrum.
 
-A reproducible reference calculation records the electronic Hamiltonian, spin treatment, grid, observation width, periodic measure and orientation. For a sheet, rotating its normal also rotates the mixed tensor components. The [interface guide](INTERFACES.md) gives the output names and Cartesian axis order, and the [dataset guide](DATASETS.md) identifies the masks attached to each observation.
+An independent [integral](../tests/test_kernel_regression.py#L3385-L3418) resolves the resonant projection near its removable singularity. Reversing [directed pairs](../tests/test_kernel_regression.py#L7746-L7782) changes the ordering of the chemical environments while leaving the positions and identities of the atoms fixed. A [comparison with derivatives of the field energy](../tests/test_kernel_regression.py#L18738-L18761) checks the low-frequency limit through a calculation independent of the optical sum.
 
-A comparison of bare and screened spectra uses the same one-electron Hamiltonian, frequency grid and observation width for both curves. The zero-width interband limit can then be tested separately before adding the singular response of mobile carriers. For a bound excitation the reference transition determines which energy difference measures the binding. Nonlinear data allow separate tests of input exchange, spatial inversion and full permutation symmetry in the static limit.
-
-The [resonant projection checks](../tests/test_kernel_regression.py#L3361) compare the sampled branch with an independent integral near the removable singularity. One symmetry test changes the indexing of a directed bond while preserving every position and atomic identity in the material. Reversing directed pairs in the [bond tests](../tests/test_kernel_regression.py#L7699) isolates the change of sign associated with exchanging the chemical environments. The [static tests](../tests/test_kernel_regression.py#L18679) compare the coupled optical response with independent Cartesian derivatives of the field-dependent total energy.
-
-The [reproduction commands](REPRODUCIBILITY.md#calculations-behind-the-figures) regenerate the numerical panels and their [source record](assets/generated/figure_provenance.json), including the input energies, peak positions, symmetry residuals and observation widths.
+The [figure calculations](REPRODUCIBILITY.md#calculations-behind-the-figures) record the input energies, peak locations, observation widths and symmetry residuals in [machine-readable form](assets/generated/figure_provenance.json).

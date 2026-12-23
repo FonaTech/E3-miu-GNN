@@ -317,29 +317,21 @@ def _internal_schur(tape,coupling,*,dense_atoms,rtol,max_iter):
         if not np.isfinite(roots).all() or roots[0] <= max(1.e-6,1.e-5*roots[-1]):
             raise ValueError("An internal mode is unstable or unresolved in relaxed stiffness")
         return rhs.T@np.linalg.solve(.5*(K+K.T),rhs),dict(solver="dense",iterations=1,residual=0.)
-    # A freely suspended wire admits one extra rigid rotation. Project
-    # the right hand sides and extend K by the identity on that one mode.
-    rotation = None
-    if len(tape.periodic)==1:
-        v = np.cross(tape.periodic[0]/np.linalg.norm(tape.periodic[0]),pos-pos.mean(0)).ravel()
-        if np.linalg.norm(v)>1.e-10:
-            rotation = torch.tensor(v/np.linalg.norm(v),dtype=torch.float64)
+    rotation = _wire_rotation(pos, tape.periodic)
     def project(x):
-        u = _elastic_project(x)
-        return u if rotation is None else u-rotation*(u@rotation)
+        return _elastic_project(x, rotation)
     def apply(x):
         vec = np.zeros((1,tape.size))
         vec[0,:size] = project(x).numpy()
         kx = torch.tensor(_mlx_numpy_of(tape.hvp(tape.ops.const(vec)))[0,:size],dtype=torch.float64)
-        y = project(kx)
-        return y if rotation is None else y+rotation*(rotation@x)
+        return project(kx)
     stable,steps = _elastic_stability_probe(apply,pos,tape.periodic,max_iter)
     if not stable:
         raise ValueError("Negative or unresolved internal curvature in relaxed stiffness")
     columns,residual = [],0.
     for b in coupling:
         x,status,iterations,error = _elastic_cg(apply,project(torch.tensor(b,dtype=torch.float64)),
-                                              max_iter=max_iter,rtol=rtol)
+                                              max_iter=max_iter,rtol=rtol,rotation=rotation)
         if status!="converged":
             raise ValueError(f"Internal relaxation failed ({status}, residual {error:.4g})")
         steps += iterations

@@ -27,7 +27,7 @@ class ModelConfig:
     # Fractional atomic charges do not define a periodic polarization branch.
     # Saved pre-revision models explicitly retain their historical convention.
     periodic_charge_displacement: bool = False
-    # Linearized charge-flow response for periodic Born and piezo tensors.
+    # Under-relax the feedback potential and mask dipole targets without a branch.
     periodic_charge_flow: bool = True
     cutoff_c2: bool = True
     dmi_exchange_odd: bool = True
@@ -68,11 +68,13 @@ class ModelConfig:
     waloss_dim: int = 0
     qeq_smearing: float = 0.35
     qeq_hardness_min: float = 0.25
-    qeq_molecular_hardness_min: float = 5.0
+    # Zero selects one hardness floor across isolated and periodic geometries.
+    qeq_molecular_hardness_min: float = 0.0
+    deq_permanent_interactions: bool = True
     qeq_gaussian_molecular: bool = True
     film_zero_field: bool = True
     qeq_pme_smearing: float = 1.0
-    qeq_gaussian_pme: bool = True       # finite Gaussian charges in 3D PBC
+    qeq_gaussian_pme: bool = True       # finite Gaussian charges on periodic axes
     response_phantom_gradient: bool = True
     energy_reference_offsets: Dict[str, Dict[str, float]] = field(default_factory=dict)
     qeq_pme_lr_wavelength: float = 0.8
@@ -109,6 +111,7 @@ class ModelConfig:
     epc_ewald: Optional[float] = None
     epc_wire_radius: Optional[float] = None
     epc_lab_frame: Optional[bool] = None
+    epc_sheet_dipoles: bool = True
     pes_moment_cutoff: Optional[float] = None
     independent_ipa: Optional[bool] = None
     learn_ipa_response: bool = False
@@ -150,6 +153,7 @@ class ModelConfig:
     shg_bond_response: bool = False
 
     def __post_init__(self) -> None:
+        self.deq_permanent_interactions = _coerce_config_bool(self.deq_permanent_interactions)
         if self.optical_sum_budget and self.optical_pole_model!="continuum":
             raise ValueError("The electronic oscillator sum applies to continuum poles only")
         if (self.shg_virtual_moments or self.ipa_modal_screening) and self.optical_pole_model!="continuum":

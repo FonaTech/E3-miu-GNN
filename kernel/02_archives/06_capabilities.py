@@ -192,7 +192,7 @@ def inspect_dataset_capabilities(path: str) -> Dict[str, Any]:
 def architecture_switch_availability(
     capability: Dict[str, Any],
     *,
-    has_torchpme: bool = HAS_TORCHPME,
+    has_torchpme: Optional[bool] = None,  # accepted by earlier clients
     has_dftd4: bool = HAS_TAD_DFTD4,
 ) -> Dict[str, Tuple[bool, str]]:
     """Return data-aware availability and a concise reason for every switch."""
@@ -253,10 +253,8 @@ def architecture_switch_availability(
             if not electric_signal else "Supported",
         ),
         "enable_pme": (
-            electric_signal and periodic and has_torchpme,
-            "torch-pme is not installed"
-            if not has_torchpme
-            else "Requires periodic structures"
+            electric_signal and periodic,
+            "Requires periodic structures"
             if not periodic
             else "Requires electric-response supervision"
             if not electric_signal
@@ -472,15 +470,19 @@ def architecture_parameter_relevance(values: Any) -> Dict[str, Tuple[bool, str]]
         ),
         "qeq_smearing": (
             electrostatic or deq,
-            "Used only by QEq/PME electrostatics or DEQ dipole damping.",
+            "Used only by QEq/Ewald electrostatics or DEQ dipole damping.",
         ),
         "qeq_hardness_min": (
             electrostatic,
-            "Atomic hardness is used only by QEq/PME charge equilibration.",
+            "Atomic hardness is used only by QEq/Ewald charge equilibration.",
+        ),
+        "deq_permanent_interactions": (
+            deq,
+            "Couple permanent dipoles to the charge field and to other permanent dipoles.",
         ),
         "qeq_gaussian_molecular": (
             electrostatic,
-            "Applies to nonperiodic structures when QEq or PME is active.",
+            "Applies to nonperiodic structures when QEq or Ewald is active.",
         ),
         "qeq_molecular_hardness_min": (
             electrostatic and _architecture_value(values, "qeq_gaussian_molecular"),
@@ -492,15 +494,15 @@ def architecture_parameter_relevance(values: Any) -> Dict[str, Tuple[bool, str]]
         ),
         "qeq_stability_floor": (
             electrostatic,
-            "The neutral-space stability floor is used only by QEq/PME.",
+            "The neutral-space stability floor is used only by QEq/Ewald.",
         ),
         "qeq_pme_smearing": (
             pme,
-            "Real/reciprocal Ewald splitting is active only when PME is enabled.",
+            "Real/reciprocal Ewald splitting is active only when Ewald is enabled.",
         ),
         "qeq_pme_lr_wavelength": (
             pme,
-            "The reciprocal-space wavelength is active only when PME is enabled.",
+            "The reciprocal-space wavelength is active only when Ewald is enabled.",
         ),
         "deq_max_iter": (False, "Legacy setting; the stable direct DEQ solve has no iteration cap."),
         "deq_tol": (False, "Diagnostic compatibility setting; the direct DEQ solve is not tolerance-truncated."),
@@ -512,7 +514,7 @@ def architecture_parameter_relevance(values: Any) -> Dict[str, Tuple[bool, str]]
         "d4_functional": (d4, "The reference functional is used only by D4 dispersion."),
         "spin_cutoff": (spin, "Magnetic pair construction is active only when Spin is enabled."),
         "coupling_iterations": (film, "Outer coupling iterations are used only by FiLM feedback."),
-        "coupling_tol": (False, "Diagnostic compatibility setting; FiLM uses a fixed number of updates."),
+        "coupling_tol": (False, "FiLM uses a fixed number of updates."),
         "chem_max_z": (
             continuous_chem,
             "The periodic-table descriptor table is used only by continuous chemistry.",
@@ -529,7 +531,7 @@ def architecture_parameter_relevance(values: Any) -> Dict[str, Tuple[bool, str]]
             continuous_chem,
             "Element mixing is used only by continuous chemistry.",
         ),
-        "w_charges": (electrostatic, "Charge supervision requires QEq or PME."),
+        "w_charges": (electrostatic, "Charge supervision requires QEq or Ewald."),
         "w_atomic_dipoles": (
             electrostatic or deq,
             "Atomic dipole supervision requires an electrostatic or DEQ domain.",
@@ -648,7 +650,6 @@ def dynamic_parameter_reference_ranges(
     hardness = max(
         1e-4, _live_numeric_parameter(values, "qeq_hardness_min", 0.25)
     )
-    deq_tol = max(1e-10, _live_numeric_parameter(values, "deq_tol", 1e-6))
     channels = max(
         1, _live_numeric_parameter(values, "num_channels", 64, lambda x: int(float(x)))
     )
@@ -692,7 +693,7 @@ def dynamic_parameter_reference_ranges(
         "num_radial_basis": "6-16; increase with r_max and geometric diversity",
         "lr": f"1e-4-{lr_high:.0e}; large/back-coupled models favor the lower half",
         "batch_size": (
-            "1-8 for Spin/PME/FiLM-heavy models; 2-16 otherwise"
+            "1-8 for Spin/Ewald/FiLM-heavy models; 2-16 otherwise"
             if active_physics >= 3 else "2-16; reduce when memory or force Hessians dominate"
         ),
         "val_fraction": f"{min_validation:.2g}-{max_validation:.2g} for {structures or 'unknown'} structures",
@@ -701,15 +702,12 @@ def dynamic_parameter_reference_ranges(
         "qeq_stability_floor": f"{stability_low:.3g}-{stability_high:.3g} eV from hardness={hardness:.3g}",
         "qeq_pme_smearing": "0.5-2.0 Angstrom; balance real- and reciprocal-space work",
         "qeq_pme_lr_wavelength": f"{max(0.35, 0.08 * r_max):.3g}-{min(2.0, 0.30 * r_max):.3g} Angstrom",
-        "deq_max_iter": "35-100; tighter tolerance and strong polarizability require more iterations",
-        "deq_tol": "1e-7-1e-4; 1e-6 is a balanced training default",
         "deq_damping": (
             "0.2-0.8 dimensionless Thole parameter; lower values damp short-range "
             "dipole coupling more strongly"
         ),
         "deq_alpha_max": "10-300 Angstrom^3; keep close to the largest plausible atomic response",
         "coupling_iterations": "1-4 outer updates; start at 2",
-        "coupling_tol": f"{max(1e-8, deq_tol * 0.1):.1e}-{max(1e-4, deq_tol * 100):.1e} relative to DEQ tol={deq_tol:.1e}",
         "chem_max_z": f"{max(elements) if elements else 1}-118; must cover every selected element",
         "chem_aug_prob": "0-0.30; start at 0.05 only after a stable non-augmented baseline",
         "chem_aug_noise_std": "0-0.10 standardized descriptor units",

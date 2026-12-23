@@ -625,8 +625,18 @@ def _epc_polar_checks(record):
                     assert np.linalg.eigvalsh(dyn).min() >= -1.e-12 and np.linalg.norm(dyn) > 0.
                     record("v10_acoustic_null", abs(dyn @ np.ones(6)).max())
                 for probability in (1., 1.-1.e-9):
-                    metal = _epc_coulomb(q, dimension, 11., alpha, constant(probability), xp)
-                    record("v9_metal_screen", norm*abs(_mlx_numpy_of(metal)).max())
+                    metal = _epc_coulomb(q, dimension, 11., alpha, constant(probability), xp, radius=row.radius)
+                    actual = float(_mlx_numpy_of(metal)[0])
+                    if dimension == 0:
+                        reference = 0.
+                    elif dimension == 3:
+                        reference = 4.*math.pi*factor/(4.3*norm**2 + probability)
+                    elif dimension == 2:
+                        reference = 2.*math.pi*factor/(norm + 2.*math.pi*4.3*norm**2 + math.sqrt(probability))
+                    else:
+                        k0 = float(torch.special.modified_bessel_k0(torch.tensor(1.3*norm, dtype=torch.float64)))
+                        reference = 2.*factor*k0/(1. + 2.*k0*(4.3*norm**2 + .25*1.3**2*probability))
+                    record("v9_metal_screen", abs(actual-reference)/max(1., reference))
     # Arbitrary axes and a nonorthogonal vacuum filler.
     cell = np.array([[2., 1., 0.], [11., 13., -5.], [0., 1., -3.]])
     axes = np.array([True, False, True])
@@ -1853,10 +1863,24 @@ def _epc_range_checks(record, engines):
         # Check the analytic sum independently of the block-real contraction.
         q = waves
         pos = b.positions.numpy()
-        scalar = 4.*np.pi*COULOMB_EV_ANGSTROM*.85/row.measure
+        scalar = 4.*np.pi*COULOMB_EV_ANGSTROM/row.measure
         kernel = scalar*np.exp(-((q@row.range_tensor)*q).sum(-1))/(4.*(q*q).sum(-1)+.15)
         dipole = np.einsum("gw,nwb->gnb", q, b.epc_born_input.numpy())
-        reference = 1j*np.einsum("g,gn,gnb->nb", kernel, np.exp(1j*q@(pos[1]-pos).T), dipole)
+        charge = np.exp(-1j*q@pos.T)[..., None]*dipole
+        # The reference site selects one observation phase. Both
+        # contractions still use the source in the comoving frame.
+        norm = np.linalg.norm(q, axis=1)
+        active = np.flatnonzero(norm < row.asr_radius)
+        if len(active):
+            w = _c2_cutoff_unit(norm[active]/row.asr_radius)
+            x = np.exp(1j*pos@q[active].T)*np.sqrt(w/len(pos))
+            drive = np.einsum("gna,nk->gka", charge, x)
+            xnorm = norm[active]/(row.asr_radius-norm[active])
+            scale = np.minimum(1., xnorm[None, :]/xnorm[:, None])
+            drive[active] *= _c2_cutoff_unit(scale)[..., None]
+            dual = np.linalg.solve(np.diag(1.-w)+x.conj().T@x, x.conj().T)
+            charge -= np.einsum("gka,km->gma", drive, dual)
+        reference = 1j*np.einsum("g,g,gnb->nb", kernel, np.exp(1j*q@pos[1]), charge)
         actual, _ = _epc_long_range(vertex, torch.ones(1,2,3,2), torch.zeros(1,2,2,2),
                                     torch.zeros(1,2,2,2), torch)
         record("v6_anisotropic_ewald", np.max(np.abs(reference-_complex_numpy(actual)[0])))
@@ -3320,7 +3344,7 @@ def _shg_vertex_checks():
         # across both one- and two-photon thresholds. u -> sin²(pi u/2)
         # resolves the square-root edges on each interval.
         t, wt = np.polynomial.legendre.leggauss(64)
-        knots = np.unique(np.r_[0., 1.02, 1.38, .51, .69, c.numpy()[0], .5*c.numpy()[0], 8., 32., 256.])
+        knots = np.unique(np.r_[0., 1.20, 1.38, .60, .69, c.numpy()[0], .5*c.numpy()[0], 8., 32., 256.])
         size = np.diff(knots)[:, None]
         points = knots[:-1, None]+size*np.sin((math.pi/4.)*(1.+t))**2
         mass = wt*size*np.cos(.5*math.pi*t)/(2.*points)
@@ -3895,13 +3919,23 @@ def _response_curvature_checks():
             waves[0] *= .001
             row = SimpleNamespace(dimension=rank, measure=9., radius=1., asr_radius=.3,
                                   metal_gate=False, ewald=.12)
-            for gamma in (False, True):
-                _, charge, _ = _epc_polar_fields(waves, positions, z_check, torch.eye(3), torch.tensor(0.),
-                                                 row, torch, gamma=gamma)
-                sv = torch.linalg.svdvals(torch.view_as_complex(charge.contiguous()))
-                k = _phonon_source_rank(len(z_check), rank, len(waves))
-                assert sv[0] > 0. and k == rank*len(z_check)
-                note("v17_polar_rank_"+str(rank)+"d", sv[k:].sum()/sv[0])
+            # The old rank bound remains tight for a single carrier.
+            # With overlapping windows, only low-|Q| rows have distinct fits.
+            radii = np.linalg.norm(waves, axis=1)
+            narrow = .5*np.partition(radii, 1)[:2].sum()
+            for radius in (narrow, .3):
+                row.asr_radius = radius
+                for gamma in (False, True):
+                    stencil = waves[1:] if gamma else waves
+                    _, charge, _ = _epc_polar_fields(stencil, positions, z_check, torch.eye(3), torch.tensor(0.),
+                                                     row, torch, gamma=gamma)
+                    sv = torch.linalg.svdvals(torch.view_as_complex(charge.contiguous()))
+                    carriers = int(np.count_nonzero(np.linalg.norm(stencil, axis=1) < radius))
+                    k = _phonon_source_rank(len(z_check), rank, len(stencil), carriers=carriers, gamma=gamma)
+                    if radius == narrow:
+                        assert k == rank*len(z_check)
+                    assert sv[0] > 0. and k <= rank*len(z_check)+carriers
+                    note("v17_polar_rank_"+str(rank)+"d", sv[k:].sum()/sv[0])
             def limit():
                 op = []
                 u = _phonon_trace_ceilings(None, batch, cfg, 0, slice(0, 2), q, cell, axes, {},
@@ -5244,7 +5278,7 @@ def _carrier_limit_checks(record, engines):
             if not dim:
                 record("v9_tf_isolated", v[0])
                 continue
-            record("v9_insulator_limit", v[0]/((1.-p)*_mlx_numpy_of(at(tensor(0.)))[0])-1.)
+            record("v9_insulator_limit", v[0]/_mlx_numpy_of(at(tensor(0.)))[0]-1.)
             # Static response identity (1/V_scr - 1/V_0) = dn/dmu,
             # before the identical Ewald window and cell normalization.
             u = _mlx_numpy_of(at(tensor(0.), dn))[0]
@@ -5325,7 +5359,7 @@ def _epc_screening_checks(record, engines):
             plus, minus = fields(1), fields(-1)
             actual = _mlx_numpy_of(plus[1])[0, ::3]
             record("v6_quadrupole_phase", np.max(np.abs(actual[:, 0]+1j*actual[:, 1]-exact)))
-            val = 4.*np.pi*COULOMB_EV_ANGSTROM*.7*np.exp(-.13**2/.48)/(9.*(2.*.13**2+.3*.45**2))
+            val = 4.*np.pi*COULOMB_EV_ANGSTROM*np.exp(-.13**2/.48)/(9.*(2.*.13**2+.3*.45**2))
             record("v6_screening_scale", float(_mlx_numpy_of(plus[2])[0]/val)-1.)
             pos = _mlx_numpy_of(_epc_nonanalytic(plus, np.ones(2), xp))
             neg = _mlx_numpy_of(_epc_nonanalytic(minus, np.ones(2), xp))
@@ -6823,7 +6857,9 @@ def _phase0_self_checks():
 
 def _phase0_crossover_checks():
     """Use a stable, nonzero internal strain coupling for every size 5 to 8."""
-    cfg = TrainConfig(mode="base", elastic_ion_mode="relaxed")
+    # Projection of an anisotropic diagonal produces another distinct
+    # eigenvalue. Resolve it before comparing to the analytic derivative.
+    cfg = TrainConfig(mode="base", elastic_ion_mode="relaxed", elastic_cg_rtol=1.e-9)
     assert cfg.elastic_relax_max_atoms == 4
     checks = {}
     with torch.random.fork_rng(devices=[]), _temporary_default_dtype(torch.float64):
@@ -6855,7 +6891,18 @@ def _phase0_crossover_checks():
             graph = AtomicData.from_config(Configuration(atomic_numbers=np.ones(n, dtype=int), positions=base.numpy(),
                 properties={"field": np.zeros(3)}, property_weights={}, cell=np.eye(3)*20., pbc=(True, False, False)),
                 z_table=AtomicNumberTable([1]), cutoff=2.)
-            expected = .5 * ((head - .4 + b.square()*(shape.square()/k).sum()/20.) * (20./n)).square()
+            # Eliminate the arbitrary orientation of this free wire without
+            # using the training solver's projector. For D = diag(k), solve
+            # D u = shape - lambda*r subject to r.u = 0, with r along the
+            # infinitesimal rotation about the periodic x axis. Anisotropic
+            # k makes this constraint active even though r.shape vanishes.
+            rel = base - base.mean(0)
+            r = torch.stack((torch.zeros(n), -rel[:, 2], rel[:, 1]), dim=1)
+            multiplier = (r*shape/k).sum() / (r.square()/k).sum()
+            u = (shape - multiplier*r)/k
+            torch.testing.assert_close((u*r).sum(), torch.zeros(()), atol=1.e-13, rtol=0.)
+            compliance = (u*shape).sum()
+            expected = .5 * ((head - .4 + b.square()*compliance/20.) * (20./n)).square()
             parameters = (k, b, head)
             ref = torch.cat([v.flatten() for v in torch.autograd.grad(expected, parameters)])
             errors = []
@@ -8046,9 +8093,21 @@ def _optical_tensor_self_checks(model, graphs, grid, backends):
                     if key != "shg_spectrum":
                         bulk = torch.stack([g.pbc.all() for g in graphs])
                         ref[bulk] -= torch.eye(3, dtype=dtype).flatten()
-                    integrand = spectrum[:, 1:, :, 1] / mesh[None, 1:, None]
+                    frequency = mesh[None, 1:, None]
+                    absorption = spectrum[:, 1:, :, 1]
+                    tail = 0.
+                    if key == "rpa_spectrum":
+                        # The intrinsic conductor has a simple pole i A/z.
+                        # Extrapolate A from three positive frequencies using
+                        # even powers of omega, independent of the Drude head.
+                        # The regular part has a -A/omega^2 integrand tail.
+                        weights = mesh.new_tensor([1.5, -.6, .1])
+                        amplitude = torch.einsum("bfi,f->bi", absorption[:, :3]*frequency[:, :3], weights)
+                        absorption = absorption - amplitude[:, None]/frequency
+                        tail = -amplitude/mesh[-1]
+                    integrand = absorption / frequency
                     extended = torch.cat((integrand[:, :1], integrand), dim=1)
-                    integral = (2. / math.pi) * torch.trapezoid(extended, mesh, dim=1)
+                    integral = (2. / math.pi) * (torch.trapezoid(extended, mesh, dim=1)+tail)
                     record(key + "_kk_dc_relative", (integral - ref).abs().amax(1) / ref.abs().amax(1).clamp_min(1e-12))
     if len(backends) == 2:
         params = tuple(model.optical.parameters()) + tuple(model.ground.core.parameters())
@@ -18926,7 +18985,7 @@ def test_long_range_hessian_exactness():
     Q = _audit_rotation()
     for dim in range(4):
         name = f"total_ifc_{dim}d_"
-        m,b = _closure_fixture(dim=(dim,),Q=Q,enable_pme=bool(dim and HAS_TORCHPME),
+        m,b = _closure_fixture(dim=(dim,),Q=Q,enable_pme=bool(dim),
                                enable_d4=HAS_TAD_DFTD4,enable_film=True)
         m.eval()
         with torch.no_grad():

@@ -188,7 +188,7 @@ def _closure_control(name):
 
 _QUANTUM_MODEL_FIELDS = (*_CLOSURE_MODEL_FIELDS, "independent_ipa", "condition_charge", "orbital_basis", "band_cutoff", "enable_soc", "orthogonal_wannier", "k_path",
                          "q_grid", "epc_ad_mode", "frohlich_metal_gate", "epc_ewald", "epc_wire_radius", "epc_lab_frame",
-                         "pes_moment_cutoff", *_IPA_MODEL_FIELDS)
+                         "epc_sheet_dipoles", "pes_moment_cutoff", *_IPA_MODEL_FIELDS)
 _PHONON_CACHE_MIB = 256
 _EPC_SCHEDULE = dict(epc_warmup_epochs=1, epc_q_samples=4, epc_anchor_interval=16)
 _QUANTUM_TRAIN_FIELDS = (*_CLOSURE_TRAIN_FIELDS, "w_band_hamiltonian", "w_epc", "w_epc_gamma", "w_band_distillation", "band_k_samples",

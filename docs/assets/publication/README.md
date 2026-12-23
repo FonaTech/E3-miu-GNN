@@ -1,12 +1,12 @@
 # Figures, atlas and presentation
 
-**E3-miu-GNN, by Yufeng Zhan and Guohua Hu**
-
 The [widescreen presentation](pdf/E3-miu-GNN-slides.pdf) by **Yufeng Zhan** follows an atomic configuration from graph construction to forces and fields. The [figure atlas](pdf/E3-miu-GNN-atlas.pdf) pairs each full figure with a page of enlarged details.
 
 [Article PDF](pdf/E3-miu-GNN-paper.pdf) · [Captions](Captions.md) · [Physical interpretation](Reading-notes.md) · [Individual slides](slides/) · [Source map](../../SOURCE_MAP.md)
 
 ## Diagrams in the presentation
+
+**Table 1. Presentation pages, atlas pages and figure files.**
 
 | Plate | Slides | Atlas | Print PDF (180 mm) | Scalable SVG | PNG |
 | --- | :---: | :---: | --- | --- | --- |
@@ -23,6 +23,8 @@ The first five figures pair a wide diagram with a closer view of a physical mech
 
 The [article](../../PAPER.md) uses the six diagrams to introduce the physical variables. Each numerical figure follows a change in one or more of those variables. In the honeycomb example the electronic and vibrational branches share a reciprocal path. The chain calculation below isolates the role of overlap in a simpler geometry.
 
+**Table 2. Physical perturbations, calculations and data records.** Figure numbers follow the article.
+
 | Physical change | Physical model | Numerical result | Data and method |
 | --- | --- | --- | --- |
 | Bend a pair of bonds | [Atomic features, Fig. 1](../../PAPER.md#2-coupling-across-physical-scales) | [Angular channels, Fig. 10](../generated/angular-messages.png) | [Values](../generated/angular-messages.json) · [Calculation](../../REPRODUCIBILITY.md#bond-angle-at-fixed-edge-lengths) |
@@ -33,6 +35,7 @@ The [article](../../PAPER.md) uses the six diagrams to introduce the physical va
 | Sample different targets or electronic references | [Source alignment, Fig. 6](../../PAPER.md#41-mixed-observations-in-a-common-structure-record) | [Coverage, Fig. 7](../generated/dataset-tiers.png) · [Calibration, Fig. 12](../generated/dimensional-mechanics-and-calibration.png) · [Energy and charge, Fig. 13](../generated/multisource-alignment-and-charge.png) | [Labels](../../DATASETS.md#observations-by-target) · [Reference fit](../../MULTISOURCE_AND_CALIBRATION.md) |
 | Apply an electric field to periodic water | [Dipole lattice](../../PAPER.md#paired-dipoles-in-periodic-water) | [Paired response, Fig. 8](../generated/paired-water-response.png) | [Statistics](../generated/paired-water-response.json) · [Field pairs](../../REPRODUCIBILITY.md#finite-field-response-of-periodic-water) |
 | Expand an argon tetrahedron | [Radial force](../../TRAINING_AND_VALIDATION.md#the-energy-minimum-and-the-radial-force) | [Model selection](../generated/cluster-selection.png) | [Training history and radial scan](../generated/cluster-selection.json) · [Calculation](../../REPRODUCIBILITY.md#validation-and-radial-forces-in-an-argon-cluster) |
-| Change the numerical implementation | [Backend execution, Fig. 9](../../PAPER.md#46-differentiating-the-energy-on-two-backends) | [Numerical tests, Fig. 17](../generated/physics-self-tests.png) · [Memory, Fig. 18](../generated/memory-profile.png) | [Gradient comparison](../../MLX_BACKEND_AND_PARITY.md#measured-differences) · [Memory measurements](../../TRAINING_AND_VALIDATION.md#memory-retained-between-epochs) |
+| Fit energies, forces and electric response | [Benchmark protocols](../../BENCHMARKS.md) | [Held-out errors, Fig. 18](../generated/benchmark-errors.png) | [Validation and selection](../../TRAINING_AND_VALIDATION.md#how-the-trainer-selects-a-checkpoint) |
+| Change the numerical implementation | [Backend execution, Fig. 9](../../PAPER.md#46-differentiating-the-energy-on-two-backends) | [Numerical tests, Fig. 17](../generated/physics-self-tests.png) · [Step time, Fig. 19](../generated/backend-scaling.png) | [Gradient comparison](../../MLX_BACKEND_AND_PARITY.md#measured-differences) · [Computational cost](../../MLX_BACKEND_AND_PARITY.md#computational-cost-and-scaling) |
 
 The [reproducibility chapter](../../REPRODUCIBILITY.md#calculations-behind-the-figures) identifies the [simulation program](../scripts/generate_kernel_figures.py), the [numerical record](../generated/figure_provenance.json) and the programs for the individual experiments. The [source map](../../SOURCE_MAP.md) connects the modules in the [dependency matrix](../generated/kernel-architecture-scale.png) to their original definitions.

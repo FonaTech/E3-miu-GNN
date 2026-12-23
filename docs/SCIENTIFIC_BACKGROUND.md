@@ -1,241 +1,358 @@
-# From electronic structure to a coupled atomistic model
+# Electronic structure and coupled atomic response
 
-**Yufeng Zhan and Guohua Hu**
+A tunneling electron changes the charge of a semiconductor. An absorbed photon can transfer an electron between bands while leaving the crystal neutral. Both experiments probe electronic excitations, yet the energy assigned to a gap depends on which process the experiment measures.
 
-A magnetic bond can exert different forces at the same length. Rotating one spin changes the exchange energy, and an electric field can redistribute charge between the atoms. A common rotation of the entire specimen, its spins and the applied field leaves every internal energy unchanged. The distinction between changing the state and changing the observer determines which variables the model needs and how each variable transforms.
+A force measurement also depends on which degrees of freedom can respond as an atom moves. Electrons can redistribute during the displacement, and the resulting electric field can act on atoms many bonds away. In a magnetic material the force can also depend on how neighboring spins align. E3-miu-GNN uses the atomic environment to describe local bonding and retains the collective variables that can change the energy at fixed geometry.
 
-[Paper](PAPER.md) · [Architecture](ARCHITECTURE.md) · [Physical mechanisms](PHYSICS.md) · [Equations and source](FORMULAE.md)
+## Electronic ground states and atomic forces
 
-## From electronic structure to an atomistic energy model
-
-For fixed nuclei, the Born–Oppenheimer approximation reduces the electronic problem to an energy surface parameterized by nuclear coordinates. Let $`R`$ denote the collection of nuclear positions, N the electron count and Z the nuclear charges. At zero temperature the ground-state surface can be written as a constrained minimum,
+In the Born–Oppenheimer approximation, the electrons adjust to a specified set of nuclear positions $`R=\{\mathbf r_i\}`$. For fixed nuclear charges and $`N`$ electrons at zero temperature, the lowest electronic energy defines a potential surface for the nuclei. Writing $`E_{\mathrm{nn}}`$ for the repulsion between nuclei gives
 
 ```math
-U(R,N)=E_{\rm nn}(R)+
-\min_{\Psi,\,\langle\Psi|\Psi\rangle=1}
-\langle\Psi|\widehat H_{\rm el}(R)|\Psi\rangle .
+U(R,N)=E_{\mathrm{nn}}(R)+
+\min_{\Psi\in\mathcal A_N,\ \langle\Psi|\Psi\rangle=1}
+\langle\Psi|\widehat H_{\mathrm{el}}(R)|\Psi\rangle .
 ```
 
-The minimization runs over antisymmetric N-electron states. The electronic Hamiltonian contains the kinetic, electron–nuclear and electron–electron terms. Nuclear repulsion contributes the first term. Displacing a nucleus changes both the external potential seen by the electrons and the repulsion between nuclei.
+The space $`\mathcal A_N`$ contains antisymmetric electronic states. The electronic Hamiltonian includes the kinetic energy of the electrons, their mutual repulsion and their attraction to the nuclei. Moving a nucleus changes both the potential acting on the electrons and its repulsion from the other nuclei.
 
-[Hohenberg and Kohn](https://doi.org/10.1103/PhysRev.136.B864) identified the electron density as the variational variable for the ground-state energy. [Kohn and Sham](https://doi.org/10.1103/PhysRev.140.A1133) introduced an auxiliary orbital system with the same density. In the spin-independent notation of density-functional theory (DFT), the orbitals satisfy
+When a nucleus moves, both the electronic Hamiltonian and its minimizing state $`\Psi_0`$ change. The first variation of the energy vanishes for changes in the state that preserve its normalization at a smooth electronic minimum. In a complete basis the force on atom $`i`$ then follows directly from the explicit coordinate dependence of the Hamiltonian,
 
 ```math
-\left[-\frac{\hbar^2}{2m_e}\nabla^2+v_{\rm eff}(\mathbf x)\right]
-\phi_n(\mathbf x)=\epsilon_n\phi_n(\mathbf x),
-\qquad n(\mathbf x)=\sum_j f_j|\phi_j(\mathbf x)|^2 .
+\mathbf F_i=-\nabla_i E_{\mathrm{nn}}
+-\langle\Psi_0|\nabla_i\widehat H_{\mathrm{el}}|\Psi_0\rangle .
 ```
 
-The occupations $`f_j`$ include the chosen spin convention. The effective potential combines the nuclear potential, the Hartree potential and the functional derivative of the exchange–correlation energy,
+A second displacement changes the force through the response of the electronic state to the first displacement. This electronic contribution enters the force constants that determine lattice vibrations. If the orbitals move with the atoms, differentiating their matrix elements also requires the [motion of the basis](QUANTUM_BAND_AND_EPC.md#displacement-derivative-in-a-nonorthogonal-basis).
+
+### Density and orbital energies
+
+[Hohenberg and Kohn](https://doi.org/10.1103/physrev.136.b864) showed that minimizing a functional of the electron density yields the ground-state energy. [Kohn and Sham](https://doi.org/10.1103/physrev.140.a1133) introduced an auxiliary system of independent electrons with the same density. In density functional theory (DFT), the spin-independent form of the resulting orbital equations is
 
 ```math
-v_{\rm eff}=v_{\rm nuc}+v_{\rm H}+v_{\rm xc},
+\begin{aligned}
+\left[-\frac{\hbar^2}{2m_e}\nabla^2+v_{\mathrm{eff}}(\mathbf x)\right]
+ \phi_j(\mathbf x)&=\epsilon_j\phi_j(\mathbf x),\\
+n(\mathbf x)&=\sum_j f_j|\phi_j(\mathbf x)|^2,\qquad
+\int n(\mathbf x)\,d^3x=N .
+\end{aligned}
+```
+
+The occupations $`f_j`$ include the chosen spin multiplicity. An electron at $`\mathbf x`$ experiences the nuclear potential and the electrostatic potential of the electron density. The exchange and correlation functional supplies the remaining contribution to the effective potential,
+
+```math
+v_{\mathrm{eff}}=v_{\mathrm{nuc}}+v_{\mathrm H}+v_{\mathrm{xc}},
 \qquad
-v_{\rm xc}(\mathbf x)=\frac{\delta E_{\rm xc}[n]}{\delta n(\mathbf x)} .
+v_{\mathrm{xc}}(\mathbf x)=
+\frac{\delta E_{\mathrm{xc}}[n]}{\delta n(\mathbf x)} .
 ```
 
-The density determines the potential and the potential determines the orbitals. At self-consistency the first variation of the energy vanishes along allowed electronic variations. This stationarity explains why a force can be obtained by differentiating the energy surface even though the electronic state changes with geometry. A moving finite basis adds terms through its own coordinate dependence.
+Self-consistency requires the occupied orbitals to reproduce the density that generated their potential. The Hartree potential contributes twice the classical electrostatic energy of the electron density to the sum of occupied eigenvalues. The sum also contains $`\int n v_{\mathrm{xc}}\,d^3x`$, while the energy functional contains $`E_{\mathrm{xc}}[n]`$. For a local multiplicative potential, the total energy follows by restoring the correct weights,
+
+```math
+\begin{aligned}
+E_{\mathrm H}[n]&=\tfrac12\int n(\mathbf x)v_{\mathrm H}(\mathbf x)\,d^3x,\\
+U&=E_{\mathrm{nn}}+\sum_j f_j\epsilon_j-E_{\mathrm H}[n]
++E_{\mathrm{xc}}[n]-\int n(\mathbf x)v_{\mathrm{xc}}(\mathbf x)\,d^3x .
+\end{aligned}
+```
+
+Forces sample the variation of the entire energy functional. Resolving an optical excitation also requires the relative energies and symmetries of the states that exchange the photon. These enter the calculation through the [orbital matrix elements](QUANTUM_BAND_AND_EPC.md) and the transition operator.
 
 ### Distinct meanings of the gap
 
-Removing and adding an electron at fixed nuclear positions define the ionization energy I and electron affinity A. Their difference is the fundamental gap,
+At fixed nuclear positions, removing an electron costs the ionization energy $`I`$, and adding one releases the electron affinity $`A`$. The difference measures the separation between the electron removal and addition thresholds. For an isolated system the fundamental gap is
 
 ```math
-E_g^{\rm fund}=I-A
+\begin{aligned}
+I&=U(R,N-1)-U(R,N),\\
+A&=U(R,N)-U(R,N+1),\\
+E_g^{\mathrm{fund}}&=I-A
 =U(R,N+1)+U(R,N-1)-2U(R,N).
+\end{aligned}
 ```
 
-In exact multiplicative Kohn–Sham theory, the discontinuity of the exchange–correlation potential at integer particle number contributes to this difference. [Perdew and Levy](https://doi.org/10.1103/PhysRevLett.51.1884) and [Sham and Schlüter](https://doi.org/10.1103/PhysRevLett.51.1888) related that contribution to the orbital gap,
+The occupied and empty levels of a single Kohn–Sham calculation belong to the same electron count. Crossing an integer in particle number can shift the exact multiplicative exchange and correlation potential by a constant. [Perdew and Levy](https://doi.org/10.1103/physrevlett.51.1884) and [Sham and Schlüter](https://doi.org/10.1103/physrevlett.51.1888) identified the corresponding discontinuity $`\Delta_{\mathrm{xc}}`$ in the relation
 
 ```math
-E_g^{\rm fund}=\epsilon_{\rm L}-\epsilon_{\rm H}+\Delta_{\rm xc}.
+E_g^{\mathrm{fund}}=\epsilon_{\mathrm L}-\epsilon_{\mathrm H}
++\Delta_{\mathrm{xc}} .
 ```
 
-Here H and L denote the highest occupied and lowest unoccupied orbitals of the N-electron reference. Optical absorption probes a neutral excitation. In a direct-gap insulator, attraction between the electron and hole can place a bright state below the continuum. In an indirect-gap solid the lowest vertical transition can lie above the fundamental gap. Symmetry can also suppress the dipole matrix element of the lowest transition.
+Here $`\mathrm H`$ and $`\mathrm L`$ label the highest occupied and lowest unoccupied orbitals of the $`N`$-electron system. A generalized Kohn–Sham calculation can use a nonlocal operator. In an extended solid, its band gap equals the [fundamental gap of the chosen approximate functional](https://doi.org/10.1073/pnas.1621352114) when the operator varies continuously and the added charge delocalizes.
 
-These distinctions determine how to train the [electronic prior and optical response](OPTICAL_RESPONSE.md). An orbital spectrum supplies occupied and empty levels. Their energy differences and transition amplitudes determine a vertical response. Screening and electron–hole attraction then redistribute the spectral weight. The label for a measured onset carries the response convention of its source.
+In a crystal, the energy of a transition also depends on the momentum available to the electron and hole. Let $`E_v(\mathbf k)`$ and $`E_c(\mathbf k)`$ be quasiparticle removal and addition energies on a common scale. An electron and a hole can reach their respective band extrema at different wave vectors. A photon with negligible crystal momentum selects a vertical transition,
+
+```math
+\begin{aligned}
+E_g^{\mathrm{qp}}&=\min_{\mathbf k,c}E_c(\mathbf k)
+-\max_{\mathbf k,v}E_v(\mathbf k),\\
+E_g^{\mathrm{dir}}&=\min_{\mathbf k,v,c}
+\left[E_c(\mathbf k)-E_v(\mathbf k)\right]
+\ge E_g^{\mathrm{qp}} .
+\end{aligned}
+```
+
+A phonon can supply the momentum difference between two band extrema. In [indirect absorption in silicon](https://doi.org/10.1103/physrevlett.108.167402), absorbing a phonon lowers the photon energy needed for the transition by the phonon energy. Emitting a phonon raises it by the same amount. The population of the assisting mode changes with temperature.
+
+An attractive electron–hole interaction can bind a neutral excitation below the continuum at the same total momentum. For a bound state $`S`$ of energy $`E_S`$, the binding energy is $`E_{\mathrm{cont}}-E_S`$ in that sector. The incident polarization selects states with a nonzero transition amplitude, so the lowest neutral excitation can be optically dark.
+
+A measurement on monolayer MoSe₂ illustrates the separation of these energies. [Ugeda and colleagues](https://doi.org/10.1038/nmat4061) studied a monolayer on bilayer graphene and measured a single-particle gap of 2.18 ± 0.04 eV by tunneling spectroscopy at 5 K. The photoluminescence peak lay at 1.63 ± 0.01 eV at 77 K. Using that peak as the low-temperature optical transition, the authors inferred an exciton binding energy of 0.55 ± 0.04 eV.
+
+Substrate screening changes both the charge addition energy and the attraction between the excited electron and the hole. The [band edge, vertical continuum and neutral resonance](OPTICAL_RESPONSE.md#transition-energies-and-electronic-character) can then shift by different amounts in the same specimen.
 
 ### Localized electrons and the source of a label
 
-For localized orbitals, the rotationally invariant correction of [Dudarev and colleagues](https://doi.org/10.1103/PhysRevB.57.1505) adds an occupation-dependent energy to the density functional,
+In a transition metal compound, two arrangements of the local moments can have the same composition and nuclear coordinates. The energy difference depends on how the electronic calculation treats localized orbitals. The rotationally invariant correction of [Dudarev and colleagues](https://doi.org/10.1103/physrevb.57.1505) adds an occupation-dependent term to the density functional,
 
 ```math
-E_{\rm DFT+U}=E_{\rm DFT}
-+\frac{U_{\rm eff}}{2}\sum_{\sigma}
-\mathrm{Tr}\!\left[n_\sigma(I-n_\sigma)\right],
-\qquad U_{\rm eff}=U-J .
+E_{\mathrm{DFT}+U}-E_{\mathrm{DFT}}
+=\frac{U_{\mathrm{eff}}}{2}
+\sum_{I,\sigma}\mathrm{Tr}
+\left[n_{I\sigma}(I_d-n_{I\sigma})\right],
+\qquad U_{\mathrm{eff}}=U-J .
 ```
 
-A projector occupation p contributes a factor $`p(1-p)`$. It vanishes at integer occupation and reaches its maximum at half filling. Changing the projector or the value of $`U_{\rm eff}`$ can therefore change relative energies between spin states at identical composition.
+The occupation matrix $`n_{I\sigma}`$ acts in the correlated subspace of site $`I`$ and spin $`\sigma`$, with identity $`I_d`$. An eigenvalue $`p`$ contributes $`p(1-p)`$ inside the trace. This factor vanishes at empty and full occupation and reaches its maximum at half filling. Rotating the basis within a fixed subspace preserves the trace. Changing the projector that defines the subspace can change the occupations themselves.
 
-Subtracting a sum of element offsets changes the energy zero of every structure with a given composition by the same amount. Such a shift cancels from a force and from the energy difference between two orderings at fixed composition. A method-dependent change in the exchange splitting survives. The [data contract](MULTISOURCE_AND_CALIBRATION.md) retains the electronic-structure method and target masks alongside the numerical values.
+An [elemental energy offset](MULTISOURCE_AND_CALIBRATION.md#aligning-energies-at-fixed-composition) adds the same constant to every structure of a given composition. This constant cancels from both a force and the energy difference between two magnetic orderings. A change in the exchange splitting survives the subtraction, which makes the functional, projectors and interaction parameters part of the reference for magnetic energies.
 
-## From Hamiltonian error to orbital-state error
+## Orbital mixing near a band crossing
 
-An electronic Hamiltonian determines eigenvalues and eigenspaces collectively. For a Hermitian reference matrix $`H_*`$ and a prediction $`H_*+\Delta H`$, the ordered eigenvalues obey
+A small error in an electronic energy can accompany a large change in the orbital character of the corresponding state. In an orthonormal basis, let $`H_*`$ be a Hermitian reference Hamiltonian and $`\Delta H`$ a Hermitian perturbation. The variational bounds on the ordered eigenvalues give
 
 ```math
 |\widehat\epsilon_i-\epsilon_i^*|
-\leq \|\Delta H\|_2\leq\|\Delta H\|_{\rm F}.
+\leq \|\Delta H\|_2\leq\|\Delta H\|_{\mathrm F}.
 ```
 
-An error of magnitude δ in every entry of a K-dimensional matrix gives a Frobenius norm of Kδ. The direction of the perturbation matters as much as its size. First-order perturbation theory gives the admixture of reference state j into an isolated state i,
+The operator norm bounds the largest possible change in the energy expectation of a normalized state. The Frobenius norm accumulates errors over the full matrix and equals $`K\delta`$ when all entries of a $`K\times K`$ residual have magnitude $`\delta`$. The orientation of the perturbation in the reference basis determines which states mix. For an isolated level $`i`$, first-order perturbation theory gives the amplitude of reference state $`j`$ in its perturbed eigenvector,
 
 ```math
 c_{j\leftarrow i}\simeq
 \frac{\langle u_j^*|\Delta H|u_i^*\rangle}
-{\epsilon_i^*-\epsilon_j^*}.
+{\epsilon_i^*-\epsilon_j^*},\qquad j\ne i .
 ```
 
-A two-level avoided crossing illustrates the difference. Let the unperturbed spacing be Δ and take a real off-diagonal residual t. The levels separate and the eigenvectors rotate through an angle θ according to
+Near an avoided crossing, even a weak coupling can mix the two orbitals. Place the energy origin midway between levels separated by $`\Delta>0`$. A real off-diagonal matrix element $`t`$ changes their separation and rotates the orbital basis through an angle $`\theta`$,
 
 ```math
-H=\begin{pmatrix}-\Delta/2 & t\\ t & \Delta/2\end{pmatrix},
-\quad
-E_+-E_-=\sqrt{\Delta^2+4t^2},
-\quad
-|\tan 2\theta|=\frac{2|t|}{|\Delta|}.
+\begin{gathered}
+H=\begin{pmatrix}-\Delta/2&t\\ t&\Delta/2\end{pmatrix},\\
+E_+-E_-=\sqrt{\Delta^2+4t^2},\qquad
+|\tan 2\theta|=\frac{2|t|}{\Delta}.
+\end{gathered}
 ```
 
-For small t at finite Δ, the level shifts start at second order while the mixing starts at first order. A transition dipole can change substantially while the level energies move little. At exact degeneracy a rotation within the degenerate subspace changes the orbital labels while preserving the subspace projector.
+For $`|t|\ll\Delta`$, each energy moves by approximately $`t^2/\Delta`$, while the mixing amplitude grows as $`|t|/\Delta`$. If a third state couples optically to just one of the original orbitals, mixing transfers some of its oscillator strength to the other. At exact degeneracy an arbitrary unitary rotation within the multiplet preserves the eigenspace projector. The total transition strength into that subspace is independent of the orbital labels.
 
-The [wavefunction alignment loss](PHYSICS.md#wavefunction-alignment-and-electronic-hamiltonian) measures diagonal and off-diagonal residuals in a supplied reference basis. The [periodic band calculation](QUANTUM_BAND_AND_EPC.md) starts from a different input. It constructs orbital blocks and overlap matrices on translated bonds and solves a generalized eigenproblem at each wave vector. A common orbital ordering, phase convention and energy zero give each matrix element a physical meaning.
+Localized atomic orbitals generally overlap, so the metric $`S`$ enters the eigenproblem $`HC_n=\epsilon_n SC_n`$. Displacing a nucleus changes the overlap as well as the Hamiltonian. For a positive definite metric and an isolated level normalized by $`C_n^\dagger SC_n=1`$, the first-order shift becomes
+
+```math
+\delta\epsilon_n=C_n^\dagger(\delta H-\epsilon_n\,\delta S)C_n .
+```
+
+A change of energy origin by $`c`$ adds $`cS`$ to $`H`$ and $`c`$ to every eigenvalue. The extra $`c\,\delta S`$ then cancels from the derivative. For transitions between different levels, [motion of the orbital basis](https://doi.org/10.1103/physrevb.75.205413) can also mix states, as in the [electron–phonon matrix element](QUANTUM_BAND_AND_EPC.md#displacement-derivative-in-a-nonorthogonal-basis). The common orbital order, phase convention and metric determine how a matrix residual translates into a change in electronic states.
 
 ## Local machine-learning interatomic potentials
 
-A local potential decomposes the energy into atomic contributions,
+The electronic ground state depends on all the nuclei. In many materials a distortion of a coordination shell has its largest effect on nearby bonds. A local potential exploits this spatial structure by learning a sum of atomic contributions,
 
 ```math
-E_{\rm local}(R)=\sum_i\varepsilon_i(\mathcal N_i^{r_c}) .
+U_{\mathrm{local}}(R)=\sum_i\varepsilon_{z_i}
+\left(\mathcal N_i^{r_c}\right).
 ```
 
-The neighborhood contains species and positions within a cutoff radius. Multiple message-passing layers carry information along longer graph paths. In a screened solid, this construction can describe distortions of the coordination shell with a finite amount of work per site at fixed density.
+Here $`z_i`$ denotes the species, and $`\mathcal N_i^{r_c}`$ contains the neighbors within a cutoff radius $`r_c`$, including periodic images. In a bulk crystal at fixed density the number of neighbors per site stays bounded as the cell grows. Repeated exchanges of information between atoms extend the effective range along paths through the graph.
 
 ### Correlations between neighbors
 
-A vector message retains angular information that a list of radial contributions would discard. For bond directions $`\mathbf u_{ij}`$ and invariant weights $`w_{ij}`$, the norm of a pooled vector contains an explicit angular cross term,
+The energy of a bent bond pair can vary even when both bond lengths remain fixed. A vector sum retains the angle between the two directions through its squared length. With invariant weights $`w_{ij}`$ and unit bond directions $`\mathbf u_{ij}`$, the angular term appears explicitly,
 
 ```math
 \left\|\sum_j w_{ij}\mathbf u_{ij}\right\|^2
 =\sum_j w_{ij}^2
-+2\sum_{j\lt k}w_{ij}w_{ik}\cos\theta_{jik}.
++2\sum_{j<k}w_{ij}w_{ik}\cos\theta_{jik}.
 ```
 
-With two equal weights the norm vanishes at a straight angle and reaches $`\sqrt{2}|w|`$ at a right angle. The [three-atom calculation](REPRODUCIBILITY.md#bond-angle-at-fixed-edge-lengths) keeps both radial distances and the edge list fixed. The first polar features distinguish the two geometries. The following scalar update inherits the difference.
-
-[NequIP](https://doi.org/10.1038/s41467-022-29939-5) builds angular correlations through repeated equivariant interactions. [MACE](https://proceedings.neurips.cc/paper/2022/hash/4a36c3c51af11ed9f34615b81edb5bbc-Abstract-Conference.html) forms products of pooled features within each interaction. E3-miu-GNN selects Cartesian tensor contractions and carries their outputs into the electric and magnetic calculations. [Angular order and body order](WHY_E3_MIU_GNN.md#local-geometry-in-e3-miu-gnn-nequip-and-mace) describe different properties of these representations.
+The cross term couples two neighbors through their central atom, giving a three-body scalar even though each summand depends on one bond. For two opposite bonds the vector sum vanishes. Their common axis still contributes to the [anisotropy of the second moment](WHY_E3_MIU_GNN.md#local-geometry-in-e3-miu-gnn-nequip-and-mace).
 
 ### Charge redistribution beyond the graph
 
-Consider two sites too far apart for a message to travel between them in the available number of updates. At fixed total charge, increasing the first charge by x decreases the second by x. For a neutral pair with hardness matrix A and effective site potentials b, the charge-dependent energy is
+Two sites can exchange charge even when no path between them fits within the available message-passing steps. In [charge equilibration](https://doi.org/10.1021/j100161a070), each site has a chemical potential that changes as it gains or loses charge. A neutral pair has one independent charge coordinate $`x`$, with $`q_1=x`$ and $`q_2=-x`$. For site energies linear in charge with coefficients $`b_i`$ and a symmetric hardness matrix $`A`$, the energy along this coordinate is
 
 ```math
-U(x)=(b_1-b_2)x+\tfrac12(A_{11}+A_{22}-2A_{12})x^2 .
+\begin{aligned}
+U_q(x)&=(b_1-b_2)x+\tfrac12 \kappa_q x^2,\\
+\kappa_q&=A_{11}+A_{22}-2A_{12},\qquad
+x^*=\frac{b_2-b_1}{\kappa_q}\quad(\kappa_q>0).
+\end{aligned}
 ```
 
-Minimizing this expression gives
+The difference between the site potentials drives the transfer, and the curvature $`\kappa_q`$ sets its magnitude. Placing the sites at $`0`$ and $`L`$ along an electric field $`\mathcal E`$ adds $`xL\mathcal E`$ to the energy. Since the dipole is $`-Lx`$, charge transfer contributes $`L^2/\kappa_q`$ to the longitudinal polarizability at fixed geometry.
 
-```math
-q_1=-q_2=\frac{b_2-b_1}{A_{11}+A_{22}-2A_{12}}.
-```
-
-The numerator drives charge transfer. The denominator is the curvature along the only charge-neutral direction. Changing a distant site changes the optimum charge even when the direct interaction is weak. In the many-site system the [equilibrium solve](PHYSICS.md#electrostatics-and-polarization) couples every allowed charge-transfer direction. The resulting potential enters the next local update.
+This example also identifies the physical assumption behind a global charge constraint. As the direct interaction $`A_{12}`$ vanishes at large separation, unequal site potentials still drive a [finite charge transfer between dissociated fragments](https://doi.org/10.1016/j.cplett.2007.02.065). Even equal sites can give a [polarizability that grows faster than molecular size](https://doi.org/10.1063/1.2872603) because the field acts across their full separation. In a many-site [equilibrium calculation](PHYSICS.md#electrostatics-and-polarization), the choice of which atoms share a charge constraint determines the allowed transfer directions.
 
 ### Spin orientation and lattice motion
 
-For an exchange pair at distance r, the force along the separation coordinate and the effective field at site i follow from the same exchange integral,
+Magnetic order introduces a degree of freedom that can change at fixed positions and electron count. For an exchange pair, let $`r`$ be its separation and $`J(r)`$ the exchange integral. The force conjugate to increasing separation and the effective field at site $`i`$ follow from the same energy,
 
 ```math
-U_{\rm ex}=-J(r)\mathbf S_i\cdot\mathbf S_j,\quad
-F_r=J'(r)\mathbf S_i\cdot\mathbf S_j,\quad
-\mathbf H_i^{\rm eff}=J(r)\mathbf S_j .
+\begin{aligned}
+U_{\mathrm{ex}}&=-J(r)\,\mathbf S_i\cdot\mathbf S_j,\\
+F_r&=-\partial_rU_{\mathrm{ex}}=J'(r)\,\mathbf S_i\cdot\mathbf S_j,\\
+\mathbf H_i^{\mathrm{eff}}&=-\partial_{\mathbf S_i}U_{\mathrm{ex}}
+=J(r)\mathbf S_j .
+\end{aligned}
 ```
 
-A rotation of one spin changes the radial force. A change in separation alters the exchange field. The common factor $`J'(r)`$ makes the two changes reciprocal. When the spin alignment also conditions atomic messages, the response includes the effect of spin on the local energy and on the equilibrium charges. The [coupled four-site example](COUPLING.md) separates this contribution by changing a single input to the modulation.
+Parallel and antiparallel moments of the same length exert opposite exchange forces at a given separation. For a spin of fixed length, only the component of the effective field perpendicular to the spin contributes to the torque. Even a large exchange field exerts no torque in a collinear state. The dependence of $`J`$ on separation gives a direct mechanism for coupling spin order to lattice vibrations.
 
 ## Spatial symmetry and time reversal
 
-A change of Euclidean frame acts on positions by an orthogonal transformation R and a translation t. The cell vectors, periodic shifts and applied field follow the same rotation or reflection. The relative bond cancels the translation. At fixed total charge the transformed internal quantities obey
+A common change of frame acts on the positions, the cell and the applied fields. Write $`O`$ for an orthogonal matrix and $`\mathbf t`$ for a translation. A relative displacement loses the common translation, and the force derived from an invariant energy follows the transformed displacement,
 
 ```math
 \begin{aligned}
-\mathbf r_i'&=R\mathbf r_i+\mathbf t, &
-U'&=U,\\
-\mathbf F_i'&=R\mathbf F_i, &
-\mathbf S_i'&=\det(R)R\mathbf S_i,\\
-\boldsymbol\mu'&=R\boldsymbol\mu, &
-\alpha'&=R\alpha R^{\mathsf T}.
+\mathbf r_i'&=O\mathbf r_i+\mathbf t,&U'&=U,\\
+\mathbf F_i'&=O\mathbf F_i,&
+\mathbf S_i'&=\det(O)\,O\mathbf S_i,\\
+\boldsymbol\mu'&=O\boldsymbol\mu,&
+\alpha'&=O\alpha O^{\mathsf T}.
 \end{aligned}
 ```
 
-The dipole law uses a co-moving origin. A fixed laboratory origin adds $`Q\mathbf t`$ to the charge moment of a translated charged cluster. The distinction affects the electric work assigned to translational motion.
+Here the origin for the dipole $`\boldsymbol\mu`$ moves with the specimen. Translating a cluster of total charge $`Q`$ through a fixed laboratory frame adds $`Q\mathbf t`$ to its dipole. In a uniform electric field this translation changes the electric potential energy by $`-Q\boldsymbol{\mathcal E}\cdot\mathbf t`$.
 
-Inversion changes the sign of a polar force and preserves an axial spin. Time reversal flips the spin while leaving the positions and electric field fixed. Exchange, single-ion anisotropy and the Dzyaloshinskii–Moriya interaction are even under simultaneous spin reversal. Their spin derivatives are odd. In the electric-dipole approximation, inversion also reverses the output polarization of a second-order optical process while preserving the product of the incident fields. The bulk response then vanishes in a centrosymmetric crystal.
+Spatial inversion reverses a bond vector and preserves an axial vector. Both a magnetic moment and the cross product of two bond vectors obey the axial transformation law. [Time reversal](WHY_E3_MIU_GNN.md#e3-specifies-the-spatial-symmetry) distinguishes them by reversing the magnetic moment while preserving the bond geometry and the applied electric field.
+
+In zero external magnetic field, exchange and quadratic single-ion anisotropy are even under reversal of every spin. The same holds for antisymmetric exchange, since reversing both spins preserves $`\mathbf S_i\times\mathbf S_j`$. Differentiating an even energy once in a spin component gives an effective field that reverses with the moments.
+
+Inversion symmetry imposes a selection rule on second-harmonic generation. Two incident fields at angular frequency $`\omega`$ drive a polarization at $`2\omega`$. In the electric-dipole approximation, the second-order susceptibility $`\chi^{(2)}`$ relates the fields to that polarization in SI units,
+
+```math
+P_a(2\omega)=\epsilon_0\sum_{bc}\chi^{(2)}_{abc}(-2\omega;\omega,\omega)
+\mathcal E_b(\omega)\mathcal E_c(\omega).
+```
+
+Inverting both incident fields preserves their product, while the outgoing polarization reverses. A crystal invariant under inversion must therefore have a vanishing bulk electric-dipole coefficient. [Malard and colleagues](https://doi.org/10.1103/physrevb.87.201401) observed strong second-harmonic generation in odd-layer MoS₂, where the stacking breaks inversion symmetry. A bilayer in the same stacking sequence restores inversion.
 
 ## Natural physical granularities
 
-Each physical variable belongs to a particular set of degrees of freedom. A bond lies on a pair of sites, the charge constraint acts on a whole structure and the polarization responds to an applied field. These distinctions survive when the calculation uses a single graph.
+A local change in coordination can alter a bond energy, the tendency of a site to accept charge and the exchange between magnetic neighbors. These changes involve different sets of atoms. A charge constraint can span the entire specimen, while a local exchange interaction distinguishes the orientations of two moments.
 
-| Physical description | State and constraint | Information returned to the calculation |
+A site can acquire a different charge or effective magnetic field even when its nearest neighbors remain in place. The degrees of freedom that convey this change determine the [granularity of the description](WHY_E3_MIU_GNN.md#miu-denotes-a-mixture-of-physical-descriptions). Table 1 relates each local update to the information it draws from the rest of the structure.
+
+**Table 1. Degrees of freedom coupled by a local perturbation**
+
+| Physical description | Variable held fixed | Quantity that can change |
 | --- | --- | --- |
-| Atomic environment | Species, bond geometry and tensor features with definite parity | Bonding energy, local response parameters and orbital blocks |
-| Electric domain | Charges at fixed total charge, local fields and mutually induced dipoles | Rearrangement energy, site potential, polarization and charge-dependent dispersion |
-| Magnetic order | Axial spin at each site, correlations on pairs and time reversal | Exchange, anisotropy, spin energy, moments and effective fields |
-| Coupling | Invariant charge, potential, spin length and pair alignment | Scalar gain and shift, directional gain shared over Cartesian components |
+| Local bonding | Species and the set of neighboring sites | Bond lengths, angles, energy and orbital matrix elements |
+| Charge transfer | Electron count of the connected system | Individual charges, local potentials and charge-dependent dispersion |
+| Induced polarization | Positions of the nuclei | Induced dipoles and the electric field at neighboring sites |
+| Magnetic order | Nuclear geometry and total charge | Spin correlations, exchange forces and effective fields |
+| Internal relaxation | Strained lattice vectors | Relative atomic positions and polarization within the cell |
 
-![Bond geometry, constrained charge redistribution and spin order enter one differentiable energy.](assets/proposal/mixed-granularity-charge-spin-film.png)
-
-*Three physical descriptions of the same specimen.* Charge equilibration (QEq) assigns site charges at fixed total charge. The electric and magnetic branches return invariants through feature-wise linear modulation (FiLM). The D4 dispersion energy depends on charge. The Dzyaloshinskii–Moriya interaction (DMI) resolves the handedness of a spin pair when enabled. The final energy determines the forces, effective magnetic fields and force constants.
-
-In the [Socket-v6 execution plan](ARCHITECTURE.md#execution-by-physical-dependency) the atomic, electric and magnetic layers all contribute to the energy stage. The shared atomic state also enters the elastic and optical calculations. Electron–phonon scattering brings the orbital and vibrational descriptions together through the variation of the electronic Hamiltonian along a normal mode.
+The interaction between these descriptions enters the energy even when the final observable is local. For example, a spin rotation can alter the electric potential that determines the charge on a neighboring atom. Allowing the bond energy to depend on that charge creates a second contribution to the force alongside the explicit exchange force.
 
 ## Energy as the common physical interface
 
-For a fixed graph away from a discontinuity, the first variation of the energy gives the work of changing the atomic positions, spins, electric field and strain. Write M for the appropriate periodic measure and use stress in energy per measure,
+Small changes in positions, spins, electric field and strain define conjugate observables through the work they do at fixed charge. Use $`U`$ for the energy including the electric coupling and $`M`$ for the periodic measure. With tensile stress positive and internal displacements measured separately from the affine strain, the first variation is
 
 ```math
 \begin{aligned}
-dU={}&-\sum_i\mathbf F_i\cdot d\mathbf r_i
-      -\sum_i\mathbf H_i^{\rm eff}\cdot d\mathbf S_i\\
-     &-\boldsymbol\mu\cdot d\boldsymbol{\mathcal E}
-      +M\boldsymbol\sigma:d\varepsilon .
+dU={}&-\sum_i \mathbf F_i\cdot d\mathbf r_i
+-\sum_i\mathbf H_i^{\mathrm{eff}}\cdot d\mathbf S_i\\
+&-\boldsymbol\mu\cdot d\boldsymbol{\mathcal E}
++M\boldsymbol\sigma:d\varepsilon .
 \end{aligned}
 ```
 
-Interchanging two derivatives gives experimentally distinct ways of measuring a common response. For example, the force induced by an electric field and the dipole induced by displacement yield the same Born effective charge in a common branch convention,
+The negative derivatives in a displacement and in the electric field give a force and a dipole, respectively. On a smooth energy surface the mixed derivatives commute. A displacement-induced change of dipole and a field-induced change of force therefore measure the same dynamical charge at fixed cell.
+
+### Polarization branches in an insulator
+
+For a neutral finite molecule, a dipole follows directly by integrating the charge density weighted by position. In a periodic crystal the same electronic charge can be assigned to an equivalent image one lattice vector away. Even the sign of the apparent change can depend on which image represents a center as it crosses a cell face.
+
+The [modern theory of polarization](https://doi.org/10.1103/physrevb.47.1651) relates the electronic charge transported along an insulating path to a Berry phase of the occupied states. In a localized Wannier representation, the same change follows the motion of their centers. Let $`e>0`$ denote the elementary charge, $`Z_\kappa^{\mathrm{ion}}`$ the ionic charge in units of $`e`$ and $`\Omega`$ the cell volume. Counting each occupied spin orbital once gives
 
 ```math
-Z^*_{i,\alpha\beta}=
-\frac{\partial\mu_\alpha}{\partial r_{i\beta}}
-=\frac{\partial F_{i\beta}}{\partial\mathcal E_\alpha}.
+\begin{aligned}
+\mathbf P&=\frac{e}{\Omega}
+\left(\sum_\kappa Z_\kappa^{\mathrm{ion}}\mathbf r_\kappa
+-\sum_{n\in\mathrm{occ}}\overline{\mathbf r}_n\right),\\
+\mathbf P&\equiv\mathbf P+\frac{e\mathbf R}{\Omega},
+\qquad \mathbf R\ \text{a lattice vector}.
+\end{aligned}
 ```
 
-In a periodic solid, transporting charge across a cell face can change the representation of the dipole. The [modern theory of polarization](https://doi.org/10.1103/PhysRevB.47.1651) identifies a polarization branch for an insulating crystal. The model's periodic charge-flow convention constructs local displacement derivatives. The training target must specify the same axes, sign and electrical boundary condition.
+Changing the periodic image of an occupied center adds a polarization quantum to the representative of $`\mathbf P`$. In [finite-field water](DATASETS.md#dipole-changes-in-periodic-water), two calculations at the same nuclear geometry can therefore return cell dipoles separated by almost a full quantum. A continuous field path would determine the winding through the integrated current.
 
-The [paired calculations for periodic water](DATASETS.md#dipole-changes-in-periodic-water) illustrate how a small dipole change can cross a branch boundary. Counting the lattice period across that boundary gives a continuous increment for a small displacement of the electronic charge centers.
+Displacing one sublattice at fixed cell changes the polarization while leaving the polarization quantum fixed. Every continuous branch gives the same displacement derivative. The Born effective charge on sublattice $`\kappa`$, expressed here in units of charge, is
+
+```math
+\begin{aligned}
+Z^*_{\kappa,ab}
+&=\Omega\frac{\partial P_a}{\partial u_{\kappa b}}
+=\frac{\partial F_{\kappa b}}{\partial\mathcal E_a}\\
+&=eZ_\kappa^{\mathrm{ion}}\delta_{ab}
+-e\sum_{n\in\mathrm{occ}}
+\frac{\partial\overline r_{na}}{\partial u_{\kappa b}} .
+\end{aligned}
+```
+
+The electronic term measures how all occupied centers move when one sublattice shifts. Motion of a covalent bond center can produce an effective charge quite different from a static population assigned to either atom. A common translation of every ion and electronic center preserves the dipole of a neutral cell. Summing the effective charges over sublattices then gives zero in each Cartesian component.
+
+Strain changes both the cell volume and the vector that defines the polarization quantum. A direct strain derivative of the polarization therefore depends on the choice of branch. For a deformation $`r_i\mapsto r_i+\sum_j\eta_{ij}r_j`$, the [proper piezoelectric tensor](https://doi.org/10.1016/s0022-3697(99)00273-5) measures the current relative to the deforming lattice,
+
+```math
+\widetilde e_{ijk}=
+\frac{\partial P_i}{\partial\eta_{jk}}
++\delta_{jk}P_i-\delta_{ij}P_k .
+```
+
+During a purely affine deformation, a surface attached to the crystal moves with the ions and electronic centers, so no charge crosses it. Internal displacements and electronic redistribution can drive a current relative to it. The last two terms remove the dependence of this [electric response](PHYSICS.md#born-effective-charge-and-clamped-ion-piezoelectricity) on the branch chosen for the initial polarization.
 
 ### Dimensionality and the meaning of a measured response
 
-Doubling the vacuum height of a free-standing sheet doubles the simulation volume while preserving its in-plane area. Dividing an unchanged in-plane energy derivative by volume would halve the reported stress. Normalizing by area gives a sheet stress in N/m. The [periodic geometry](../kernel/04_geometry/01_geometry.py) uses the repeat length of a wire, the area of a sheet or the volume of a bulk cell.
+Stretching a wire changes the energy of one repeat through work against its axial tension. In a sheet, an area change does work against the in-plane stress. The work per unit [periodic measure](../kernel/04_geometry/01_geometry.py) determines the intensive response in each geometry.
 
-An analogous distinction applies to optical data. A molecular polarizability volume has units of Å³. Dividing by the periodic measure gives Å² for a wire and Å for a sheet. A bulk susceptibility is dimensionless. Physical interactions between repeated images depend separately on the electrostatic boundary condition.
+Doubling the vacuum height of a sheet doubles its simulation volume while leaving its area fixed. Dividing an unchanged strain derivative by this volume would halve the reported stress. Normalization by area gives a sheet stress in newtons per meter. The electric field of repeated images also depends on the boundary conditions used to compute the interaction.
 
-### From energy derivatives to spectra
+An electronic polarizability reported as a volume loses one power of length for each periodic direction. The [response units](PHYSICS.md#mechanical-normalization) follow by dividing the cell polarizability by the physical measure of one repeat. Only the three-dimensional ratio is dimensionless. Converting it to relative permittivity also requires the electromagnetic unit convention and the contribution of the vacuum.
 
-Force constants determine the harmonic restoring force. Atomic masses convert them into a dynamical matrix, whose eigenvectors specify the relative motions of the atoms. Contracting the derivative of an orbital Hamiltonian with one such displacement pattern gives a mode-resolved [electron–phonon vertex](QUANTUM_BAND_AND_EPC.md).
+### Electronic and ionic contributions to a spectrum
 
-Optical response poses a different inverse problem. For a causal insulating interband response with a decaying high-frequency tail, the static value along a given direction constrains an integral over the spectrum,
+The distinction between a fast electronic response and a relaxed static response follows from the time allowed for the nuclei to move. At fixed strain, collect the internal displacements in $`u`$, write $`K`$ for the force-constant matrix and arrange the Born charges as $`Z_{a,\kappa b}=Z^*_{\kappa,ab}`$. Near a stable equilibrium the field-dependent energy through second order, after subtracting the permanent dipole term, is
 
 ```math
-\mathrm{Re}\,\alpha(0)=
-\frac{2}{\pi}\int_0^\infty
-\frac{\mathrm{Im}\,\alpha(\omega)}{\omega}\,d\omega .
+\Delta U=
+\tfrac12 u^{\mathsf T}K u
+-\boldsymbol{\mathcal E}^{\mathsf T}Z u
+-\tfrac12\boldsymbol{\mathcal E}^{\mathsf T}
+\alpha_{\mathrm{el}}\boldsymbol{\mathcal E}.
 ```
 
-Many distributions of spectral weight share the same integral. Transition energies, oscillator strengths and coupling between transitions determine where absorption occurs. The [causal optical kernel](OPTICAL_RESPONSE.md) resolves those degrees of freedom and evaluates the electronic static limit with the ions held fixed. Moving the ions adds a lattice response governed by effective charges and force constants.
+A uniform translation leaves the energy of a neutral crystal unchanged and belongs to the null space of $`K`$. The pseudoinverse $`K^+`$ acts on the stable internal modes after removing these translations. Minimizing the energy gives the displacement $`u=K^+ Z^{\mathsf T}\boldsymbol{\mathcal E}`$ and the [relaxed polarizability](https://doi.org/10.1103/physrevb.72.035105) of the cell,
+
+```math
+\alpha_{\mathrm{rel}}=\alpha_{\mathrm{el}}+Z K^+ Z^{\mathsf T}.
+```
+
+A soft vibration contributes strongly when the corresponding displacement carries a large effective charge. An equally soft mode whose atomic dipoles cancel can have a small dielectric response. The same force constants and atomic masses determine the normal modes used to evaluate [electron–phonon scattering](QUANTUM_BAND_AND_EPC.md#electronphonon-matrix-elements).
+
+The static electronic polarizability fixes an integral over the absorption spectrum along each field direction. This constraint follows from causality, since the induced dipole at any instant depends only on earlier and present fields. For an insulating response that decays at high frequency, the Kramers–Kronig relation gives
+
+```math
+\mathrm{Re}\,\alpha_{\mathrm{el}}(0)
+=\frac{2}{\pi}\int_0^\infty
+\frac{\mathrm{Im}\,\alpha_{\mathrm{el}}(\omega)}{\omega}\,d\omega .
+```
+
+Moving absorption to higher frequencies reduces its contribution to this integral at fixed integrated intensity. Changes in oscillator strength can compensate that shift and preserve the static polarizability. The [optical model](OPTICAL_RESPONSE.md#electronic-and-ionic-response) connects the interband spectrum to the electronic polarizability with the nuclei fixed. A static measurement that allows the ions to relax also samples the displacement response of the polar modes.
 
 ## Physical tests
 
-A change of frame tests tensor transformation laws. Reversing one spin while fixing the atomic geometry tests the state dependence of the local charge distribution. Reversing every spin tests time reversal. Displacing an atom and changing its neighbor's spin in separate calculations tests reciprocity. Varying only the vacuum height tests the normalization of reduced-dimensional observables.
+When exchange depends on the separation of two magnetic atoms, their relative spin orientation enters the force along the bond. Reversing both moments preserves their alignment. The [mixed response](PHYSICS.md#mixed-magnetic-mechanical-and-electric-response) to a relative rotation measures the same coupling as the variation of the exchange field under a bond extension.
 
-The [numerical results](../IMPLEMENTATION_STATUS.md) give these tests their physical units and conditions. The [equation index](FORMULAE.md#equation-index) connects each calculation to the source. The [training and validation protocol](TRAINING_AND_VALIDATION.md) then evaluates transfer to independent structures with the same label definition.
+For an optical measurement, fixing the specimen includes its dielectric surroundings and the state of its nuclei. A tunneling threshold, a luminescence peak and a static dielectric measurement constrain different parts of the electronic and ionic response. The [training data](MULTISOURCE_AND_CALIBRATION.md#supervision-with-sparse-labels) identify the measured quantity and the conditions under which that response was obtained.

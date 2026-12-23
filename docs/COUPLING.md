@@ -1,73 +1,88 @@
-# Charge and spin feedback in the atomic graph
+# Coupled calculations and atomistic simulation
 
-**Yufeng Zhan and Guohua Hu**
+In a structural relaxation, each change in the atomic coordinates alters the forces driving the next step. A coupled calculation also redistributes charge, updates induced dipoles and evaluates the magnetic interaction at the new geometry. The checkpoint determines which of these processes contribute to the energy sampled by the optimizer.
 
-Two atoms can have the same nearest neighbors and experience different electric potentials. The charge and potential at each site carry that distinction into the local interaction. Magnetic order provides a second route through the alignment of neighboring spins. This exchange between physical descriptions gives [*miu* its meaning](WHY_E3_MIU_GNN.md).
+## ASE
 
-The central column below follows one atomic environment from the neighbor cutoff to the short-range energy. The blue and coral paths split where their energy terms enter the total. Electric and magnetic information also returns through the lower panel to the next atomic update. The three numbered layers describe distinct physical contributions within the energy stage of [Socket-v6](ARCHITECTURE.md).
+The [four-atom copper example](../examples/relax_cu4.py) uses the Atomic Simulation Environment (ASE) to relax a displacement in a periodic crystal. Run the example from the repository root after [installing the package](API.md#installation).
 
-![Charge equilibration and a spin Hamiltonian supply four scalar inputs to the graph. Energy derivatives give forces and magnetic fields.](assets/proposal/mixed-granularity-charge-spin-film.png)
-
-*Electric and magnetic contributions to a common energy.* Charge equilibration (QEq) constrains the sum of the site charges. The magnetic branch calculates exchange, anisotropy and, when enabled, the Dzyaloshinskii–Moriya interaction (DMI). Feature-wise linear modulation (FiLM) returns scalar information from both branches to the graph.
-
-[Local fields](#from-a-graph-to-its-local-fields) · [Feedback](#feedback-steps-and-residuals) · [Energy decomposition](#energy-decomposition) · [Mixed derivatives](#mechanical-and-magnetic-response) · [Simulation](#ase) · [Phonons](#finite-displacement-phonons) · [Export](#sevennet-style-interoperability)
-
-## From a graph to its local fields
-
-The [first evaluation](../kernel/11_energy/10_coupled_model.py#L775) computes the atomic features and the local energy. The same features determine the electronegativity and hardness used in charge equilibration. The magnetic calculation draws its site tensors and bond features from the same geometry and species assignment.
-
-### Charge transfer at fixed total charge
-
-Write K for the Coulomb kernel and h for the site hardness including the stabilizing shift. The linear term b combines the electronegativity and the external potential. For one structure with total charge Q, the [charge calculation](../kernel/11_energy/03_electrostatics.py#L614-L654) minimizes
-
-```math
-E_q(\mathbf q)=\mathbf b^{\mathsf T}\mathbf q
- +\tfrac12\mathbf q^{\mathsf T} H\mathbf q,
-\qquad H=K+\mathrm{diag}(\mathbf h),
-\qquad \mathbf 1^{\mathsf T}\mathbf q=Q .
+```bash
+mkdir -p build/coupling
+python3 examples/relax_cu4.py --out build/coupling/relaxation.json
 ```
 
-The charge constraint leaves one fewer variable than the number of sites. For N sites, choose a matrix B whose orthonormal columns span the subspace perpendicular to the uniform vector. Every charge vector in the following parameterization satisfies the prescribed total.
+The initial displacement of $`(0.040,-0.025,0.015)`$ Å moves one atom away from its ideal site in face-centered cubic copper. The Broyden–Fletcher–Goldfarb–Shanno (BFGS) optimizer starts from this distortion of the conventional cell at a lattice constant of 3.61 Å. The lattice remains fixed while all four positions relax, with a maximum step of 0.06 Å and a force threshold of $`10^{-4}`$ eV/Å.
 
-```math
-\mathbf q=\mathbf q_0+B\mathbf z,
-\qquad \mathbf q_0=(Q/N)\mathbf 1,
-\qquad B^{\mathsf T}\mathbf 1=0 .
+**Table 1. Displaced copper cell before and after six BFGS steps.**
+
+| Quantity | Initial | Relaxed |
+| --- | ---: | ---: |
+| Cell energy (eV) | −14.900909 | −14.908712 |
+| Largest force norm (eV/Å) | 0.316281 | 0.00008670 |
+| Largest displacement from the ideal sites after removing uniform translation (Å) | 0.037123 | 0.00001140 |
+
+The `base model with E-MAE 0.1428eV_atoms.pt` checkpoint selects `ground_only` for the entire trajectory. ASE 3.28.0 and PyTorch 2.10.0 evaluated the forces in single precision on two CPU threads. Removing the mean displacement in each frame measures the distortion of the lattice independently of a translation of the entire crystal.
+
+### An isolated cluster
+
+The four atoms in [`cu4.xyz`](../coupling/cu4.xyz) form an isolated cluster whose neighbor list contains only the atoms in the file. The [ASE example](../coupling/ase_example.py) evaluates their energy and largest force at these coordinates. For a fully periodic crystal the option `--stress` also returns six tensile stress components.
+
+```bash
+for model in models/*.pt
+do
+  printf '%s\n' "$model"
+  python3 coupling/ase_example.py "$model" coupling/cu4.xyz \
+    --model-mode auto --device cpu
+done
 ```
 
-The stationarity condition in this subspace gives a symmetric system.
+**Table 2. Single-precision CPU evaluations of the neutral cluster at zero field.**
 
-```math
-(B^{\mathsf T}HB)\mathbf z
-=-B^{\mathsf T}(H\mathbf q_0+\mathbf b).
-```
+| Checkpoint filename | Energy (eV) | Largest force norm (eV/Å) |
+| --- | ---: | ---: |
+| `base model with E-MAE 0.1428eV_atoms.pt` | −4.306935 | 1.155246 |
+| `base model with E-MAE 0.43eV_atoms.pt` | −10.766955 | 1.373971 |
 
-The reduced matrix receives a precision-dependent diagonal regularizer before Cholesky factorization. A regularizer confined to these coordinates leaves the total charge constraint intact. For a single site the charge is Q and there are no internal transfer coordinates. The electric signal returned to the atomic graph consists of the charges and the potential `Kq`. The choice of K follows the [boundary conditions](PHYSICS.md) of each structure.
+The local potentials share the same chemical species but can have different atomic reference offsets. To calculate a binding energy, subtract the energies of the isolated constituents evaluated with the same checkpoint and charge convention.
+
+### Reusing a calculator
+
+An [`E3MUCalculator`](../e3mu/calculator.py) attached to `atoms.calc` verifies the element table, rebuilds the directed neighbor graph and evaluates the requested observables. A call to `atoms.get_potential_energy()` also evaluates the forces, so `atoms.get_forces()` can reuse the same energy gradient at fixed coordinates.
+
+A change in the cell, positions, species or periodicity invalidates the cached state. The calculator also tracks the total charge, applied field, spin policy, target and reference spins, polarization origins, model mode and active sockets. After changing fitted parameters in memory, call `calc.reset()` before requesting another result.
+
+## Selecting the physical interactions
+
+Use `model_mode="auto"` for a saved checkpoint and retain `model.mode` and `model.mode_reason` from the prediction record. The [mode selection rules](INTERFACES.md#checkpoint-modes) use the recorded stage and supervision when a checkpoint lacks an explicit recommendation. A calculation on a model assembled in memory can specify the intended mode directly.
+
+The `ground_only` mode evaluates the local potential and its mechanical derivatives. For coupled calculations, `full_coupled` uses the modules present in the model and enabled in its [socket plan](ARCHITECTURE.md#execution-by-physical-dependency). A request for a Born charge or magnetic moment in `ground_only` raises an error.
+
+**Table 3. Controls for a new mixed-granularity model.**
+
+| Physical calculation | `ModelConfig` choices | Inputs and effects |
+| --- | --- | --- |
+| Local bonding | `r_max`, `num_radial_basis`, `num_interactions`, `num_channels` | The `pes_core` socket evaluates the local energy and site features at the neighbor cutoff |
+| Charge equilibration (QEq) | `enable_qeq=True` | `electrostatics_qeq` solves for all site charges at prescribed total charge |
+| Electrostatic boundaries | `periodic_response`, `enable_pme`, `qeq_gaussian_pme`, `qeq_ew3dc` | Lattice rank and the Green function determine the interaction between charges |
+| Induced dipoles | `enable_deq=True`, `deq_damping`, `deq_alpha_max` | Permanent moments, charges and the applied field drive a damped dipole equilibrium |
+| Dispersion | `enable_d4=True`, `d4_functional` | `d4_dispersion` uses the charge state and coordination for the selected functional |
+| Magnetic order | `enable_spin=True`, `spin_cutoff`, `enable_dmi` | `spin_hamiltonian` needs spin directions for the target state |
+| Feature-wise linear modulation (FiLM) | `enable_film=True`, `coupling_iterations`, `film_zero_field` | Electric and magnetic inputs condition the next local interaction |
+| Electromechanical response | `field_scale`, `polarizability_unit`, `periodic_charge_displacement` | The field convention and site representatives determine the electric work differentiated by the model |
+
+After the constructor allocates the selected mechanisms, `model.set_active_sockets(...)` determines which calculations receive the [atomic features](../kernel/11_energy/10_coupled_model.py#L809-L831) in the next pass. For a controlled change in one mechanism, the native forward call accepts `use_domain_terms`, `use_spin_terms`, `use_dispersion_terms` and `use_polarization_terms`.
+
+### Electrostatics and dipole equilibrium
+
+For an isolated molecule the default charge calculation uses finite Gaussian densities in free space. In a periodic calculation the [boundary selector](PHYSICS.md#electrostatic-boundaries-and-periodicity) first considers `periodic_response`. The `gaussian_open` setting sums periodic images along the physical lattice vectors while leaving transverse directions open.
+
+The other periodic routes use `enable_pme` to select explicit lattice sums in a dense charge matrix. In bulk, `qeq_gaussian_pme=True` selects a reciprocal Gaussian sum and `False` selects the point-charge Ewald sum. The wire calculation uses axial periodicity, while the slab correction `qeq_ew3dc` requires a cell with nonzero volume. The [charge solve](PHYSICS.md#exact-constrained-solve) preserves the total charge independently of the chosen boundary.
+
+The short-range Thole interaction uses the dimensionless damping parameter `deq_damping`, initialized to 0.5 in a new model. The upper bound `deq_alpha_max` on the atomic polarizability defaults to 100 Å³ in the volume convention. With `deq_permanent_interactions=True`, the energy includes the [permanent charge–dipole and dipole–dipole terms](PHYSICS.md#permanent-electrostatic-interactions) as well as the energy of induction.
 
 ### A neutral pair in a uniform field
 
-A neutral pair has a single charge-transfer coordinate x, with site charges x and −x. Let d point from the second site to the first, and hold the atomic features fixed during one solve. The uniform field changes the electronegativity difference by the potential drop along d. For symmetric H, the energy reduces to
-
-```math
-\begin{aligned}
-\kappa &= H_{11}+H_{22}-2H_{12},\\
-E_q(x) &= (\chi_1-\chi_2-\mathbf d\cdot\boldsymbol{\mathcal E})\,x
-+\tfrac12\kappa x^2 .
-\end{aligned}
-```
-
-The curvature κ measures the cost of moving charge between the sites. For positive curvature the equilibrium charge and the field derivative of the charge dipole are
-
-```math
-x=\frac{\mathbf d\cdot\boldsymbol{\mathcal E}-(\chi_1-\chi_2)}{\kappa},
-\qquad
-\frac{\partial(x\mathbf d)}{\partial\boldsymbol{\mathcal E}}
-=\frac{\mathbf d\mathbf d^{\mathsf T}}{\kappa}.
-```
-
-This response has rank one because the field enters only through its projection along the bond. A longitudinal field changes the two charges by equal and opposite amounts. A transverse field can induce local dipoles at equal site potentials.
-
-In the following double-precision calculation, two sites separated by 2 Å have the same Gaussian width, taken from the carbon entry. Assigning unequal values of `chi` breaks the equivalence of the two sites while keeping their electrostatic kernels symmetric under exchange. The difference is 1 eV per elementary charge. The [molecular solver](../kernel/11_energy/03_electrostatics.py#L383) adds the same molecular hardness correction to both sites.
+A neutral pair of carbon sites separated by 2 Å provides a direct check of the field sign. The sites have equal hardness and Gaussian width, while their prescribed electronegativities differ by 1 eV/e. The more electronegative site lies at negative $`x`$, so transferring electron density to it creates a dipole along positive $`x`$.
 
 ```python
 from types import SimpleNamespace
@@ -93,277 +108,225 @@ torch.testing.assert_close(q.sum(), r.new_zeros(()))
 print(q.detach().tolist(), dipole.detach().tolist(), slope.tolist())
 ```
 
-The charge-transfer curvature is 21.3835 eV per squared elementary charge. At zero field the more electronegative site gains electron density and the dipole points along positive x. The calculated slope gives the dipole derivative in field units, before conversion to the polarizability volume reported by the default model.
+**Table 4. Charge-transfer response of the pair at zero applied field in double precision.**
 
-| Quantity at zero applied field | Calculated value |
+| Quantity | Calculated value |
 | --- | ---: |
-| First and second site charges | −0.046765 e and +0.046765 e |
-| Dipole along x | 0.093530 e Å |
-| Change in x dipole per unit x field | 0.187060 e Å² V⁻¹ |
-| Change in x dipole per unit y or z field | 0 e Å² V⁻¹ |
+| Charge on the first and second sites | −0.084150 e and +0.084150 e |
+| Dipole along the bond | +0.168300 e Å |
+| Longitudinal dipole derivative | 0.336600 e Å²/V |
+| Derivative of the longitudinal dipole under either transverse field | 0 e Å²/V |
 
-### Magnetic order on a bond
+For the [molecular kernel](../kernel/11_energy/03_electrostatics.py#L318-L328) and hardness in this example, the curvature along the charge-transfer coordinate is 11.88353 eV/e². A longitudinal field drives equal and opposite charge changes at the two sites, while a transverse field leaves their potential difference unchanged. The table reports the [rank-one charge response](PHYSICS.md#charge-transfer-at-large-separation) in field units before conversion to a polarizability volume. Including local dipoles introduces a separate response to fields perpendicular to the bond.
 
-For a pair with fixed exchange coefficient J and Dzyaloshinskii–Moriya vector D, the [pair energy](../kernel/04_geometry/04_elasticity.py#L60) is
+## Applied fields and polarization branches
 
-```math
-E_{ij}=-J_{ij}\,\mathbf S_i\cdot\mathbf S_j
-+\mathbf D_{ij}\cdot(\mathbf S_i\times\mathbf S_j).
-```
+The calculator takes `total_charge` in elementary charges and `electric_field` as three Cartesian components in V/Å. Multiplying this vector by the checkpoint parameter $`s`$ gives the physical field used in the interaction energy. The examples use `field_scale=1`, so the energy derivatives refer directly to the field values passed to the calculator.
 
-A positive value of J favors parallel spins under this sign convention. The cross product distinguishes opposite senses of rotation between two noncollinear spins. In the exchange-odd convention, reversing a bond reverses D as well as the cross product. The energy of the pair is independent of its chosen orientation.
+A periodic site may have several equivalent images in the stored coordinates. The coordinate part of the charge dipole needs a consistent choice throughout a field scan, strain series or trajectory. With the default `periodic_charge_displacement=False` and no explicit origins, the model keeps the centered coordinates along open directions. A wire retains its two transverse components, a sheet its normal component and a bulk crystal only the independent atomic and induced moments. The permanent atomic dipoles and the induced moments retain all three Cartesian components at every lattice rank.
 
-The [spin Hamiltonian](../kernel/11_energy/07_magnetism.py#L7) counts one representative of each bond and adds a site term for single-ion anisotropy. A periodic bond from a site to its own image has equal endpoint indices. Opposite orientations of the same interaction carry opposite image translations.
+A checkpoint with `periodic_charge_displacement=True` retains the earlier image convention when the structure omits its origins. An explicit array takes precedence in either convention. The [batch format](INTERFACES.md#polarization-origins-in-a-structure-file) keeps the origin selection with each structure.
 
-### Neighbor alignment
+### A finite-field cell with explicit origins
 
-The spin quantity that returns to the local representation measures the alignment at each site. In the [smooth-cutoff model](../kernel/11_energy/10_coupled_model.py#L412) the numerator sums the weighted pair correlations and the denominator controls the dependence on coordination.
-
-```math
-m_i=\frac{\sum_j f_c(r_{ij})\,\mathbf S_i\cdot\mathbf S_j}
-{\sqrt{1+\left(\sum_j f_c(r_{ij})\right)^2}} .
-```
-
-A neighbor leaving the interaction region loses its influence continuously. In the limit of vanishing coordination, the denominator tends to one and the alignment tends to zero. Earlier checkpoints with discrete neighbor counts use the arithmetic mean of the pairwise dot products.
-
-## Modulation of the atomic features
-
-Each site supplies FiLM with two invariant scalars for the electric state and two for the magnetic state. The magnetic inputs encode the length of the spin and its orientation relative to neighboring spins. The [smooth bound](../kernel/03_backbone/03_radial_filters.py#L136) scales a large input continuously while preserving unit slope at the origin.
-
-```math
-b_c(x)=\frac{x}{\sqrt{1+(x/c)^2}} .
-```
-
-Let the electric and magnetic activity factors be a and d. In the internal units of the model the input to an interaction block is
-
-```math
-\mathbf c_i =
-\bigl(
-a_i\tanh q_i,\,
-a_i\tanh(\phi_i/10),\,
-d_i b_4(\mathbf S_i\cdot\mathbf S_i),\,
-d_i b_4(m_i)
-\bigr).
-```
-
-Reversing every spin preserves both magnetic inputs. Under an orthogonal transformation R an axial vector transforms as det(R) times R acting on the vector. The two determinant factors in each dot product cancel, so both inputs preserve their values under reflection as well as rotation.
-
-### Channel gains and scalar shifts
-
-Before each [interaction block](../kernel/03_backbone/06_propagation.py#L185), a learned affine map takes the four inputs to three scalars per feature channel. Denote its outputs for one channel by g, h and u. The scalar feature receives a gain and a shift.
-
-```math
-s'=\bigl(1+0.25\tanh g\bigr)s+b_5(h).
-```
-
-Each directional feature receives a gain shared by all its components.
-
-```math
-X'=\bigl(1+0.25\tanh u\bigr)X,
-\qquad X\in\{\mathbf v,\mathbf a,T^{(2)},T^{(3)}\}.
-```
-
-The gain in each channel lies between 0.75 and 1.25 and multiplies the polar vector, axial vector and available tensor orders. This scalar multiplication commutes with every orthogonal transformation acting on a given tensor. The additive term acts only on the scalar channel because a fixed vector offset would select a preferred direction.
-
-The zero condition vector at the [initial evaluation](../kernel/11_energy/10_coupled_model.py#L754) leaves the learned bias of the affine map intact. Setting the activity of the entire modulation to zero after projection gives the identity. Suppressing only the magnetic inputs leaves charge and potential feedback intact.
-
-## Feedback steps and residuals
-
-With `enable_film=True`, the coupled calculation performs an initial evaluation followed by `max(1, coupling_iterations)` updates when the electric or magnetic mechanism is active. A fresh [configuration](../kernel/03_backbone/01_configuration.py#L93) specifies two updates. Each update recomputes the site features, bond features, local energy, charge solution and active magnetic observables.
-
-The charge used to condition the next pass is the equal-weight average of the previous input and the new charge solution. Writing a bar over the conditioning state gives
-
-```math
-\overline{\mathbf q}^{\,k+1}=
-\tfrac12\overline{\mathbf q}^{\,k}+\tfrac12\mathbf q^{k+1}.
-```
-
-Both terms have total charge Q, so the interpolated state does as well. The reference moment used to calculate the next residual follows the same rule. The potential follows this averaging rule when `periodic_charge_flow` is enabled and otherwise takes the value from the latest solve. The final energy uses the charge solution at the last pass.
-
-The inner charge and dipole solutions answer different numerical questions from the change between feedback passes. The [reported residuals](../kernel/11_energy/10_coupled_model.py#L845-L866) separate these effects.
-
-| Diagnostic | Calculation on one structure |
-| --- | --- |
-| `qeq_residual` | Larger numerical value of the maximum absolute stationarity residual and the absolute total-charge error in the QEq solve |
-| `qeq_stability_shift` | Shift applied to the site hardness before the charge solve |
-| `deq_residual` | Maximum absolute residual of the scaled induced-dipole linear system |
-| `deq_iterations`, `deq_stability_shift` | The direct induced-dipole solve records one solve and the applied stability shift |
-| `coupling_residual_electric` | Mean absolute change from the previous conditioning charges to the new solution |
-| `coupling_residual_spin` | Mean norm of the change in the site moments from their previous reference |
-| `coupling_residual` | Larger numerical value of the two feedback changes |
-
-The update count fixes the depth of the outer loop independently of `coupling_tol`. The charge and spin changes have distinct physical scales, and their numerical maximum serves as a training diagnostic. A positive `w_coupling_consistency` penalizes the [squared residual](../kernel/13_training/02_losses.py#L930) on graphs carrying the relevant supervision.
-
-### The role of an applied field
-
-For `film_zero_field=True` with QEq active, the feedback calculation uses the zero-field charge state. After the final update, the charge solver evaluates the applied field on the resulting representation. The [induced-dipole and dispersion calculations](../kernel/11_energy/10_coupled_model.py#L870-L876) use the same baseline charges, with the applied field entering the dipole calculation separately.
-
-With `film_zero_field=False` the applied field participates in the feedback itself. A field derivative can then propagate through the charge and potential inputs at earlier updates. This choice forms part of the saved physical convention. The [checkpoint loader](../kernel/11_energy/08_field_model.py#L327) reconstructs the earlier finite-field convention for files that predate this setting.
-
-### Mechanism selection and supervision
-
-The [active sockets](ARCHITECTURE.md) and the selected Hamiltonian determine which interactions enter the calculation. The arguments `use_domain_terms`, `use_spin_terms`, `use_dispersion_terms` and `use_polarization_terms` can restrict individual terms. A spin-only update suppresses both electric inputs even when a fallback charge readout exists. A ground-only call follows the local potential.
-
-An archive can contain the same structure twice, with forces on one record and an electric response on the other. Given identical physical inputs and the same active calculation, the two records describe one state. Their masks select different terms of the loss. The [forward interface](../kernel/11_energy/10_coupled_model.py#L530-L541) accepts `label_aware_coupling` for checkpoint compatibility and keeps the reference labels out of the physical calculation.
-
-The force, stress, dipole and effective-field calculations retain the derivative path through all feedback updates. During direct response training, `response_phantom_gradient` can detach preceding states when multiple updates are active and the calculation requests no physical derivative. The [training code](../kernel/15_execution/03_training_loop.py#L886) selects this approximation in response mode, truncating the parameter gradient through the earlier updates.
-
-## Energy decomposition
-
-The kernel collects six terms in the [total energy](../kernel/04_geometry/03_registry.py#L196) before differentiating it. Each term also has a separate entry in the output dictionary for a direct check of the sum.
-
-```math
-E=E_{\mathrm{short}}+E_{\mathrm{local}}+E_{\mathrm{Coul}}
-+E_{\mathrm{D4}}+E_{\mathrm{spin}}+E_{\mathrm{response}} .
-```
-
-The local charge contribution contains the electronegativity, the on-site hardness and the external potential acting on the charges. The Coulomb contribution equals half the contraction of charge with its internal potential. When QEq accounts for the work of the field on the charges, the response term adds the permanent dipole work and induction energy.
-
-The [polarization solver](../kernel/11_energy/04_polarization.py#L139-L168) expresses the Thole-damped equilibrium in scaled variables. Let A be the stabilized symmetric matrix, y the transformed dipole and b the driving term. The induced dipoles contribute the following energy to the Hamiltonian.
-
-```math
-E_{\mathrm{ind}}=\tfrac12\mathbf y^{\mathsf T}A\mathbf y
--\mathbf y^{\mathsf T}\mathbf b,\qquad A\mathbf y=\mathbf b .
-```
-
-At equilibrium this gives minus half the contraction of y with b. Fields generated by neighboring charges and permanent dipoles can induce a moment even at zero applied field. The following calculation shows a finite induction contribution in the neutral copper cluster.
+Run the following three blocks in one Python session to evaluate a neutral three-atom cell at a fixed external field. The model uses a reproducible set of double-precision initial parameters to test the field, image and tensor conventions. The supplied zero array selects the actual coordinates as the charge representatives, including their periodic components.
 
 ```python
 import math
+import numpy as np
 import torch
-from ase.io import read
-import e3mu
+from ase import Atoms
+from E3_miu_GNN import AtomicNumberTable, MixedGranularityE3GNN, ModelConfig
+from e3mu import predict
 
-torch.manual_seed(41)
-model = e3mu.load_checkpoint("models/base model with E-MAE 0.1428eV_atoms.pt")
-atoms = read("coupling/cu4.xyz")
-terms = ("energy_short", "energy_qeq", "energy_pme",
-         "energy_d4", "energy_spin", "energy_response")
-for mode in ("ground_only", "full_coupled"):
-    out = e3mu.predict(model, atoms, device="cpu", model_mode=mode,
-                       total_charge=0.0, electric_field=(0., 0., 0.),
-                       spin_policy="off", properties=["energy", "forces"])
-    parts = out["components"]
-    total = math.fsum(parts[key] for key in terms)
-    assert abs(total - out["results"]["energy"]) < 2e-6
-    print(mode, out["results"]["energy"], parts)
+torch.set_default_dtype(torch.float64)
+torch.manual_seed(3141)
+cfg = ModelConfig(
+    dtype="float64", num_channels=8, num_interactions=2,
+    num_radial_basis=4, r_max=3.0, enable_qeq=True, enable_pme=True,
+    enable_deq=True, enable_film=True, film_zero_field=True,
+    coupling_iterations=2
+)
+model = MixedGranularityE3GNN(
+    z_table=AtomicNumberTable([1, 8]), atomic_energies_1d=[0., 0.], cfg=cfg
+).eval()
+model.set_active_sockets(["pes_core", "electrostatics_qeq", "static_em"])
+atoms = Atoms(
+    "HOH", positions=[[.22, .42, .1], [1.18, .42, .1], [1.42, 1.35, .1]],
+    cell=[[7., 0., 0.], [.25, 7.4, 0.], [.15, .4, 7.8]], pbc=True
+)
+atoms.set_array("polarization_origins", np.zeros((len(atoms), 3)))
+field = np.array([.03, -.01, .02])
+
+def evaluate(system, applied):
+    return predict(
+        model, system, device="cpu", model_mode="full_coupled",
+        total_charge=0., electric_field=applied, spin_policy="off",
+        properties=["energy", "forces", "stress", "charges",
+                    "dipole", "bec", "piezoelectric"]
+    )
+
+record = evaluate(atoms, field)
+values = record["results"]
+np.testing.assert_allclose(sum(values["charges"]), 0., atol=1e-12)
+print(values["energy"], values["dipole"])
 ```
 
-| Energy in eV | `ground_only` | `full_coupled` |
-| --- | ---: | ---: |
-| `energy_short` | −4.306935 | 5.219127 |
-| `energy_qeq` | 0 | 0.104583 |
-| `energy_pme` | 0 | −0.107896 |
-| `energy_d4` | 0 | 0 |
-| `energy_spin` | 0 | 0 |
-| `energy_response` | 0 | −10.412257 |
-| Total | −4.306935 | −5.196444 |
+For a cell matrix $`A`$ with lattice vectors in rows, the fractional origin $`o_i`$ selects the representative $`r_i-o_i A`$. Centering these representatives leaves the dipole of a neutral cell unchanged because the net charge vanishes. In a charged calculation the internal moment uses $`q_i-Q/N`$ on each site, removing translation of the net charge from the response.
 
-This single-precision CPU example uses the same checkpoint and geometry in both columns. The change in `energy_short` reflects the different atomic features after feedback. The energy difference includes both the direct electric terms and the change in local bonding. For this open cluster, `energy_pme` holds the Coulomb contribution evaluated with the molecular kernel. The residual entries in `components` are diagnostics and carry no additive energy.
+Store one finite fractional three-vector per atom, with zero entries along every nonperiodic cell row. When an atom moves by an integer image $`n_i A`$ during wrapping, add $`n_i`$ to its origin. Under strain, leave the fractional origins fixed so their Cartesian positions deform with the lattice.
+
+```python
+wrapped = atoms.copy()
+wrapped.positions[1] += wrapped.cell[0]
+wrapped.arrays["polarization_origins"][1, 0] += 1.
+again = evaluate(wrapped, field)["results"]
+for key in values:
+    np.testing.assert_allclose(again[key], values[key], atol=1e-10, rtol=1e-9)
+
+h = 1.e-5
+step = np.array([h, 0., 0.])
+plus = evaluate(atoms, field + step)["results"]
+minus = evaluate(atoms, field - step)["results"]
+slope = np.subtract(plus["forces"], minus["forces"]) / (2. * h)
+born = np.asarray(values["bec"])
+np.testing.assert_allclose(slope, born[:, 0, :], atol=1e-9, rtol=1e-7)
+from ase.stress import voigt_6_to_full_3x3_stress
+
+ds = np.subtract(plus["stress"], minus["stress"]) / (2. * h)
+mixed = -16.02176634 * voigt_6_to_full_3x3_stress(ds)
+piezo = np.asarray(values["piezoelectric"])
+np.testing.assert_allclose(mixed, piezo[0], atol=1e-10, rtol=1e-7)
+print(np.max(np.abs(slope - born[:, 0, :])), np.max(np.abs(mixed - piezo[0])))
+```
+
+The second call moves the oxygen to an equivalent image and checks every requested property. A centered field increment of $`10^{-5}`$ V/Å then probes the force and tensile stress along the first field axis. The [mixed derivatives](PHYSICS.md#born-effective-charge-and-clamped-ion-piezoelectricity) have opposite stress and force signs because stress is the positive strain derivative of energy.
+
+**Table 5. Largest absolute discrepancies over the Cartesian components in the field test.**
+
+| Compared quantities | Maximum difference |
+| --- | ---: |
+| Force derivative and first field slice of the Born effective charge | 6.08 × 10⁻¹⁴ e |
+| Negative stress derivative after unit conversion and first polarization slice of the piezoelectric tensor | 2.06 × 10⁻¹⁵ C/m² |
+
+The returned piezoelectric tensor uses the reference volume and includes the affine change in the cell dipole. The conversion to the proper current response removes that affine term for a continuous insulating polarization branch. When $`s`$ differs from unity and is nonzero, divide the input-field derivatives of force and stress by $`s`$ to recover the physical derivatives.
+
+## Energy decomposition
+
+The [total energy](../kernel/04_geometry/03_registry.py#L196) in a coupled evaluation contains six additive terms. The final block uses the original cell at the specified field and sums only those terms.
+
+```python
+terms = ("energy_short", "energy_qeq", "energy_pme",
+         "energy_d4", "energy_spin", "energy_response")
+parts = record["components"]
+total = math.fsum(parts[key] for key in terms)
+np.testing.assert_allclose(total, values["energy"], atol=1e-12, rtol=0)
+print({key: parts[key] for key in terms})
+```
+
+**Table 6. Energy of the finite-field cell with fixed model parameters.**
+
+| Output | Physical contribution | Energy (eV) |
+| --- | --- | ---: |
+| `energy_short` | Local bonding on the conditioned features | +0.660677615 |
+| `energy_qeq` | Site electronegativity, hardness and external potential | −0.000910706 |
+| `energy_pme` | Coulomb interaction for the selected boundary | +0.000320630 |
+| `energy_d4` | Dispersion, disabled here | 0 |
+| `energy_spin` | Spin interaction, disabled here | 0 |
+| `energy_response` | Permanent moments, applied field work on the moments and induction | +0.001789143 |
+| `energy` | Sum before rounding | +0.661876682 |
+
+The charge solver assigns the external field work to `energy_qeq` and half the internal charge–potential contraction to `energy_pme`. This convention for the Coulomb contribution also applies to a molecular calculation in free space. The [dipole equilibrium](../kernel/11_energy/04_polarization.py#L122-L167) also responds to the internal fields of neighboring sites at zero applied field.
+
+## Feedback steps and residuals
+
+The [initial pass](../kernel/11_energy/10_coupled_model.py#L793-L831) establishes the local features and charge state at the prescribed geometry. When FiLM and either electric or magnetic coupling are active, the model makes `max(1, coupling_iterations)` additional passes. Each pass recomputes the site and bond features, local energy, charges and active magnetic observables.
+
+The second of the two default updates receives the mean of the initial and first updated charges. Since both distributions have the prescribed total charge, averaging conserves it without a further correction. The corresponding potential also follows equal-weight mixing when `periodic_charge_flow=True` and otherwise takes its latest value. The energy uses the final solved charges, with a separate field evaluation when `film_zero_field=True`.
+
+**Table 7. Choosing a diagnostic for a coupled calculation.**
+
+| Observation | Fields to inspect | Quantity isolated |
+| --- | --- | --- |
+| Charge changes under a field perturbation | `qeq_residual`, `qeq_stability_shift` | Accuracy and added curvature of each charge solve |
+| Strong induced moments | `deq_residual`, `deq_stability_shift`, `deq_iterations` | Stationarity and stabilization of the transformed dipole system, with one direct solve |
+| Variation between feedback passes | `coupling_residual_electric`, `coupling_residual_spin` | Mean absolute change in charge and mean norm of the moment change |
+| Training penalty on feedback changes | `coupling_residual`, `w_coupling_consistency` | Larger numerical change and weight on its square |
+
+The [feedback diagnostics](../kernel/11_energy/10_coupled_model.py#L887-L910) compare the new state with the preceding mixed input, while the [linear-system residuals](PHYSICS.md#solver-diagnostics) measure stationarity within each pass. Their magnitudes can differ even at the same geometry because a change in local bonding changes the coefficients of the next charge problem.
+
+The update count fixes the computational depth independently of `coupling_tol`. A positive `w_coupling_consistency` adds the [squared feedback change](../kernel/13_training/02_losses.py#L942-L952) on eligible training records. In a spin-only calculation the electric inputs to FiLM vanish and the prescribed spins determine the alignment signal.
+
+### Electric field during feedback
+
+The default `film_zero_field=True` evaluates the charge inputs to FiLM at zero field. After the last update the charge solver applies the requested field to the resulting representation. The [dipole and dispersion modules](../kernel/11_energy/10_coupled_model.py#L950-L990) receive the baseline charges, and the external field also drives dipole induction.
+
+Setting `film_zero_field=False` allows the external field to modify the charge and potential used in each update. Its effect on earlier site features can then contribute to the electric derivative of the local bonding energy. The [checkpoint loader](../kernel/11_energy/08_field_model.py#L346-L358) retains the finite-field convention for models trained before this option was introduced.
+
+### Physical derivatives and supervision
+
+The physical state depends on the inputs and interactions selected for the [forward calculation](../kernel/11_energy/10_coupled_model.py#L549-L560). Two archive records can describe this same state while carrying distinct observations, such as forces and a dipole. The observation masks select the losses, and `label_aware_coupling` remains a compatibility argument.
+
+The energy gradients for force, stress, dipole and effective magnetic field propagate through the [finite feedback sequence](PHYSICS.md#finite-feedback-and-response). During direct response training with multiple updates and no physical derivative request, `response_phantom_gradient` can detach preceding states. This [training option](../kernel/15_execution/03_training_loop.py#L886) truncates the parameter gradient through the earlier passes.
 
 ## Isolating the effect of spin alignment
 
-The [four-site example](REPRODUCIBILITY.md#spin-and-displacement-reciprocity) holds the positions, applied field and total charge fixed. Reversing the second spin preserves its length and changes its alignment with its neighbors. Reversing all four spins preserves every pairwise dot product.
+The [four-site calculation](PHYSICS.md#mixed-magnetic-mechanical-and-electric-response) changes one magnetic input at fixed positions, total charge and electric field. Under the [smooth cutoff](../kernel/11_energy/10_coupled_model.py#L431-L440), a neighbor loses its influence continuously as it leaves the interaction sphere. Older checkpoints with discrete counts average the spin dot products over the neighbors inside the cutoff.
 
-The [model constructor](../kernel/11_energy/10_coupled_model.py#L26-L30) initializes the two spin columns of each modulation map to zero. The reference calculation holds the magnetic heads at fixed nonzero weights. Reversing one spin changes the energy while the site charges stay fixed. Activating spin feedback changes only the column multiplying the neighbor alignment. Its 24 entries in each interaction block run uniformly from −0.08 to 0.08.
+The [constructor](../kernel/11_energy/10_coupled_model.py#L26-L30) starts the two magnetic columns of the modulation maps at zero. The comparison gives only the neighbor-alignment column nonzero values, with the same 24 coefficients in each interaction block.
 
-| Site | Change in charge on reversing spin 2, in elementary charges |
-| ---: | ---: |
-| 1 | +4.08528 × 10⁻⁶ |
-| 2 | +1.78337 × 10⁻⁵ |
-| 3 | −1.01518 × 10⁻⁵ |
-| 4 | −1.17672 × 10⁻⁵ |
+Reversing spin 2 changes its alignment with its neighbors while preserving its length. The initial model has a magnetic energy but no change in site charge under this reversal. With alignment active, the [recorded charge differences](assets/generated/coupled-reciprocity.json) on sites 1 through 4 are $`(+1.63536,+5.42492,-3.83406,-3.22622)\times10^{-5}`$ e. The unrounded sum is $`-2.30\times10^{-19}`$ e.
 
-The changes before rounding sum to 4.61 × 10⁻¹⁹ elementary charges. Spin alignment redistributes charge among the four sites while the charge constraint fixes the total. Under global spin reversal, the effective magnetic fields reverse while the energy, charges, forces, dipole and polarizability remain unchanged.
+A global reversal preserves every neighbor dot product and reverses the effective fields. The [spin Hamiltonian](../kernel/11_energy/07_magnetism.py#L7) counts each bond once, including bonds to periodic images. Positive exchange favors parallel spins, while the [Dzyaloshinskii–Moriya interaction](PHYSICS.md#dzyaloshinskiimoriya-interaction) resolves the sense of rotation of a noncollinear pair.
 
 ## Mechanical and magnetic response
 
-A spin variation affects the explicit spin energy and can also change local bonding through the modulation. Both contributions enter the effective field. The conservative force and magnetic field follow from the same scalar energy.
-
-```math
-\mathbf F_i=-\nabla_{\mathbf r_i}E,\qquad
-\mathbf H_j^{\mathrm{eff}}=-\nabla_{\mathbf S_j}E .
-```
-
-For a twice continuously differentiable energy, interchanging the derivatives gives
-
-```math
-\frac{\partial F_{i\alpha}}{\partial S_{j\beta}}
-=-\frac{\partial^2 E}{\partial S_{j\beta}\,\partial r_{i\alpha}}
-=\frac{\partial H^{\mathrm{eff}}_{j\beta}}{\partial r_{i\alpha}} .
-```
-
-The diagonal in panel c compares all 144 pairs of Cartesian spin and position components in the four-site model. Panel a records the accompanying redistribution of charge for a single spin reversal. The initial spin energy already couples forces to spins through its dependence on the atomic positions. Activating the alignment input gives the electric response an additional dependence on the spin state.
-
-![Charge transfer after a single spin reversal, the electric response of each magnetic field, reciprocal force and spin derivatives, and a finite-difference step scan.](assets/generated/coupled-reciprocity.png)
-
-*Mixed responses of a neutral four-site model.* Open circles mark the initial coefficients and filled symbols the calculation with spin alignment active. The color map resolves the effective-field response by site and Cartesian direction. The dashed guide in panel d shows quadratic dependence on the increment.
-
-In panel b, an electric field along x produces effective-field responses of opposite sign at different sites. Each entry has a reciprocal measurement in the change of the dipole under a spin perturbation. The [full matrices](assets/generated/coupled-reciprocity.json) give a maximum absolute response of 1.51 × 10⁻³ e Å with alignment active. The maximum difference between the two routes over all 36 entries is 1.06 × 10⁻¹² e Å. With the initial coefficients this mixed response vanishes.
-
-The [mixed derivative experiment](../tests/test_euclidean_symmetry.py#L213) perturbs the y component of spin 2 to measure the x force on site 1. The reciprocal calculation applies a displacement along x and measures the y component of the effective field. Both calculations use double precision and the same model initialized with seed 37. The centered differences use increments of 10⁻⁵ in the spin component and 10⁻⁵ Å in position.
-
-| Spin input to the modulation | Force derivative | Field derivative | Absolute difference |
-| --- | ---: | ---: | ---: |
-| Initial weights | 3.083908797817 × 10⁻⁵ | 3.083908805407 × 10⁻⁵ | 7.59 × 10⁻¹⁴ |
-| Neighbor alignment active | −3.721184461562 × 10⁻⁴ | −3.721184461264 × 10⁻⁴ | 2.98 × 10⁻¹⁴ |
-
-Both derivatives have units of eV Å⁻¹ per unit spin. Activating the alignment coefficient reverses the sign of the mixed response while preserving agreement between the two independent estimates. Panel d shows how the discrepancy decreases approximately quadratically as the perturbation shrinks. Below 10⁻⁵, cancellation between closely spaced evaluations becomes important. The [measurement script](assets/scripts/measure_reciprocity.py) computes the full matrices and the step series.
+The [mixed-derivative test](../tests/test_euclidean_symmetry.py#L213) varies the second spin along $`y`$ and measures the force on site 1 along $`x`$. Its reciprocal experiment displaces site 1 and measures the change in the effective field acting on spin 2. Each perturbation acts on a Cartesian graph component at fixed parameters, so the spin length can vary. The [measurement script](assets/scripts/measure_reciprocity.py) initializes the two calculations with seed 37 and retains the same geometry and external field.
 
 ```bash
 python3 -m pytest -q -s tests/test_euclidean_symmetry.py \
   -k 'spin_alignment_redistributes_charge or mixed_spin_displacement_response'
 ```
 
+**Table 8. Centered differences with increments of 10⁻⁵ in spin and 10⁻⁵ Å in position, in eV/Å per unit spin.**
+
+| Modulation | Force derivative | Effective-field derivative | Absolute difference |
+| --- | ---: | ---: | ---: |
+| Initial weights | +3.085844375709 × 10⁻⁵ | +3.085844375167 × 10⁻⁵ | 5.42 × 10⁻¹⁵ |
+| Neighbor alignment active | −3.724504627346 × 10⁻⁴ | −3.724504624852 × 10⁻⁴ | 2.49 × 10⁻¹³ |
+
+Changing the alignment coefficient reverses the sign of this response. The step scan resolves the quadratic error of the centered difference at large increments and subtraction error at small increments. The same script compares the full force–spin, force–field and magnetic–electric response matrices.
+
 ### Magnetic stress at fixed geometry
 
-For paired magnetic states, the [reference calculation](../kernel/11_energy/10_coupled_model.py#L1040-L1098) repeats the coupled evaluation with the same strained coordinates and a different spin array. The derivative acts on the difference of total energies.
+Supply the target and reference [spin arrays](INTERFACES.md#spin-states) on the same bulk structure. The [reference evaluation](../kernel/11_energy/10_coupled_model.py#L1061-L1103) uses the same strained coordinates, so `magnetoelastic_stress` is the target stress minus the reference stress. It includes the effect of changes in local bonding and charge distribution.
 
-```math
-\Delta\sigma_{\alpha\beta}=
-\frac{1}{V}
-\frac{\partial [E(\mathbf S)-E(\mathbf S_{\mathrm{ref}})]}
-     {\partial\varepsilon_{\alpha\beta}} .
-```
+For a single state, the component stress `stress_l3` isolates the strain derivative of the explicit spin energy. The total tensile stress combines this derivative with the contributions of local bonding, electrostatics and dispersion. The corresponding keys are `stress_l1`, `stress_l2` and `stress_dispersion`, with electric field work included in the electrostatic contribution.
 
-A spin-dependent change in the charge distribution can contribute to the measured stress difference. The component `stress_l3` differentiates the explicit spin energy at the target state. For a bulk crystal, the sum of `stress_l1`, `stress_l2`, `stress_l3` and `stress_dispersion` recovers the total stress. The second term groups the local charge, Coulomb and field response contributions. The [paired-state example](INTERFACES.md#spin-states) supplies both spin arrays to a single model instance.
+## Response calculations on the coupled state
 
-## Connections to response calculations
+The final local features, electronic states and energy derivatives supply inputs to later calculations of mechanical, optical and vibrational properties. Additional training terms can constrain two independently calculated responses that describe the same perturbation.
 
-The charge and spin updates end before the optical and vibrational calculations begin. Subsequent sockets use the resulting electronic state, tensor features or energy derivatives. A connection between two observables can enter the forward calculation directly or supply a consistency objective during training.
+**Table 9. Physical inputs and consistency weights.**
 
-| Source | Use of the shared state | Operation |
+| Calculation | Inputs | Model or training control |
 | --- | --- | --- |
-| [Equilibrated charge](../kernel/11_energy/10_coupled_model.py#L908-L948) | Induced dipoles and molecular or periodic D4 energies | Both consume the baseline site charges |
-| [Potential energy surface](../kernel/13_training/07_elastic_losses.py) | Elastic response at fixed or relaxed internal coordinates | `w_elastic_consistency` weights the comparison with strain derivatives. Internal relaxation uses a Schur complement or Hessian products. |
-| [Static electronic response](OPTICAL_RESPONSE.md) | Zero-frequency limit of the retarded optical response | The selected closure convention relates the electronic static tensor to the causal spectrum |
-| Born effective charges and harmonic stiffness | Ionic contribution to relaxed polarizability | `ionic_closure` selects the ionic calculation. `w_ionic_anchor` weights the corresponding training constraint. |
-| [Bloch energies and orbitals](QUANTUM_BAND_AND_EPC.md) | Electronic gap, metallic probability and microscopic optical baseline | `w_band_distillation` weights the electronic comparison. The optical baseline can supply the starting spectrum for a residual model. |
-| [Electronic states and lattice modes](QUANTUM_BAND_AND_EPC.md) | Electron–phonon matrix elements | The scattering calculation combines orbital derivatives with phonon eigenvectors. Born charges, electronic screening and the metallic gate enter the polar term. |
-
-An elastic readout estimates a stiffness tensor in one forward pass, while two strain derivatives measure the curvature of the selected energy. Comparing these quantities relates a learned response to a thermodynamic derivative at the same structure. The [training configuration](API.md#training-configuration) sets the frequency and weight of that comparison.
-
-## ASE
-
-The Atomic Simulation Environment (ASE) connects the same Hamiltonian to a trajectory, optimizer or finite-displacement calculation. The [calculator](../e3mu/calculator.py) checks the chemical species, rebuilds the neighbor graph and evaluates forces together with the energy. Its cache keeps the force associated with that geometry. Recalculate explicitly when changing custom spin arrays outside the usual ASE geometry controls.
-
-```bash
-python3 coupling/ase_example.py \
-  "models/base model with E-MAE 0.43eV_atoms.pt" coupling/cu4.xyz \
-  --model-mode ground_only --device cpu
-```
-
-The [standalone example](../coupling/ase_example.py) accepts `--stress` for a fully periodic structure. The calculator returns tensile stress in eV Å⁻³ with Voigt order `xx, yy, zz, yz, xz, xy`. The next example requests a full matrix for a direct comparison with the energy derivative.
+| [Induction and dispersion](../kernel/11_energy/10_coupled_model.py#L950-L990) | Baseline charges, positions and local features | `film_zero_field` selects the field used in the baseline |
+| [Elasticity](../kernel/13_training/07_elastic_losses.py) | Direct stiffness readout and energy curvature under strain | `w_elastic_consistency` weights their comparison at fixed or relaxed internal coordinates |
+| [Electronic static response](OPTICAL_RESPONSE.md) | Static tensor and retarded interband spectrum | `static_em_closure_mode` sets the zero-frequency relation |
+| [Ionic response](PHYSICS.md#internal-relaxation-elasticity-and-the-dielectric-response) | Born effective charges and harmonic force constants | `ionic_closure` selects the ionic calculation and `w_ionic_anchor` weights the training constraint |
+| [Band structure](QUANTUM_BAND_AND_EPC.md) | Orbital blocks, electronic gap and optical transitions | `w_band_distillation` weights the gap and metallicity comparison |
+| [Electron–phonon scattering](INTERFACES.md#electronic-bands-phonons-and-scattering) | Orbital derivatives and phonon modes | The polar vertex also uses Born charges, electronic screening and the metallic gate |
 
 ### Strain derivative in a periodic cell
 
-A uniaxial strain changes the lattice and atomic positions at fixed fractional coordinates. The [strain construction](../kernel/11_energy/02_derivatives.py#L325) also deforms the translations of periodic neighbors. Let V be the undeformed volume. For a small dimensionless strain h along x, the centered difference is
+A longitudinal strain deforms the lattice and [translation vectors of the periodic neighbors](../kernel/11_energy/02_derivatives.py#L453-L465) along with the atomic positions. For a centered strain increment $`h`$ at fixed fractional coordinates and reference volume $`V_0`$, the tensile stress is
 
 ```math
-\sigma_{xx}=\frac{E(+h)-E(-h)}{2hV}+O(h^2).
+\sigma_{xx}=\frac{U(+h)-U(-h)}{2hV_0}+O(h^2).
 ```
 
-The prescribed lattice constant gives a nonzero stress. The following calculation uses the same ground-state potential for the analytic derivative and both strained structures.
+The following comparison uses the second copper checkpoint at the same prescribed lattice constant, with a nonzero compressive stress.
 
 ```python
 import numpy as np
@@ -390,29 +353,31 @@ for h in (0.01, 0.005, 0.001, 0.0001):
     print(h, estimate, abs(estimate - sigma))
 ```
 
-The four-atom cell has a volume of 47.045881 Å³. PyTorch in single precision on the CPU gave −0.01959910 eV Å⁻³ for the analytic derivative. The negative sign indicates compression under the tensile convention.
+**Table 10. Finite strain on a cell of volume 47.045881 Å³, compared with the analytic stress of −0.01959910 eV/Å³.**
 
-| Strain magnitude | Centered stress estimate (eV Å⁻³) | Absolute difference (eV Å⁻³) |
+| Strain magnitude | Centered stress (eV/Å³) | Absolute difference (eV/Å³) |
 | ---: | ---: | ---: |
 | 0.01 | −0.01959714 | 1.96 × 10⁻⁶ |
 | 0.005 | −0.01959815 | 9.50 × 10⁻⁷ |
 | 0.001 | −0.01961234 | 1.32 × 10⁻⁵ |
 | 0.0001 | −0.01966302 | 6.39 × 10⁻⁵ |
 
-Halving the first increment reduces the discrepancy. At the two smallest increments, single-precision subtraction discards digits shared by the two energies. The step series distinguishes the effect of finite deformation from cancellation in the subtraction.
+Reducing the strain from 0.01 to 0.005 improves agreement with the energy gradient at the reference cell. At the two smallest increments the single-precision energies share so many leading digits that subtraction loses precision. The [rank-specific stress interfaces](INTERFACES.md#derivative-requests-and-ase-conventions) use length and area for wires and sheets.
 
 ## Finite-displacement phonons
 
-[Phonopy](../Verify_Program_Phonon.py#L926) constructs displaced supercells and obtains the forces from the same ASE calculator. For an integer supercell matrix P the number of copies of the input cell is the absolute determinant of P. Multiplying the input charge by this number preserves charge per atom at fixed external field. The [spin mapping](../Verify_Program_Phonon.py#L1003) assigns the corresponding unit-cell directions to the supercell sites and holds them fixed during the displacements.
+[Phonopy](../Verify_Program_Phonon.py#L967) creates the displaced supercells and the ASE calculator evaluates all atomic forces for each displacement. For an integer replication matrix $`P`$, the supercell contains $`|\det P|`$ copies of the input cell. The driver multiplies the charge by this factor, holds the external field fixed and maps the [site spins](../Verify_Program_Phonon.py#L366-L373) to their corresponding images.
 
-A residual force at the reference geometry can bias a finite difference. The default calculation subtracts the forces of the undisplaced supercell from every displaced set. For a displacement of site j along direction β by a small distance u, the harmonic relation is
+For a supercell with row vectors $`A'=PA`$, the fractional origin of a site in tile $`t`$ becomes $`(o_i+t)P^{-1}`$. The [branch transformation](PHYSICS.md#continuity-under-wrapping-and-replication) follows the actual image in each displaced structure, so crossing a cell face leaves the imposed displacement unchanged.
+
+The default workflow subtracts the undisplaced forces from each displaced set. For a small displacement $`u`$ of site $`j`$ along $`\beta`$, the corrected force on site $`i`$ obeys
 
 ```math
-F_{i\alpha}(u)-F_{i\alpha}(0)=
--\Phi_{i\alpha,j\beta}\,u+O(u^2).
+F_{i\alpha}(u)-F_{i\alpha}(0)
+=-\Phi_{i\alpha,j\beta}u+O(u^2).
 ```
 
-Phonopy reconstructs the force constants from these observations. The driver requests symmetrization and checks the resulting array for finite values. For an energy invariant under translation, the sum of the force changes vanishes for every displacement. The report's `max_corrected_force_drift_eV_per_A` gives the largest norm of the mean force change across displaced supercells.
+The residual force at the reference geometry cancels from this estimate. Phonopy reconstructs and symmetrizes the force constants, and the driver checks their finiteness. The largest norm of the mean force change across displacements is reported as `max_corrected_force_drift_eV_per_A`.
 
 ```python
 from pathlib import Path
@@ -433,27 +398,28 @@ python3 -m e3mu phonon \
   --output build/phonons/report.json
 ```
 
-The 2 × 2 × 2 replication of the conventional cell contains 32 atoms. With Phonopy 4.0.1 and the single-precision CPU calculator, the maximum corrected drift was 1.05 × 10⁻⁹ eV Å⁻¹. The band report records the path selected by SeeK-path or the fallback path in reciprocal-basis fractions. The mesh controls the density of states independently of the plotted band path.
+**Table 11. Phonopy 4.0.1 with 32 atoms, a displacement of 0.01 Å and the single-precision CPU calculator.**
 
-The [thermal calculation](API.md#phonon-workflow) uses the Python argument `thermal_temperatures_K` with at least two evenly spaced temperatures. The report gives vibrational free energy, entropy, heat capacity and enthalpy. Its `thermal.pretend_real` flag records any retry that treats imaginary frequencies as real in the thermal integrals. A vibrational stability assessment uses the signed spectrum before this transformation.
+| Copper checkpoint in `ground_only` | Maximum corrected drift (eV/Å) | Highest frequency along the band path (THz) |
+| --- | ---: | ---: |
+| `base model with E-MAE 0.43eV_atoms.pt` | 8.38 × 10⁻¹⁰ | 1.23412 |
+| `base model with E-MAE 0.1428eV_atoms.pt` | 1.38 × 10⁻⁸ | 7.04804 |
 
-For mode-resolved electron–phonon scattering, [supercell differentiation](QUANTUM_BAND_AND_EPC.md) computes the harmonic matrix from energy derivatives. Comparing it with finite displacements requires the same lattice, masses, spin state, supercell, charge and Hamiltonian. The finite-displacement report gives frequencies in THz, while the scattering interface reports the corresponding phonon energies in meV.
+Repeat the command with the second filename and a distinct output path for the second row. The band path follows SeeK-path when available or the reported reciprocal-basis coordinates. The mesh for the density of states is independent of the number of points along this path.
+
+A frozen spin pattern or finite applied field can lower the symmetry of the physical state. For an active magnetic calculation or a coupled model under a field, the driver retains the supplied translational cell and uses paired positive and negative displacements. The report records `displacement_symmetry="translations_only"` and the input reciprocal basis, and the mesh retains every wave vector.
+
+For [thermal properties](API.md#phonon-workflow), supply `thermal_temperatures_K` as at least two evenly spaced temperatures in the Python call. The report contains vibrational free energy, entropy, heat capacity and enthalpy. Its `thermal.pretend_real` flag records a retry with absolute frequencies in the thermal integrals. Use the signed frequencies in the original spectrum to assess dynamical stability.
+
+For comparison with [supercell differentiation](QUANTUM_BAND_AND_EPC.md), match the lattice, masses, supercell, charge, field, polarization branch, spins and Hamiltonian. The finite-displacement report gives frequencies in THz, while the scattering calculation supplies phonon energies in meV.
 
 ## SevenNet-style interoperability
 
-The [TorchScript wrapper](../kernel/12_mlx/11_torchscript.py#L286) presents the local ground model to programs that supply a SevenNet-style graph. The native checkpoint retains the coupled interactions, response calculations and derivatives. The comparison uses `ground_only` for the same neutral structure on both paths.
+The [TorchScript wrapper](../kernel/12_mlx/11_torchscript.py#L286) accepts a SevenNet-style graph and returns the local energy and forces. Use the same neutral structure and `ground_only` mode for a comparison with native inference. Coupled charge, spin, dispersion and field responses, orbital matrices and strain derivatives require the native checkpoint.
 
-| Observable or interaction | Native checkpoint | TorchScript export |
-| --- | --- | --- |
-| Local energy and forces | Ground mode or local contribution in coupled mode | Ground energy and forces |
-| Charge equilibration, long-range electrostatics, induced dipoles and D4 | Enabled coupled terms | Outside the exported graph |
-| Dipoles, polarizability and Born charges | Field and mixed derivatives | Outside the exported graph |
-| Spin interactions and feedback | Selected coupled calculation with its physical spin input | Outside the exported graph |
-| Electronic Hamiltonian | Fixed-basis head or periodic orbital blocks with the corresponding trained weights | Outside the exported graph |
-| Cauchy stress | Native strain derivative | Six zero entries for interface compatibility |
-| Virial | No separate virial output | No separate virial output |
+The exported `inferred_stress` consists of six compatibility zeros. A simulation that evolves the cell needs the native stress derivative. Neither route supplies a separate virial tensor.
 
-The export report names the file and records its digest. The following commands work on a copy of the checkpoint because the [export routine](../e3mu/api.py#L437) installs the generated model alongside its input.
+The [export command](../e3mu/api.py#L486) places the model beside its input by default. This example works on a copy and saves the filename and digest in a separate report. Specify `--model-output` to choose another binary destination.
 
 ```bash
 mkdir -p build/export
@@ -464,9 +430,9 @@ python3 -m e3mu export-sevennet build/export/local.pt \
 
 ### Reconstructing the periodic input
 
-The file contains the species order and the cutoff used in training. Map each chemical symbol to its index in that order. The wrapper converts the integer image `pbc_shift` into a Cartesian translation by multiplying it once by `cell_lattice_vectors`.
+The file contains the species order and the cutoff used by the local model. Convert each chemical symbol to its index in that order and pass the integer images directly as `pbc_shift`. The wrapper multiplies those images by `cell_lattice_vectors` once to obtain Cartesian translations.
 
-The first atom below moves 0.07 Å along x to produce nonzero forces. The test exercises both the periodic image convention and the negative energy gradient.
+The first atom moves 0.07 Å along $`x`$ to create finite forces. The serialized calculation keeps gradient tracking active because the forces follow from position derivatives of the local energy.
 
 ```python
 import json
@@ -505,13 +471,13 @@ print(len(i), energy, abs(energy - atoms.get_potential_energy()))
 print(np.max(np.abs(force - atoms.get_forces())))
 ```
 
-The 5 Å cutoff gives 168 directed edges in the displaced cell. Both single-precision CPU calculations returned −15.677528 eV for that graph. The force comparison tests the derivative of the local energy after serialization. The largest absolute difference in a force component was 6.52 × 10⁻⁹ eV Å⁻¹. A molecular dynamics calculation that evolves the cell also needs the native stress derivative.
+The 5 Å cutoff produced 168 directed edges in the displaced cell. Both single-precision CPU calculations returned −15.677528 eV, with a largest absolute force-component difference of 6.52 × 10⁻⁹ eV/Å.
 
 ## Workflow engines and services
 
-A workflow can validate the [request](../coupling/task_request.schema.json), inspect the [checkpoint](../coupling/model_manifest.schema.json), execute the calculation and validate the [prediction](../coupling/prediction_result.schema.json). The request records the physical controls. The manifest identifies the weights and the result records the realized calculation.
+A [task request](../coupling/task_request.schema.json) records the physical controls, a [manifest](../coupling/model_manifest.schema.json) identifies the checkpoint, and a [prediction](../coupling/prediction_result.schema.json) records the resulting state. Install the optional validator with `python3 -m pip install jsonschema` to use the supplied 2020-12 schemas.
 
-The example uses the supplied draft 2020-12 schemas and the optional `jsonschema` package, installed with `python3 -m pip install jsonschema`. It also checks the force shape and element order against the input structure.
+The following example checks the request and both returned records. The comparison with the input file also verifies the order of the chemical elements and the shape of the force array.
 
 ```python
 import json
@@ -541,10 +507,10 @@ e3mu.write_json("build/coupling/manifest.json", manifest)
 e3mu.write_json("build/coupling/prediction.json", result)
 ```
 
-For a trajectory, validate the individual predictions inside the batch response. Preserve the structure files as well as their records when custom spin arrays are present. The [task guide](INTERFACES.md#declarative-task-interface) lists the action-specific fields and the command-line form.
+For a trajectory, validate the individual predictions inside the [batch response](INTERFACES.md#declarative-task-interface). Keep the original structure files alongside these records to preserve custom spin arrays and fractional polarization origins.
 
-## Cross-platform behavior
+### Execution across platforms
 
-The loader reconstructs the checkpoint on the CPU before placing its tensors. The local paths in a task file follow the working directory on macOS, Linux or Windows. Automatic selection checks CUDA and then Metal Performance Shaders for compatible precision. An explicit `mlx` request selects the [MLX execution path](MLX_BACKEND_AND_PARITY.md) for supported native calculations.
+Task paths resolve from the process working directory on macOS, Linux and Windows. The checkpoint loads on the CPU before device placement. Automatic selection considers CUDA and then Metal Performance Shaders at compatible precision, while a request for `mlx` selects the [Apple MLX backend](MLX_BACKEND_AND_PARITY.md) for supported native calculations.
 
-The calculator uses eager evaluation for Metal Performance Shaders and MLX. The finite-displacement driver passes the resolved PyTorch device to its own calculator. The [installation options](API.md#installation) supply the additional solvers needed to reconstruct the selected model and process the requested observables.
+The calculator uses eager evaluation for Metal Performance Shaders and MLX. The finite-displacement driver passes the resolved PyTorch device to its own calculator. The [installation options](API.md#installation) cover the solvers required by the selected physical model.

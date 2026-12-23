@@ -57,12 +57,20 @@ def _spin_site(di,raw,spins,xp):
     return D, moment[:,None]*spins
 
 
-def _spin_exchange(j,gate,cross,reverse,a,b,si,sj,width,dmi_enabled,envelope,xp):
+def _bond_dmi(v_i, v_j, direction, weights, xp):
+    """An even axial vector, odd under reversal of the directed bond."""
+    polar = _bsum((v_i + v_j) * weights[None, :, None], 1, xp)
+    return (torch.cross(polar, direction, dim=-1) if xp is torch else _mlx_xcross(polar, direction))
+
+
+def _spin_exchange(j,gate,cross,reverse,a,b,si,sj,width,dmi_enabled,envelope,xp,bond=None):
     if reverse is not None:
         cross,site = .5*(cross-reverse),a-b
     else:
         site = a+b
     axial = _bsum(gate[...,None]*site,1,xp)+_bsum(cross,1,xp)/width
+    if bond is not None:
+        axial = axial + bond
     dmi = axial if dmi_enabled else xp.zeros_like(axial)
     if envelope is not None:
         j,dmi = j*envelope,dmi*envelope[:,None]
@@ -90,13 +98,29 @@ def _optical_gram(params,local_t2,eye,perpendicular,xp):
     return xp.einsum("npij,npkj->npik",factor,factor)
 
 
+def _thole_damping(argument, xp):
+    """Evaluate the first two positive exponential tails at short distances."""
+    decay = _ArrayOps(xp, argument).exp(-argument)
+    small = argument < .25
+    # f5 = exp(-x) x^2 sum_{j>=0} x^j/(j+2)!. This form retains the
+    # O(r^6) term and its derivatives when exp(-x) rounds to one.
+    x = xp.where(small, argument, xp.zeros_like(argument))
+    tail = 1. / math.factorial(15)
+    for k in range(14, 1, -1):
+        tail = 1. / math.factorial(k) + x * tail
+    fifth = (x*x*decay) * tail
+    f3 = xp.where(small, x*decay + fifth, 1.-decay)
+    f5 = xp.where(small, fifth, 1.-(1.+argument)*decay)
+    return f3, f5
+
+
 def _thole_response(r,raw_inv_r3,scale,damping,dyad,diagonal_free,xp):
     """Thole damping applied to the same metric pair moments on both devices."""
     op = _ArrayOps(xp,r)
     argument = op.clip(float(damping)*(r/scale)**3,0.,50.)
-    decay = op.exp(-argument)
-    f3 = (1.-decay)*diagonal_free
-    f5 = (1.-(1.+argument)*decay)*diagonal_free
+    f3, f5 = _thole_damping(argument, xp)
+    f3 = f3*diagonal_free
+    f5 = f5*diagonal_free
     T = 3.*f5[...,None,None]*dyad-f3[...,None,None]*op.eye(3)
     return raw_inv_r3*f3,COULOMB_EV_ANGSTROM*raw_inv_r3[...,None,None]*T
 

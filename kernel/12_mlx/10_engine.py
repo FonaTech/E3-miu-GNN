@@ -296,6 +296,25 @@ class MLXEngine:
                        if value.numel() > 1 else 0.01)
                 for name, value in constants.items()}
         kind, flags, req = self._plan(opts, X)
+        # The stress difference differentiates both spin states. A gradient
+        # of that difference also differentiates the early feedback states.
+        if flags.phantom_feedback and (
+            req.forces or req.strain or req.bec or req.dipole or req.polarizability
+            or req.effective_field or getattr(batch, "_curvature_probe", False)
+            or getattr(batch, "epc_anchor", False)
+            or any(getattr(getattr(batch, name, None), "requires_grad", False)
+                   for name in ("positions", "cell", "field"))
+        ):
+            flags = replace(flags, phantom_feedback=False)
+        # Only physical periodic graphs carry a branch. The short-range
+        # unfolded Jacobian graph replicates sites without a field energy.
+        if X.any_pbc and flags.use_response_terms:
+            branch = _polarization_inputs(batch, X.n_graphs)
+            if branch is not None:
+                X.extras["polarization_branch"] = (
+                    _mlx_to_mx(branch[0], dtype=dtype),
+                    mx.array(_mlx_numpy_of(branch[1]).astype(bool)),
+                )
         if X.any_pbc and any(opt and opt.get("open_green") for opt in (spec.qeq,spec.deq)):
             X.extras["open_lattice"] = tuple(_mixed_reciprocal_plan(c,p) if flag else None
                                              for c,p,flag in zip(X.cells_np,X.pbc_np,X.graph_any_pbc))
@@ -303,11 +322,6 @@ class MLXEngine:
             X.extras["ionic_layout"] = batch._ionic_layout
         if flags.use_dispersion and X.any_pbc and self.d4 is not None and self.d4.module.periodic:
             X.extras["periodic_d4"] = _d4_periodic_layout(batch, self.d4._numbers(X), mx, X.pos)
-        if (spec.metric_sigma is not None and X.any_pbc and spec.periodic_charge_flow
-                and flags.use_response_terms and (req.bec or req.piezo)):
-            frames = _charge_flow_frames(_mlx_numpy_of(batch.positions), X.cells_np, X.pbc_np,
-                                         X.counts_np, spec.metric_sigma)
-            X.extras["charge_flow_frames"] = [mx.array(frame, dtype=dtype) for frame in frames]
         if kind == "mixed":
             if (flags.use_domain and spec.qeq is not None) or (flags.use_polarization and spec.deq is not None):
                 X.dense = _mlx_build_dense_layout(X.counts_np, X.graph_any_pbc, dtype,
@@ -330,9 +344,8 @@ class MLXEngine:
                     _mlx_attach_pair_images(X, torch_dtype)
                 if flags.use_domain and spec.qeq is not None and spec.qeq["use_pme"] and X.any_pbc:
                     qeq = spec.qeq
-                    if not qeq["gaussian_pme"] or np.any(X.graph_any_pbc & ~X.graph_all_pbc):
-                        ctx = _MLXCtx(P=dict(), X=X, spec=spec, dtype=dtype, st_basis=None, st3_basis=None)
-                        _mlx_ewald_tables(ctx, qeq["pme_lr_wavelength"])
+                    if not qeq["gaussian_pme"] and not qeq.get("open_green", False):
+                        _mlx_ewald_plans(X, _mlx_numpy_of(batch.positions), qeq)
             if flags.use_spin and spec.spin is not None:
                 _mlx_build_spin_candidates(batch, X, float(spec.spin["spin_cutoff"]))
             if X.spins is None:
@@ -469,6 +482,7 @@ class MLXEngine:
                 mx.eval(list(arrays.values()))
                 values = {k: _mlx_to_torch(v, torch_dtype, out_device) for k, v in arrays.items()}
                 host = arrays
+        _check_closure_slack(values.pop("_closure_slack", None))
         result = self._assemble(kind, flags, req, X, values, host, torch_dtype, out_device)
         # Mirror Torch's eval-path grad flag.  Torch keeps every observable it
         # actually derives from ``positions`` attached to the live energy graph;
@@ -715,7 +729,7 @@ def mlx_model_fingerprint(model: torch.nn.Module) -> Tuple[Any, ...]:
                        ("enable_parity_split", "band_cutoff", "orbital_basis_spec", "orbital_basis",
                         *_IPA_MODEL_FIELDS, *_CLOSURE_MODEL_FIELDS,
                         "enable_soc", "orthogonal_wannier", "k_path", "q_grid", "epc_ad_mode",
-                        "frohlich_metal_gate", "epc_ewald", "epc_wire_radius", "epc_lab_frame", "pes_moment_cutoff", "independent_ipa", "condition_charge", "learn_ipa_response")))
+                        "frohlich_metal_gate", "epc_ewald", "epc_wire_radius", "epc_lab_frame", "epc_sheet_dipoles", "deq_permanent_interactions", "pes_moment_cutoff", "independent_ipa", "condition_charge", "learn_ipa_response")))
     parts.append(_ipa_status(model))
     parts.append(tuple(key in getattr(model, "active_sockets", ()) for key in ("band_hamiltonian", "epc_socket")))
     if "band_hamiltonian" in getattr(model, "socket_modules", {}):

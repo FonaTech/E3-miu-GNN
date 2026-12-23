@@ -350,7 +350,7 @@ def _mlx_build_dense_layout(counts: np.ndarray, graph_any_pbc: np.ndarray, dtype
     pair = valid[:, :, None] & valid[:, None, :] & (~np.eye(nmax, dtype=bool))[None]
     np_dtype = np.float64 if dtype == mx.float64 else np.float32
     eps = float(np.finfo(np_dtype).eps)
-    floor = np.asarray([max(5e-2, 32.0 * float(3 * int(c)) * eps) for c in counts], dtype=np.float64)
+    floor = np.full(len(counts), 5.e-2, dtype=np.float64)
     return _MLXDenseLayout(
         nmax=nmax,
         index=mx.array(index, dtype=mx.int32),
@@ -621,7 +621,7 @@ def _mlx_spec_from_torch(model: Any) -> _MLXModelSpec:
         d4_functional=str(getattr(cfg, "d4_functional", "pbe")),
         ground_inversion_average=False,
         periodic_charge_displacement=bool(cfg.periodic_charge_displacement),
-        periodic_charge_flow=bool(cfg.periodic_charge_flow and not cfg.periodic_charge_displacement),
+        periodic_charge_flow=bool(cfg.periodic_charge_flow),
         metric_sigma=float(cfg.qeq_smearing) if cfg.physics_revision >= 3 else None,
         elastic_active=bool("elastic_mechanics" in getattr(model, "active_sockets", ())),
         binding_active=bool(getattr(model, "binding_head", None) is not None
@@ -689,6 +689,7 @@ def _mlx_spec_from_torch(model: Any) -> _MLXModelSpec:
         spec.deq = dict(damping=float(d.damping), alpha_max=float(d.alpha_max), smearing=float(d.smearing),
                         open_green=bool(getattr(d,"open_green",False)),
                         full_tensor=bool(getattr(d, "full_tensor", False)),
+                        permanent_interactions=bool(getattr(d, "permanent_interactions", False)),
                         field_factor=float(getattr(d, "field_factor", ALPHA_VOLUME_TO_EV_PER_FIELD2)))
     if mixed and getattr(model, "spin_layer", None) is not None:
         s = model.spin_layer

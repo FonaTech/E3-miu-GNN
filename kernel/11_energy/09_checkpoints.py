@@ -354,3 +354,6 @@ def _initialize_model_from_checkpoint(
     report["fitted_missing_atomic_energies"] = bool(fitted_missing)
     target.base_validation_mechanics = getattr(source, "checkpoint_metadata", {}).get("base_validation_mechanics")
     return target, report
+
+
+_SHEET_AUX_SOCKETS = {"stiffness_sheet": "elastic_mechanics", "binding_energy_areal": "pes_core"}

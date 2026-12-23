@@ -227,6 +227,7 @@ def load_extxyz_frames(
                 "magnetic_moments": ({str(keys.magnetic_moments_key), "magmoms", "magmom", "magnetic_moments"}, -1),
                 "effective_field": ({str(keys.effective_field_key), "effective_field", "spin_field"}, 3),
                 "band_edge_projection": ({"band_edge_projection"},1),
+                "polarization_origins": ({"polarization_origins"}, 3),
             }
 
             # Read per-atom rows, dispatching tokens by the Properties spec.
@@ -237,6 +238,8 @@ def load_extxyz_frames(
                 for name, _typ, count_p in props:
                     vals = tokens[t : t + count_p]
                     t += count_p
+                    if name == "polarization_origins" and count_p != 3:
+                        raise ValueError("polarization_origins requires three fractional coordinates per atom")
                     if name in ("species", "symbol") and count_p == 1:
                         symbols.append(str(vals[0]).strip())
                     elif name in ("Z", "atomic_number", "atomic_numbers") and count_p == 1:
@@ -384,6 +387,8 @@ def load_extxyz_frames(
                 system_id=str(info.get(keys.system_key, "unknown")),
                 group_id=group_value,
                 metadata={"sample_id": f"{group_value}#{count}",
+                          **({"polarization_origins":per_atom["polarization_origins"]}
+                             if "polarization_origins" in per_atom else {}),
                           **({"band_edge_projection":per_atom["band_edge_projection"]}
                              if "band_edge_projection" in per_atom else {}),
                           **{name: str(info[name]) for name in HDF5_METADATA_FIELDS if name in info},

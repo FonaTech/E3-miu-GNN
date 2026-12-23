@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite the software and the accompanying manuscript."
+message: "Cite Yufeng Zhan and Guohua Hu for the software. Cite Yufeng Zhan for the accompanying article on architecture and numerical verification."
 title: "E3-miu-GNN"
 type: software
 authors:

@@ -524,6 +524,28 @@ def _epc_window_fields(win, points):
     q = points-np.rint(points)
     waves = translations[None]+(q @ reciprocal)[:, None]
     r2 = np.sum(waves*waves, -1)
+    multiple = row.asr_radius and np.any((r2 < row.asr_radius**2).sum(-1) > 1)
+    if row.sheet_normal is not None or multiple:
+        # Multiple carriers require a per-point Gram matrix.
+        # The two mirror channels use different test functions and the
+        # same unit carrier for the translation projection. Pack after
+        # projecting to retain that distinction at each reciprocal origin.
+        blocks = [win._fields(point, split_vertex=True) for point in points]
+        template = next((v[0] for v in blocks if v[0] is not None), None)
+        if template is None:
+            return None, None
+        capacity = max((v[0][0].shape[0] if v[0] is not None else 0) for v in blocks)
+
+        def pack(items, index):
+            ref = template[index]
+            size = 0 if items is None else items[index].shape[0]
+            if size == capacity:
+                return items[index]
+            pad = _barray(np.zeros((capacity-size, *ref.shape[1:])), ref, xp)
+            return pad if not size else _bcat((items[index], pad), 0, xp)
+
+        return tuple(tuple(_bstack([pack(v[a], j) for v in blocks], 0, xp)
+                           for j in range(3)) for a in (0, 1))
     keep = (r2 > 0.) & (r2 < limit2)
     counts = keep.sum(-1)
     width = int(counts.max())
@@ -550,18 +572,16 @@ def _epc_window_fields(win, points):
         common = _bsum(_bmul(source, carrier, xp), 2, xp)[:, :, None]/n
         weights = _c2_cutoff_unit(ratio)[:, None]*(np.arange(width)[None] != nearest[:, None])
         moving = source-_barray(weights, source, xp)[:, :, None, None, None]*_bmul(common, dual, xp)
-    vertex = source
     if row.asr_radius and gamma.any():
         zero = source-_bsum(source, 2, xp)[:, :, None]/n
         mask = _bindex(gamma, phase, xp)[:, None, None, None, None] > 0
         moving = xp.where(mask, zero, moving)
-        vertex = xp.where(mask, zero, source)
     fields = phase, moving.reshape(nq, width, 3*n, 2), potential
     if row.phase_origin is None:
         return fields, fields
     site = row.phase_origin
     common = xp.broadcast_to(phase[:, :, site:site+1], phase.shape)
-    return fields, (common, vertex.reshape(nq, width, 3*n, 2), potential)
+    return fields, (common, fields[1], potential)
 
 
 def _epc_window_frames(win, first, points, matrices, mode_indices):

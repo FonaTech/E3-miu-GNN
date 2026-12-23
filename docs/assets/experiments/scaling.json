@@ -1,0 +1,2523 @@
+{
+  "threads": 4,
+  "warmup": 2,
+  "repeats": 5,
+  "rows": [
+    {
+      "backend": "cpu",
+      "atoms": 32,
+      "task": "forces",
+      "stage": "ground",
+      "steps_ms": [
+        4.529083,
+        4.454209,
+        4.361333,
+        4.292084,
+        4.079042
+      ],
+      "median_ms": 4.361333,
+      "atoms_per_second": 7337.206308254838,
+      "directed_edges": 368,
+      "peak_rss_MiB": 734.53125,
+      "norm": {
+        "energy": 0.359231561422348,
+        "forces": 0.010088538234642404,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 32,
+      "task": "forces",
+      "stage": "ground",
+      "steps_ms": [
+        10.298459,
+        9.090042,
+        8.489833,
+        8.178917,
+        9.561792
+      ],
+      "median_ms": 9.090042,
+      "atoms_per_second": 3520.3357696257067,
+      "directed_edges": 368,
+      "peak_rss_MiB": 809.265625,
+      "norm": {
+        "energy": 0.3592316210269928,
+        "forces": 0.010088537264404543,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mps_driver_sample_MiB": 26.8125,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 5.960464477539063e-08,
+          "relative_l2": 1.6592262812151278e-07
+        },
+        "forces": {
+          "max_abs": 1.4406396076083183e-09,
+          "relative_l2": 3.3821958603767206e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 32,
+      "task": "forces",
+      "stage": "ground",
+      "steps_ms": [
+        5.943708,
+        4.94375,
+        4.768042,
+        4.642042,
+        4.5785
+      ],
+      "median_ms": 4.768042,
+      "atoms_per_second": 6711.350277535306,
+      "directed_edges": 368,
+      "peak_rss_MiB": 745.828125,
+      "norm": {
+        "energy": 0.3592316210269928,
+        "forces": 0.010088537182960667,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mlx_peak_MiB": 14.336339950561523,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 0,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 5.960464477539063e-08,
+          "relative_l2": 1.6592262812151278e-07
+        },
+        "forces": {
+          "max_abs": 1.673470251262188e-09,
+          "relative_l2": 3.9659200675021867e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 32,
+      "task": "train",
+      "stage": "ground",
+      "steps_ms": [
+        9.59825,
+        9.128083,
+        9.060666,
+        9.029708,
+        9.893584
+      ],
+      "median_ms": 9.128083,
+      "atoms_per_second": 3505.6648805669274,
+      "directed_edges": 368,
+      "peak_rss_MiB": 716.40625,
+      "norm": {
+        "energy": 0.359231561422348,
+        "forces": 0.010088538234642404,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.464247346041783
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 32,
+      "task": "train",
+      "stage": "ground",
+      "steps_ms": [
+        44.757917,
+        40.022125,
+        41.272,
+        40.880292,
+        43.433833
+      ],
+      "median_ms": 41.272,
+      "atoms_per_second": 775.3440589261485,
+      "directed_edges": 368,
+      "peak_rss_MiB": 836.28125,
+      "norm": {
+        "energy": 0.35923171043395996,
+        "forces": 0.010088536968815474,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.464247337376423
+      },
+      "mps_driver_sample_MiB": 35.90625,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 1.4901161193847656e-07,
+          "relative_l2": 4.1480657030378195e-07
+        },
+        "forces": {
+          "max_abs": 1.5425030142068863e-09,
+          "relative_l2": 3.334128180069643e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 2.9802322387695312e-08,
+          "relative_l2": 5.5116115449708945e-08
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 32,
+      "task": "train",
+      "stage": "ground",
+      "steps_ms": [
+        14.64125,
+        14.521417,
+        15.893,
+        14.828208,
+        88.186875
+      ],
+      "median_ms": 14.828208,
+      "atoms_per_second": 2158.0490373482758,
+      "directed_edges": 368,
+      "peak_rss_MiB": 715.09375,
+      "norm": {
+        "energy": 0.3592316210269928,
+        "forces": 0.010088537182960667,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.4642473407900305
+      },
+      "mlx_peak_MiB": 16.920190811157227,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 7,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 5.960464477539063e-08,
+          "relative_l2": 1.6592262812151278e-07
+        },
+        "forces": {
+          "max_abs": 1.673470251262188e-09,
+          "relative_l2": 3.9659200675021867e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 2.9802322387695312e-08,
+          "relative_l2": 5.783136556995821e-08
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 32,
+      "task": "forces",
+      "stage": "coupled",
+      "steps_ms": [
+        31.63775,
+        32.182334,
+        31.534333,
+        31.854375,
+        30.756083
+      ],
+      "median_ms": 31.63775,
+      "atoms_per_second": 1011.4499292775245,
+      "directed_edges": 368,
+      "peak_rss_MiB": 753.015625,
+      "norm": {
+        "energy": 3.9508590698242188,
+        "forces": 0.015029110443434832,
+        "charges": 0.2892795575557141,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 32,
+      "task": "forces",
+      "stage": "coupled",
+      "steps_ms": [
+        195.771,
+        177.440459,
+        182.122666,
+        177.559917,
+        183.804792
+      ],
+      "median_ms": 182.122666,
+      "atoms_per_second": 175.70575207810762,
+      "directed_edges": 368,
+      "peak_rss_MiB": 965.03125,
+      "norm": {
+        "energy": 3.9508588314056396,
+        "forces": 0.015029194015311682,
+        "charges": 0.28928009963091794,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mps_driver_sample_MiB": 52.09375,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 2.384185791015625e-07,
+          "relative_l2": 6.034600953563504e-08
+        },
+        "forces": {
+          "max_abs": 2.9569491744041443e-08,
+          "relative_l2": 6.5126109220676124e-06
+        },
+        "charges": {
+          "max_abs": 2.0116567611694336e-07,
+          "relative_l2": 2.0403524315073824e-06
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 32,
+      "task": "forces",
+      "stage": "coupled",
+      "steps_ms": [
+        26.302625,
+        26.464,
+        26.149625,
+        26.108583,
+        26.012542
+      ],
+      "median_ms": 26.149625,
+      "atoms_per_second": 1223.7269176900243,
+      "directed_edges": 368,
+      "peak_rss_MiB": 741.765625,
+      "norm": {
+        "energy": 3.9508588314056396,
+        "forces": 0.015029298275728744,
+        "charges": 0.28928126476086635,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mlx_peak_MiB": 26.020158767700195,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 0,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 2.384185791015625e-07,
+          "relative_l2": 6.034600953563504e-08
+        },
+        "forces": {
+          "max_abs": 6.891787052154541e-08,
+          "relative_l2": 1.3828911687676648e-05
+        },
+        "charges": {
+          "max_abs": 5.066394805908203e-07,
+          "relative_l2": 6.016313342851382e-06
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 32,
+      "task": "train",
+      "stage": "coupled",
+      "steps_ms": [
+        71.016208,
+        72.894417,
+        74.036916,
+        71.548375,
+        73.003458
+      ],
+      "median_ms": 72.894417,
+      "atoms_per_second": 438.9910958475736,
+      "directed_edges": 368,
+      "peak_rss_MiB": 789.453125,
+      "norm": {
+        "energy": 3.9508590698242188,
+        "forces": 0.015029110443434832,
+        "charges": 0.2892795575557141,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.7521062082758958
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 32,
+      "task": "train",
+      "stage": "coupled",
+      "steps_ms": [
+        362.120792,
+        345.530042,
+        370.920459,
+        349.732917,
+        367.318084
+      ],
+      "median_ms": 362.120792,
+      "atoms_per_second": 88.36830335884166,
+      "directed_edges": 368,
+      "peak_rss_MiB": 1021.84375,
+      "norm": {
+        "energy": 3.9508588314056396,
+        "forces": 0.015029191388349423,
+        "charges": 0.28928007898916924,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.7521061790845127
+      },
+      "mps_driver_sample_MiB": 76.203125,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 2.384185791015625e-07,
+          "relative_l2": 6.034600953563504e-08
+        },
+        "forces": {
+          "max_abs": 3.771856427192688e-08,
+          "relative_l2": 6.770081490990116e-06
+        },
+        "charges": {
+          "max_abs": 1.9371509552001953e-07,
+          "relative_l2": 1.9712742829753887e-06
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 5.960464477539063e-08,
+          "relative_l2": 1.0325043642679717e-07
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 32,
+      "task": "train",
+      "stage": "coupled",
+      "steps_ms": [
+        94.209583,
+        94.451,
+        170.6825,
+        101.407583,
+        102.810666
+      ],
+      "median_ms": 101.407583,
+      "atoms_per_second": 315.5582556385354,
+      "directed_edges": 368,
+      "peak_rss_MiB": 808.515625,
+      "norm": {
+        "energy": 3.9508588314056396,
+        "forces": 0.015029298261743469,
+        "charges": 0.28928126476086635,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.752106251900786
+      },
+      "mlx_peak_MiB": 33.094818115234375,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 7,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 2.384185791015625e-07,
+          "relative_l2": 6.034600953563504e-08
+        },
+        "forces": {
+          "max_abs": 6.891787052154541e-08,
+          "relative_l2": 1.3828397534936178e-05
+        },
+        "charges": {
+          "max_abs": 5.066394805908203e-07,
+          "relative_l2": 6.016313342851382e-06
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 1.1920928955078125e-07,
+          "relative_l2": 1.9431076300922912e-07
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 32,
+      "task": "forces",
+      "stage": "mace",
+      "steps_ms": [
+        21.133709,
+        9.382375,
+        9.304167,
+        9.321916,
+        9.229167
+      ],
+      "median_ms": 9.321916,
+      "atoms_per_second": 3432.770687914373,
+      "directed_edges": 368,
+      "peak_rss_MiB": 844.0625,
+      "norm": {
+        "energy": 0.6252819895744324,
+        "forces": 0.2723606432629521
+      },
+      "architecture": {
+        "implementation": "mace.modules.MACE",
+        "depth": 2,
+        "hidden": "16x0e + 16x1o + 16x2e",
+        "max_ell": 2,
+        "correlation": 3,
+        "radial_mlp": [
+          64,
+          64,
+          64
+        ],
+        "average_neighbors": 11.5,
+        "mace_torch": "0.3.16",
+        "e3nn": "0.4.4"
+      },
+      "channels": 16,
+      "parameters": 42432,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "cpu",
+      "atoms": 32,
+      "task": "train",
+      "stage": "mace",
+      "steps_ms": [
+        34.090625,
+        34.451791,
+        24.196958,
+        24.43925,
+        25.447458
+      ],
+      "median_ms": 25.447458,
+      "atoms_per_second": 1257.4929881012083,
+      "directed_edges": 368,
+      "peak_rss_MiB": 798.25,
+      "norm": {
+        "energy": 0.6252819895744324,
+        "forces": 0.2723606432629521,
+        "grad": 0.05574880283003879
+      },
+      "architecture": {
+        "implementation": "mace.modules.MACE",
+        "depth": 2,
+        "hidden": "16x0e + 16x1o + 16x2e",
+        "max_ell": 2,
+        "correlation": 3,
+        "radial_mlp": [
+          64,
+          64,
+          64
+        ],
+        "average_neighbors": 11.5,
+        "mace_torch": "0.3.16",
+        "e3nn": "0.4.4"
+      },
+      "channels": 16,
+      "parameters": 42432,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "cpu",
+      "atoms": 128,
+      "task": "forces",
+      "stage": "ground",
+      "steps_ms": [
+        11.911834,
+        11.856667,
+        12.335708,
+        11.897375,
+        11.550083
+      ],
+      "median_ms": 11.897375,
+      "atoms_per_second": 10758.67575830803,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 771.078125,
+      "norm": {
+        "energy": 1.445385456085205,
+        "forces": 0.015015242720329818,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 128,
+      "task": "forces",
+      "stage": "ground",
+      "steps_ms": [
+        9.607417,
+        9.293917,
+        8.421083,
+        9.043209,
+        9.936
+      ],
+      "median_ms": 9.293917,
+      "atoms_per_second": 13772.449226736153,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 807.765625,
+      "norm": {
+        "energy": 1.4453853368759155,
+        "forces": 0.015015242671056061,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mps_driver_sample_MiB": 83.8125,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 1.1920928955078125e-07,
+          "relative_l2": 8.247577768885057e-08
+        },
+        "forces": {
+          "max_abs": 1.1350493878126144e-09,
+          "relative_l2": 4.789148854072735e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 128,
+      "task": "forces",
+      "stage": "ground",
+      "steps_ms": [
+        6.179708,
+        6.199875,
+        6.711667,
+        6.083291,
+        5.968625
+      ],
+      "median_ms": 6.179708,
+      "atoms_per_second": 20712.95278029318,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 753.96875,
+      "norm": {
+        "energy": 1.4453855752944946,
+        "forces": 0.015015242797255168,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mlx_peak_MiB": 71.85948371887207,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 0,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 1.1920928955078125e-07,
+          "relative_l2": 8.247577768885057e-08
+        },
+        "forces": {
+          "max_abs": 1.1932570487260818e-09,
+          "relative_l2": 4.5640554263781827e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 128,
+      "task": "train",
+      "stage": "ground",
+      "steps_ms": [
+        24.847084,
+        25.370959,
+        24.420875,
+        25.784459,
+        24.684167
+      ],
+      "median_ms": 24.847084,
+      "atoms_per_second": 5151.509931708687,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 778.046875,
+      "norm": {
+        "energy": 1.445385456085205,
+        "forces": 0.015015242690777116,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.464294187230595
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 128,
+      "task": "train",
+      "stage": "ground",
+      "steps_ms": [
+        38.807166,
+        32.203584,
+        33.066917,
+        33.871416,
+        33.259541
+      ],
+      "median_ms": 33.259541,
+      "atoms_per_second": 3848.5197375393727,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 884.15625,
+      "norm": {
+        "energy": 1.4453853368759155,
+        "forces": 0.01501524271710394,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.464294170616112
+      },
+      "mps_driver_sample_MiB": 99.90625,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 1.1920928955078125e-07,
+          "relative_l2": 8.247577768885057e-08
+        },
+        "forces": {
+          "max_abs": 1.4115357771515846e-09,
+          "relative_l2": 4.391370224160056e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 5.960464477539063e-08,
+          "relative_l2": 6.982804638145473e-08
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 128,
+      "task": "train",
+      "stage": "ground",
+      "steps_ms": [
+        12.015542,
+        11.905333,
+        11.855666,
+        11.610709,
+        93.13225
+      ],
+      "median_ms": 11.905333,
+      "atoms_per_second": 10751.484229798527,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 785.828125,
+      "norm": {
+        "energy": 1.4453855752944946,
+        "forces": 0.015015242797255168,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.464294207001806
+      },
+      "mlx_peak_MiB": 84.96875190734863,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 7,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 1.1920928955078125e-07,
+          "relative_l2": 8.247577768885057e-08
+        },
+        "forces": {
+          "max_abs": 1.2369127944111824e-09,
+          "relative_l2": 4.5337704176422977e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 4.470348358154297e-08,
+          "relative_l2": 1.1652492885895831e-07
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 128,
+      "task": "forces",
+      "stage": "coupled",
+      "steps_ms": [
+        87.561,
+        86.134792,
+        101.811417,
+        102.327917,
+        97.032042
+      ],
+      "median_ms": 97.032042,
+      "atoms_per_second": 1319.15187356358,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 886.390625,
+      "norm": {
+        "energy": 15.729214668273926,
+        "forces": 0.025255258550183,
+        "charges": 0.6739104993381251,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 128,
+      "task": "forces",
+      "stage": "coupled",
+      "steps_ms": [
+        167.32175,
+        166.0535,
+        161.181042,
+        159.951291,
+        170.715833
+      ],
+      "median_ms": 166.0535,
+      "atoms_per_second": 770.8359052955824,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 895.015625,
+      "norm": {
+        "energy": 15.72921085357666,
+        "forces": 0.02525549134036348,
+        "charges": 0.6739141811140107,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mps_driver_sample_MiB": 204.71875,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 3.814697265625e-06,
+          "relative_l2": 2.425230595472325e-07
+        },
+        "forces": {
+          "max_abs": 5.628680810332298e-08,
+          "relative_l2": 1.537482385893007e-05
+        },
+        "charges": {
+          "max_abs": 8.270144462585449e-07,
+          "relative_l2": 5.777411991921612e-06
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 128,
+      "task": "forces",
+      "stage": "coupled",
+      "steps_ms": [
+        29.611416,
+        29.323292,
+        29.109458,
+        29.445083,
+        29.029125
+      ],
+      "median_ms": 29.323292,
+      "atoms_per_second": 4365.130627216071,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 844.625,
+      "norm": {
+        "energy": 15.72921085357666,
+        "forces": 0.025255669217739717,
+        "charges": 0.6739176820680859,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mlx_peak_MiB": 214.09096145629883,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 0,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 3.814697265625e-06,
+          "relative_l2": 2.425230595472325e-07
+        },
+        "forces": {
+          "max_abs": 6.728805601596832e-08,
+          "relative_l2": 2.0970849341641967e-05
+        },
+        "charges": {
+          "max_abs": 1.2218952178955078e-06,
+          "relative_l2": 1.0944372447514425e-05
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 128,
+      "task": "train",
+      "stage": "coupled",
+      "steps_ms": [
+        223.700416,
+        225.690291,
+        224.07725,
+        226.878583,
+        225.299125
+      ],
+      "median_ms": 225.299125,
+      "atoms_per_second": 568.1335868481513,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 1083.375,
+      "norm": {
+        "energy": 15.729214668273926,
+        "forces": 0.025255260747119673,
+        "charges": 0.6739104993381251,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.7561671221691972
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 128,
+      "task": "train",
+      "stage": "coupled",
+      "steps_ms": [
+        334.521417,
+        331.157125,
+        330.266416,
+        343.328375,
+        327.63075
+      ],
+      "median_ms": 331.157125,
+      "atoms_per_second": 386.52346676822975,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 962.328125,
+      "norm": {
+        "energy": 15.72921085357666,
+        "forces": 0.025255458251029563,
+        "charges": 0.6739142117110071,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.7561671660495646
+      },
+      "mps_driver_sample_MiB": 412.828125,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 3.814697265625e-06,
+          "relative_l2": 2.425230595472325e-07
+        },
+        "forces": {
+          "max_abs": 8.888309821486473e-08,
+          "relative_l2": 1.5926850293497443e-05
+        },
+        "charges": {
+          "max_abs": 8.493661880493164e-07,
+          "relative_l2": 5.817623322894037e-06
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 1.1548399925231934e-07,
+          "relative_l2": 2.012689537075523e-07
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 128,
+      "task": "train",
+      "stage": "coupled",
+      "steps_ms": [
+        102.433209,
+        103.426666,
+        176.1075,
+        102.382166,
+        102.509125
+      ],
+      "median_ms": 102.509125,
+      "atoms_per_second": 1248.6693257795343,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 886.71875,
+      "norm": {
+        "energy": 15.72921085357666,
+        "forces": 0.02525566920324323,
+        "charges": 0.6739176820680859,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.7561672174555576
+      },
+      "mlx_peak_MiB": 295.95875549316406,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 7,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 3.814697265625e-06,
+          "relative_l2": 2.425230595472325e-07
+        },
+        "forces": {
+          "max_abs": 6.82193785905838e-08,
+          "relative_l2": 2.0761828541987043e-05
+        },
+        "charges": {
+          "max_abs": 1.2218952178955078e-06,
+          "relative_l2": 1.0944372447514425e-05
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 2.3283064365386963e-07,
+          "relative_l2": 3.8457683615829175e-07
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 128,
+      "task": "forces",
+      "stage": "mace",
+      "steps_ms": [
+        37.050125,
+        24.537708,
+        23.9445,
+        23.336833,
+        22.927333
+      ],
+      "median_ms": 23.9445,
+      "atoms_per_second": 5345.6952536072995,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 821.015625,
+      "norm": {
+        "energy": 2.0233030319213867,
+        "forces": 0.3726997759699889
+      },
+      "architecture": {
+        "implementation": "mace.modules.MACE",
+        "depth": 2,
+        "hidden": "16x0e + 16x1o + 16x2e",
+        "max_ell": 2,
+        "correlation": 3,
+        "radial_mlp": [
+          64,
+          64,
+          64
+        ],
+        "average_neighbors": 16.1875,
+        "mace_torch": "0.3.16",
+        "e3nn": "0.4.4"
+      },
+      "channels": 16,
+      "parameters": 42432,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "cpu",
+      "atoms": 128,
+      "task": "train",
+      "stage": "mace",
+      "steps_ms": [
+        78.819583,
+        77.63,
+        65.800542,
+        64.712625,
+        74.229625
+      ],
+      "median_ms": 74.229625,
+      "atoms_per_second": 1724.3789120583594,
+      "directed_edges": 2072,
+      "peak_rss_MiB": 917.515625,
+      "norm": {
+        "energy": 2.0233030319213867,
+        "forces": 0.3726997759699889,
+        "grad": 0.047024414263989116
+      },
+      "architecture": {
+        "implementation": "mace.modules.MACE",
+        "depth": 2,
+        "hidden": "16x0e + 16x1o + 16x2e",
+        "max_ell": 2,
+        "correlation": 3,
+        "radial_mlp": [
+          64,
+          64,
+          64
+        ],
+        "average_neighbors": 16.1875,
+        "mace_torch": "0.3.16",
+        "e3nn": "0.4.4"
+      },
+      "channels": 16,
+      "parameters": 42432,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "cpu",
+      "atoms": 512,
+      "task": "forces",
+      "stage": "ground",
+      "steps_ms": [
+        35.580959,
+        36.1555,
+        36.283417,
+        37.71125,
+        36.395
+      ],
+      "median_ms": 36.283417,
+      "atoms_per_second": 14111.129610532547,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 917.09375,
+      "norm": {
+        "energy": 5.805344104766846,
+        "forces": 0.02323641102693118,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 512,
+      "task": "forces",
+      "stage": "ground",
+      "steps_ms": [
+        9.016208,
+        8.722417,
+        8.518166,
+        8.293375,
+        7.990792
+      ],
+      "median_ms": 8.518166,
+      "atoms_per_second": 60106.83520372812,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 798.59375,
+      "norm": {
+        "energy": 5.805344581604004,
+        "forces": 0.02323641035068159,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mps_driver_sample_MiB": 229.8125,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 4.76837158203125e-07,
+          "relative_l2": 8.213762174951656e-08
+        },
+        "forces": {
+          "max_abs": 1.1968950275331736e-09,
+          "relative_l2": 5.269810228279556e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 512,
+      "task": "forces",
+      "stage": "ground",
+      "steps_ms": [
+        7.367,
+        6.972416,
+        6.8095,
+        6.637833,
+        6.620917
+      ],
+      "median_ms": 6.8095,
+      "atoms_per_second": 75189.07408767163,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 725.984375,
+      "norm": {
+        "energy": 5.805344104766846,
+        "forces": 0.023236411429597512,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mlx_peak_MiB": 333.5994358062744,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 0,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 0.0,
+          "relative_l2": 0.0
+        },
+        "forces": {
+          "max_abs": 1.1641532182693481e-09,
+          "relative_l2": 5.330427337462366e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 512,
+      "task": "train",
+      "stage": "ground",
+      "steps_ms": [
+        77.484541,
+        79.614208,
+        78.032834,
+        79.929042,
+        77.631584
+      ],
+      "median_ms": 78.032834,
+      "atoms_per_second": 6561.340576198989,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 1112.578125,
+      "norm": {
+        "energy": 5.805344104766846,
+        "forces": 0.02323641105918711,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.4643427163392304
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 512,
+      "task": "train",
+      "stage": "ground",
+      "steps_ms": [
+        34.257667,
+        32.859916,
+        30.9705,
+        30.893333,
+        31.058167
+      ],
+      "median_ms": 31.058167,
+      "atoms_per_second": 16485.196953187868,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 841.5,
+      "norm": {
+        "energy": 5.805344581604004,
+        "forces": 0.023236410343768804,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.4643426822252337
+      },
+      "mps_driver_sample_MiB": 301.90625,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 4.76837158203125e-07,
+          "relative_l2": 8.213762174951656e-08
+        },
+        "forces": {
+          "max_abs": 1.2987584341317415e-09,
+          "relative_l2": 5.293347528298061e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 1.4901161193847656e-07,
+          "relative_l2": 1.7641530061847798e-07
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 512,
+      "task": "train",
+      "stage": "ground",
+      "steps_ms": [
+        17.819458,
+        17.961791,
+        17.1875,
+        17.682,
+        90.943458
+      ],
+      "median_ms": 17.819458,
+      "atoms_per_second": 28732.635975796795,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 727.3125,
+      "norm": {
+        "energy": 5.805344104766846,
+        "forces": 0.023236411429597512,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.4643427403490876
+      },
+      "mlx_peak_MiB": 396.4415454864502,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 7,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 0.0,
+          "relative_l2": 0.0
+        },
+        "forces": {
+          "max_abs": 1.1932570487260818e-09,
+          "relative_l2": 5.339768388207026e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 8.940696716308594e-08,
+          "relative_l2": 1.83897726672813e-07
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 512,
+      "task": "forces",
+      "stage": "coupled",
+      "steps_ms": [
+        729.390833,
+        732.963459,
+        739.173291,
+        762.245375,
+        751.605084
+      ],
+      "median_ms": 739.173291,
+      "atoms_per_second": 692.6657202498948,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 2074.671875,
+      "norm": {
+        "energy": 62.74385070800781,
+        "forces": 0.07827880689098947,
+        "charges": 1.4700847131688253,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 512,
+      "task": "forces",
+      "stage": "coupled",
+      "steps_ms": [
+        338.656667,
+        340.361375,
+        344.160542,
+        342.252333,
+        336.38975
+      ],
+      "median_ms": 340.361375,
+      "atoms_per_second": 1504.2834986784267,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 943.640625,
+      "norm": {
+        "energy": 62.7439079284668,
+        "forces": 0.07827961906440976,
+        "charges": 1.470105245730151,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mps_driver_sample_MiB": 1320.34375,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 5.7220458984375e-05,
+          "relative_l2": 9.119691944101882e-07
+        },
+        "forces": {
+          "max_abs": 3.259556251578033e-07,
+          "relative_l2": 3.1921427201316106e-05
+        },
+        "charges": {
+          "max_abs": 1.8030405044555664e-06,
+          "relative_l2": 1.453919593013822e-05
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 512,
+      "task": "forces",
+      "stage": "coupled",
+      "steps_ms": [
+        162.34525,
+        164.189542,
+        163.490417,
+        162.813625,
+        162.109708
+      ],
+      "median_ms": 162.813625,
+      "atoms_per_second": 3144.6999598467264,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 1272.921875,
+      "norm": {
+        "energy": 62.74380874633789,
+        "forces": 0.07828010396455494,
+        "charges": 1.4701122469313441,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mlx_peak_MiB": 2182.758575439453,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 0,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 4.1961669921875e-05,
+          "relative_l2": 6.68777409234138e-07
+        },
+        "forces": {
+          "max_abs": 2.842571120709181e-07,
+          "relative_l2": 3.903317828339125e-05
+        },
+        "charges": {
+          "max_abs": 3.0919909477233887e-06,
+          "relative_l2": 1.935196786894e-05
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 512,
+      "task": "train",
+      "stage": "coupled",
+      "steps_ms": [
+        2147.484875,
+        2179.778708,
+        2173.457042,
+        2080.148416,
+        2126.592042
+      ],
+      "median_ms": 2147.484875,
+      "atoms_per_second": 238.4184428772752,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 3752.09375,
+      "norm": {
+        "energy": 62.74385070800781,
+        "forces": 0.07827882301175153,
+        "charges": 1.4700847131688253,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.7597678958163594
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 512,
+      "task": "train",
+      "stage": "coupled",
+      "steps_ms": [
+        790.556833,
+        822.837083,
+        798.0975,
+        780.440667,
+        787.56725
+      ],
+      "median_ms": 790.556833,
+      "atoms_per_second": 647.6447721754117,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 1015.0625,
+      "norm": {
+        "energy": 62.743896484375,
+        "forces": 0.07827966310231421,
+        "charges": 1.4701050163656837,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.7597680963456641
+      },
+      "mps_driver_sample_MiB": 3152.453125,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 4.57763671875e-05,
+          "relative_l2": 7.295753555281506e-07
+        },
+        "forces": {
+          "max_abs": 2.901433617807925e-07,
+          "relative_l2": 3.015460539822744e-05
+        },
+        "charges": {
+          "max_abs": 1.7657876014709473e-06,
+          "relative_l2": 1.440333737303627e-05
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 3.03611159324646e-07,
+          "relative_l2": 5.747393009577221e-07
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 512,
+      "task": "train",
+      "stage": "coupled",
+      "steps_ms": [
+        621.558375,
+        617.825916,
+        706.092792,
+        616.326667,
+        631.454
+      ],
+      "median_ms": 621.558375,
+      "atoms_per_second": 823.7359845726478,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 1495.953125,
+      "norm": {
+        "energy": 62.74380874633789,
+        "forces": 0.07828010400688509,
+        "charges": 1.4701122469313441,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.7597680814128698
+      },
+      "mlx_peak_MiB": 3261.2995376586914,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 7,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 4.1961669921875e-05,
+          "relative_l2": 6.68777409234138e-07
+        },
+        "forces": {
+          "max_abs": 2.895249053835869e-07,
+          "relative_l2": 3.9087399116979084e-05
+        },
+        "charges": {
+          "max_abs": 3.0919909477233887e-06,
+          "relative_l2": 1.935196786894e-05
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 4.302710294723511e-07,
+          "relative_l2": 6.78540914987365e-07
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 512,
+      "task": "forces",
+      "stage": "mace",
+      "steps_ms": [
+        99.691417,
+        84.783542,
+        89.2575,
+        95.347625,
+        87.457833
+      ],
+      "median_ms": 89.2575,
+      "atoms_per_second": 5736.21264319525,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 1051.953125,
+      "norm": {
+        "energy": 7.124052047729492,
+        "forces": 0.531330590512375
+      },
+      "architecture": {
+        "implementation": "mace.modules.MACE",
+        "depth": 2,
+        "hidden": "16x0e + 16x1o + 16x2e",
+        "max_ell": 2,
+        "correlation": 3,
+        "radial_mlp": [
+          64,
+          64,
+          64
+        ],
+        "average_neighbors": 19.796875,
+        "mace_torch": "0.3.16",
+        "e3nn": "0.4.4"
+      },
+      "channels": 16,
+      "parameters": 42432,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "cpu",
+      "atoms": 512,
+      "task": "train",
+      "stage": "mace",
+      "steps_ms": [
+        244.880542,
+        247.712584,
+        259.543083,
+        237.467292,
+        237.14075
+      ],
+      "median_ms": 244.880542,
+      "atoms_per_second": 2090.815365803952,
+      "directed_edges": 10136,
+      "peak_rss_MiB": 1211.625,
+      "norm": {
+        "energy": 7.124052047729492,
+        "forces": 0.531330590512375,
+        "grad": 0.04261037526626633
+      },
+      "architecture": {
+        "implementation": "mace.modules.MACE",
+        "depth": 2,
+        "hidden": "16x0e + 16x1o + 16x2e",
+        "max_ell": 2,
+        "correlation": 3,
+        "radial_mlp": [
+          64,
+          64,
+          64
+        ],
+        "average_neighbors": 19.796875,
+        "mace_torch": "0.3.16",
+        "e3nn": "0.4.4"
+      },
+      "channels": 16,
+      "parameters": 42432,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "cpu",
+      "atoms": 1024,
+      "task": "forces",
+      "stage": "ground",
+      "steps_ms": [
+        63.782291,
+        61.380667,
+        62.216667,
+        61.520375,
+        62.126
+      ],
+      "median_ms": 62.126,
+      "atoms_per_second": 16482.63207030873,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 1184.921875,
+      "norm": {
+        "energy": 11.62311840057373,
+        "forces": 0.030103371040523373,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 1024,
+      "task": "forces",
+      "stage": "ground",
+      "steps_ms": [
+        10.601917,
+        9.932584,
+        9.713375,
+        10.320208,
+        11.254542
+      ],
+      "median_ms": 10.320208,
+      "atoms_per_second": 99222.80636204232,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 838.375,
+      "norm": {
+        "energy": 11.62312126159668,
+        "forces": 0.03010337040729791,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mps_driver_sample_MiB": 1137.8125,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 2.86102294921875e-06,
+          "relative_l2": 2.461493422520351e-07
+        },
+        "forces": {
+          "max_abs": 1.3133103493601084e-09,
+          "relative_l2": 5.717311082478879e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 1024,
+      "task": "forces",
+      "stage": "ground",
+      "steps_ms": [
+        11.061834,
+        10.072791,
+        10.07825,
+        9.929125,
+        9.879084
+      ],
+      "median_ms": 10.072791,
+      "atoms_per_second": 101660.00664562582,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 784.0,
+      "norm": {
+        "energy": 11.623124122619629,
+        "forces": 0.030103371099452162,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mlx_peak_MiB": 668.007734298706,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 0,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 5.7220458984375e-06,
+          "relative_l2": 4.922986845040702e-07
+        },
+        "forces": {
+          "max_abs": 1.4933903003111482e-09,
+          "relative_l2": 6.085224584423168e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 1024,
+      "task": "train",
+      "stage": "ground",
+      "steps_ms": [
+        134.118791,
+        134.199208,
+        131.472334,
+        132.49325,
+        133.196458
+      ],
+      "median_ms": 133.196458,
+      "atoms_per_second": 7687.892120975169,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 1255.640625,
+      "norm": {
+        "energy": 11.62311840057373,
+        "forces": 0.030103371042126008,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.4643560408963685
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 1024,
+      "task": "train",
+      "stage": "ground",
+      "steps_ms": [
+        36.466875,
+        32.636333,
+        33.527166,
+        32.487375,
+        35.00525
+      ],
+      "median_ms": 33.527166,
+      "atoms_per_second": 30542.39657476567,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 839.625,
+      "norm": {
+        "energy": 11.623120307922363,
+        "forces": 0.030103369703281264,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.4643559984993966
+      },
+      "mps_driver_sample_MiB": 1169.90625,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 1.9073486328125e-06,
+          "relative_l2": 1.6409956150135673e-07
+        },
+        "forces": {
+          "max_abs": 1.2369127944111824e-09,
+          "relative_l2": 5.803919339739633e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 1.1920928955078125e-07,
+          "relative_l2": 1.6685764615778258e-07
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 1024,
+      "task": "train",
+      "stage": "ground",
+      "steps_ms": [
+        24.788208,
+        24.967542,
+        24.451334,
+        24.627667,
+        100.7195
+      ],
+      "median_ms": 24.788208,
+      "atoms_per_second": 41309.96480261905,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 751.234375,
+      "norm": {
+        "energy": 11.623124122619629,
+        "forces": 0.030103371099452162,
+        "charges": 0.0,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.464356040670486
+      },
+      "mlx_peak_MiB": 755.5900020599365,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 7,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 5.7220458984375e-06,
+          "relative_l2": 4.922986845040702e-07
+        },
+        "forces": {
+          "max_abs": 1.4497345546260476e-09,
+          "relative_l2": 6.103129100943317e-07
+        },
+        "charges": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 1.341104507446289e-07,
+          "relative_l2": 2.405791264414739e-07
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 1024,
+      "task": "forces",
+      "stage": "coupled",
+      "steps_ms": [
+        4170.42675,
+        4201.761292,
+        4209.219667,
+        4209.9655,
+        4188.148708
+      ],
+      "median_ms": 4201.761292,
+      "atoms_per_second": 243.70732386669812,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 4662.078125,
+      "norm": {
+        "energy": 125.3812484741211,
+        "forces": 0.13371224613576752,
+        "charges": 2.1219419795047387,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 1024,
+      "task": "forces",
+      "stage": "coupled",
+      "steps_ms": [
+        1149.555375,
+        1139.898083,
+        1146.070291,
+        1163.406458,
+        1164.296584
+      ],
+      "median_ms": 1149.555375,
+      "atoms_per_second": 890.7791849522691,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 1021.0,
+      "norm": {
+        "energy": 125.38127136230469,
+        "forces": 0.13371502154736034,
+        "charges": 2.121985519743214,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mps_driver_sample_MiB": 4339.125,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 2.288818359375e-05,
+          "relative_l2": 1.8254869745115165e-07
+        },
+        "forces": {
+          "max_abs": 6.632180884480476e-07,
+          "relative_l2": 5.385563267862379e-05
+        },
+        "charges": {
+          "max_abs": 3.8817524909973145e-06,
+          "relative_l2": 2.1410710543737173e-05
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 1024,
+      "task": "forces",
+      "stage": "coupled",
+      "steps_ms": [
+        826.108917,
+        826.762666,
+        825.616125,
+        828.852125,
+        821.369084
+      ],
+      "median_ms": 826.108917,
+      "atoms_per_second": 1239.54599560387,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 1522.734375,
+      "norm": {
+        "energy": 125.38117980957031,
+        "forces": 0.13371534805308075,
+        "charges": 2.121995165378041,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0
+      },
+      "mlx_peak_MiB": 3812.372489929199,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 0,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 6.866455078125e-05,
+          "relative_l2": 5.47646092353455e-07
+        },
+        "forces": {
+          "max_abs": 7.890048436820507e-07,
+          "relative_l2": 6.678404166947958e-05
+        },
+        "charges": {
+          "max_abs": 3.993511199951172e-06,
+          "relative_l2": 2.5705361610382858e-05
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 1024,
+      "task": "train",
+      "stage": "coupled",
+      "steps_ms": [
+        12725.269208,
+        12695.483458,
+        12687.273208,
+        12616.692417,
+        12567.819083
+      ],
+      "median_ms": 12687.273208,
+      "atoms_per_second": 80.71080233018972,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 10382.953125,
+      "norm": {
+        "energy": 125.3812484741211,
+        "forces": 0.13371224283367766,
+        "charges": 2.1219419795047387,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.760798148759007
+      },
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "mps",
+      "atoms": 1024,
+      "task": "train",
+      "stage": "coupled",
+      "steps_ms": [
+        3035.08275,
+        3021.472,
+        3109.675625,
+        3066.130208,
+        3046.464333
+      ],
+      "median_ms": 3046.464333,
+      "atoms_per_second": 336.1273555405843,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 1075.453125,
+      "norm": {
+        "energy": 125.3812255859375,
+        "forces": 0.13371512709431574,
+        "charges": 2.121985441930218,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.7607983513821808
+      },
+      "mps_driver_sample_MiB": 10683.25,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 2.288818359375e-05,
+          "relative_l2": 1.8254869745115165e-07
+        },
+        "forces": {
+          "max_abs": 7.064081728458405e-07,
+          "relative_l2": 5.3841998601181436e-05
+        },
+        "charges": {
+          "max_abs": 3.919005393981934e-06,
+          "relative_l2": 2.137860521728605e-05
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 5.792826414108276e-07,
+          "relative_l2": 8.957830563665336e-07
+        }
+      }
+    },
+    {
+      "backend": "mlx",
+      "atoms": 1024,
+      "task": "train",
+      "stage": "coupled",
+      "steps_ms": [
+        3165.596208,
+        3209.774792,
+        3260.908583,
+        3236.809708,
+        3225.564916
+      ],
+      "median_ms": 3225.564916,
+      "atoms_per_second": 317.4637704299733,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 2266.53125,
+      "norm": {
+        "energy": 125.38117980957031,
+        "forces": 0.13371534805910595,
+        "charges": 2.121995165378041,
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "grad": 1.760798445747201
+      },
+      "mlx_peak_MiB": 9155.957317352295,
+      "device_name": "Apple M5 Max",
+      "mlx_version": "0.32.4",
+      "forward_calls": 7,
+      "backward_calls": 7,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit",
+      "difference_vs_cpu": {
+        "energy": {
+          "max_abs": 6.866455078125e-05,
+          "relative_l2": 5.47646092353455e-07
+        },
+        "forces": {
+          "max_abs": 7.76955857872963e-07,
+          "relative_l2": 6.666537102933932e-05
+        },
+        "charges": {
+          "max_abs": 3.993511199951172e-06,
+          "relative_l2": 2.5705361610382858e-05
+        },
+        "qeq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "deq_stability_shift": {
+          "max_abs": 0.0,
+          "relative_l2": null
+        },
+        "grad": {
+          "max_abs": 6.239861249923706e-07,
+          "relative_l2": 1.002255122580659e-06
+        }
+      }
+    },
+    {
+      "backend": "cpu",
+      "atoms": 1024,
+      "task": "forces",
+      "stage": "mace",
+      "steps_ms": [
+        206.195417,
+        194.864125,
+        195.142417,
+        197.369959,
+        193.493666
+      ],
+      "median_ms": 195.142417,
+      "atoms_per_second": 5247.4496100968145,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 1212.84375,
+      "norm": {
+        "energy": 13.809802055358887,
+        "forces": 0.7032952821289333
+      },
+      "architecture": {
+        "implementation": "mace.modules.MACE",
+        "depth": 2,
+        "hidden": "16x0e + 16x1o + 16x2e",
+        "max_ell": 2,
+        "correlation": 3,
+        "radial_mlp": [
+          64,
+          64,
+          64
+        ],
+        "average_neighbors": 20.7421875,
+        "mace_torch": "0.3.16",
+        "e3nn": "0.4.4"
+      },
+      "channels": 16,
+      "parameters": 42432,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    },
+    {
+      "backend": "cpu",
+      "atoms": 1024,
+      "task": "train",
+      "stage": "mace",
+      "steps_ms": [
+        521.882542,
+        539.279166,
+        537.626167,
+        514.507209,
+        524.864375
+      ],
+      "median_ms": 524.864375,
+      "atoms_per_second": 1950.9801936928945,
+      "directed_edges": 21240,
+      "peak_rss_MiB": 1763.78125,
+      "norm": {
+        "energy": 13.809802055358887,
+        "forces": 0.7032952823301301,
+        "grad": 0.04166271908818604
+      },
+      "architecture": {
+        "implementation": "mace.modules.MACE",
+        "depth": 2,
+        "hidden": "16x0e + 16x1o + 16x2e",
+        "max_ell": 2,
+        "correlation": 3,
+        "radial_mlp": [
+          64,
+          64,
+          64
+        ],
+        "average_neighbors": 20.7421875,
+        "mace_torch": "0.3.16",
+        "e3nn": "0.4.4"
+      },
+      "channels": 16,
+      "parameters": 42432,
+      "python": "3.10.20",
+      "torch": "2.10.0",
+      "os": "macOS-26.4.1-arm64-arm-64bit"
+    }
+  ]
+}

@@ -32,10 +32,10 @@ def run_physics_self_tests(*, seed: int = 7, output_json: Optional[str] = None, 
     torch.set_default_dtype(torch.float64)
     try:
         z_table = AtomicNumberTable([26])
-        positions = np.asarray([[-1.0, 0.0, 0.0], [1.0, 0.2, 0.1]], dtype=float)
-        spins = np.asarray([[0.0, 0.0, 1.0], [0.3, 0.0, -math.sqrt(0.91)]], dtype=float)
+        positions = np.asarray([[-1.0, 0.0, 0.0], [1.0, 0.2, 0.1], [.15, 1.9, -.43]], dtype=float)
+        spins = np.asarray([[0.0, 0.0, 1.0], [0.3, 0.0, -math.sqrt(0.91)], [0., 1., 0.]], dtype=float)
         config = Configuration(
-            atomic_numbers=np.asarray([26, 26]),
+            atomic_numbers=np.asarray([26, 26, 26]),
             positions=positions,
             properties={"field": np.asarray([0.01, -0.02, 0.005]), "total_charge": 0.0, "spins": spins},
             property_weights={"spins": 1.0},
@@ -81,6 +81,7 @@ def run_physics_self_tests(*, seed: int = 7, output_json: Optional[str] = None, 
             return model(batch, training=False, compute_forces=True, compute_bec=True, retain_graph=False)
 
         with torch.no_grad():
+            model.spin_layer.bond_dmi.copy_(torch.linspace(.025, .13, model_config.num_channels))
             for head in (model.spin_layer.j_head, model.spin_layer.di_gate, model.spin_layer.dmi_gate):
                 weight = head[-1].weight
                 weight.copy_(torch.linspace(.01, .08, weight.numel()).reshape_as(weight))
@@ -121,7 +122,7 @@ def run_physics_self_tests(*, seed: int = 7, output_json: Optional[str] = None, 
 
         periodic_cell = np.diag([6.0, 6.2, 6.4])
         periodic_config = Configuration(
-            atomic_numbers=config.atomic_numbers,
+            atomic_numbers=config.atomic_numbers[:2],
             positions=np.asarray([[0.7, 0.8, 0.9], [2.0, 1.6, 1.3]]),
             properties={"field": np.zeros(3), "total_charge": 0.0},
             property_weights={},
@@ -181,6 +182,9 @@ def run_physics_self_tests(*, seed: int = 7, output_json: Optional[str] = None, 
             "rotation_force": _max_error(rotated["forces"], rotation_force_target),
             "rotation_dipole": _max_error(rotated["dipole"], rotation_dipole_target),
             "rotation_polarizability": _max_error(rotated["polarizability"], rotation_alpha_target),
+            "dmi_rotation": _max_error(rotated["DMIij"], base["DMIij"] @ torch.as_tensor(rotation.T)),
+            "dmi_reflection": _max_error(reflected["DMIij"], -base["DMIij"] @ torch.as_tensor(reflection.T)),
+            "dmi_spin_reversal": _max_error(reversed_spin["DMIij"], base["DMIij"]),
             "reflection_energy": _max_error(reflected["energy"], base["energy"]),
             "reflection_force": _max_error(reflected["forces"], reflection_force_target),
             "reflection_dipole": _max_error(reflected["dipole"], reflection_dipole_target),
@@ -212,7 +216,7 @@ def run_physics_self_tests(*, seed: int = 7, output_json: Optional[str] = None, 
             with compute_engine_scope("mlx"):
                 native = _predict(positions, spins)
                 reversed_native = _predict(positions, -spins)
-            for key in ("energy_spin", "effective_field", "magnetic_moments"):
+            for key in ("energy_spin", "effective_field", "magnetic_moments", "DMIij"):
                 name = "trained_spin_backend_" + key
                 checks[name] = _max_error(native[key], base[key])
                 thresholds[name] = 1e-8
@@ -223,6 +227,9 @@ def run_physics_self_tests(*, seed: int = 7, output_json: Optional[str] = None, 
             suite = _load_regression_suite()
             if suite is not None and hasattr(suite, 'run_extended_self_checks'):
                 lower = suite.run_extended_self_checks(checks, thresholds)
+        checks["dmi_amplitude"] = float(base["DMIij"].detach().abs().max())
+        thresholds["dmi_amplitude"] = 1.e-9
+        lower["dmi_amplitude"] = thresholds["dmi_amplitude"]
         passed = {name: bool(math.isfinite(value) and
                              (value >= thresholds[name] if name in lower else value <= thresholds[name]))
                   for name, value in checks.items()}

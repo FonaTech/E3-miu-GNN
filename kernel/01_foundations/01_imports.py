@@ -34,7 +34,7 @@ Architecture Overview:
                                   0D-3D stresses (``stress``, ``stress_sheet``,
                                   ``stress_wire``), and smooth areal binding energy.
         ``electrostatics_qeq``  — Helmert-projected QEq (0D Gaussian, 1D wire Ewald,
-                                  2D Yeh-Berkowitz ``ew3dc``, 3D Ewald/PME).
+                                  2D Yeh-Berkowitz ``ew3dc``, 3D Ewald).
         ``polarization_deq``    — Symmetric-solve Thole self-consistent induced dipoles.
         ``d4_dispersion``       — Charge-dependent molecular & periodic DFT-D4.
         ``spin_hamiltonian``    — Time-reversal-even J, traceless Di, exchange-odd DMI,
@@ -256,13 +256,6 @@ try:
 except Exception:
     _pyarrow_parquet = None  # type: ignore[assignment]
     HAS_PYARROW = False
-
-try:
-    import torchpme
-    HAS_TORCHPME = True
-except Exception:
-    torchpme = None  # type: ignore[assignment]
-    HAS_TORCHPME = False
 
 try:
     import tad_dftd4

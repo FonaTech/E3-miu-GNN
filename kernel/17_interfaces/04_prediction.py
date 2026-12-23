@@ -22,6 +22,7 @@ def _m2d_input_structure(args, model):
             atoms = Atoms(numbers=h["structures/atomic_numbers"][a:b],
                           positions=h["structures/positions"][a:b], cell=h["structures/cell"][row],
                           pbc=h["structures/pbc"][row])
+            _read_polarization_origins(h["structures"], row, a, b, declarations)
             level = h["metadata/energy_reference"].asstr()[row] if "metadata/energy_reference" in h else ""
             charge = (float(h["labels/total_charge"][row])
                       if "masks/total_charge" in h and h["masks/total_charge"][row] else None)
@@ -50,8 +51,9 @@ def _m2d_input_structure(args, model):
         from ase.io import read as ase_read
 
         atoms = ase_read(str(Path(args.structure).expanduser()), index=args.frame)
-        if "band_edge_projection" in atoms.arrays:
-            declarations["band_edge_projection"] = atoms.arrays["band_edge_projection"]
+        for name in ("band_edge_projection", "polarization_origins"):
+            if name in atoms.arrays:
+                declarations[name] = atoms.arrays[name]
         sample_id = Path(args.structure).name
         charge, level = None, ""
     if args.as_xy_slab:
@@ -243,18 +245,22 @@ def _predict_optical_grids(args,config,model,device):
     selected=set(getattr(args,"observable",None) or ()) & set(_SUPERVISED_SPECTRA)
     active=getattr(model,"active_sockets",())
     sockets=_spectrum_sockets(model)
-    disabled=sorted(ch for ch in selected if sockets.get(ch) not in active)
+    available = {ch for ch, socket in sockets.items()
+                 if socket in active and getattr(model, "optical", None) is not None}
+    disabled = sorted(selected - available)
     if disabled:
-        raise ValueError(f"Optical channels absent from this checkpoint: {disabled}")
+        requirements = [_FIT_SPECTRUM_SOCKETS[ch] + (" with learn_ipa_response" if ch == "ipa" else "")
+                        for ch in disabled]
+        raise ValueError(f"Optical channels {disabled} require a checkpoint with {requirements} enabled")
     if getattr(args,"archive_photon_grids",False):
         if not getattr(args,"sample_id",None) or any(getattr(args,k,None) is not None
                           for k in ("min_ev","max_ev","points")):
             raise ValueError("Use --archive-photon-grids with a bundle sample and no custom energy grid")
         stored=config.properties.get("_photon_inputs",{})
-        if not stored or selected-set(stored):
-            raise ValueError("Requested photon grids not present in the input archive")
-        grids={ch:torch.as_tensor(w,dtype=dtype,device=device) for ch,w in stored.items()
-               if not selected or ch in selected}
+        use = selected or available.intersection(stored)
+        if not use or selected-set(stored):
+            raise ValueError("Use a sample with archived photon grids for the selected active channels")
+        grids={ch:torch.as_tensor(w,dtype=dtype,device=device) for ch,w in stored.items() if ch in use}
         for name,axis in grids.items():
             if not len(axis) or not bool(torch.isfinite(axis).all() & (axis>=0.).all() & (axis[1:]>axis[:-1]).all()):
                 raise ValueError(f"Invalid {name} photon grid in eV")
@@ -268,7 +274,7 @@ def _predict_optical_grids(args,config,model,device):
     w=torch.linspace(low,high,points,dtype=dtype,device=device)
     if not bool(torch.isfinite(w).all() & (w[1:]>w[:-1]).all()):
         raise ValueError("Requested photon grid is unresolved at the checkpoint precision")
-    return {ch:w for ch in sockets if not selected or ch in selected}
+    return {ch:w for ch in sockets if ch in (selected or available)}
 
 
 def _predict_optical_export(model,batch,grids,output,payload,rank):
@@ -335,6 +341,49 @@ def _predict_optical_export(model,batch,grids,output,payload,rank):
                 complex_axis=["real","imaginary"],channels=fields)
 
 
+_STATIC_EXPORTS = {
+    "electronic": "static_polarizability_reduced",
+    "ionic": "ionic_polarizability_reduced",
+    "relaxed": "relaxed_polarizability_reduced",
+    "exciton_binding": "optical_binding",
+}
+
+
+def _prediction_sheet_targets(model, requested, rank, surface):
+    selected = requested.intersection({"stress_sheet", *_SHEET_AUX_SOCKETS})
+    if selected and rank != 2:
+        raise ValueError(f"{sorted(selected)} require two periodic axes. Supply a sheet structure.")
+    for name in sorted(selected - {"stress_sheet"}):
+        socket = _SHEET_AUX_SOCKETS[name]
+        if socket not in getattr(model, "active_sockets", ()):
+            raise ValueError(f"{name} requires a checkpoint with {socket} enabled")
+        if surface == "ground_only" and name not in model.ground_auxiliary_outputs():
+            raise ValueError(f"{name} requires a Base checkpoint with w_{name} > 0")
+    return selected
+
+
+def _prediction_export_names(model, requested, grids, sheet):
+    """Expose only active calculations, even when the native batch reserves dense output slots."""
+    names = {"energy", "forces", *sheet}
+    active = set(getattr(model, "active_sockets", ()))
+    if active.intersection(getattr(model, "_OPTICAL_SOCKETS", ())):
+        names.add("alpha_static")
+        if getattr(model, "optical", None) is not None:
+            names.update(("static_polarizability_reduced", "optical_prior_egap",
+                          "optical_prior_metal", *_GAP_OUTPUT_FIELDS))
+            for target in requested.intersection(_STATIC_EXPORTS):
+                if target != "exciton_binding" or "exciton_bse" in active:
+                    names.add(_STATIC_EXPORTS[target])
+    for target in sorted(requested.intersection(_STATIC_EXPORTS)):
+        if _STATIC_EXPORTS[target] not in names:
+            socket = "exciton_bse" if target == "exciton_binding" else "static_em"
+            raise ValueError(f"{target} requires a checkpoint with {socket} and the optical kernel enabled")
+    names.update(ch + "_spectrum" for ch in grids)
+    if "rpa" in grids:
+        names.add("rpa_interband_spectrum")
+    return sorted(names)
+
+
 def predict_structures(args):
     """Run the active physical sockets on one structure or archive entry."""
     with _isolated_torch_runtime():
@@ -355,26 +404,51 @@ def predict_structures(args):
             cutoff=float(model.cfg.r_max),
         )
         batch = _TGBatch.from_data_list([graph]).to(device)
+        surface = getattr(args, "model_mode", "auto")
+        if surface == "auto":
+            surface, reason = checkpoint_model_mode(model)
+        else:
+            reason = "explicit user selection"
+        runtime.update(model_mode=surface, mode_reason=reason)
+        requested = set(getattr(args, "observable", None) or ())
+        rank = int(PeriodicGeometry.from_batch(batch).n_periodic[0])
+        sheet = _prediction_sheet_targets(model, requested, rank, surface)
+        if surface == "ground_only":
+            controls = ("k_point", "q_point", "k_path", "q_grid", "epc_ad_mode", "n_occupied",
+                        "fermi_ev", "epc_lab_frame", "frohlich_metal_gate")
+            if (requested - {"energy", "forces"} - sheet or getattr(args, "archive_photon_grids", False)
+                    or any(getattr(args, name, None) is not None for name in controls)):
+                missing = sorted(requested - {"energy", "forces"} - sheet)
+                raise ValueError(f"Response observables {missing} require --model-mode full_coupled "
+                                 "and a checkpoint with the corresponding sockets enabled")
+            with torch.enable_grad():
+                out = model(batch, training=False, compute_forces=True, use_response_terms=False,
+                            compute_stress="stress_sheet" in sheet)
+            payload = {k: out[k].detach().cpu().numpy() for k in ("energy", "forces", *sorted(sheet))}
+            payload["energy"] = payload["energy"].reshape(-1)
+            metadata = dict(schema=_M2D_FORMAT, inference_runtime=runtime, sample_id=sample,
+                            checkpoint=str(Path(args.checkpoint).expanduser().resolve()),
+                            observables=sorted(payload), dimension=rank)
+            return {"output": _m2d_export(args.out, payload, metadata),
+                    "sample_id": sample, "observables": sorted(payload)}
         frame = _prediction_quantum_inputs(model, batch, args)
         grids=_predict_optical_grids(args,config,model,device)
+        names = _prediction_export_names(model, requested, grids, sheet)
         with torch.enable_grad():
-            out = model(batch, training=False, compute_forces=True,
+            out = model(batch, training=False, compute_forces=True, compute_stress="stress_sheet" in sheet,
                         use_response_terms=True, optics_grids=grids)
-        payload = {"energy": out["energy"].detach().cpu().numpy().reshape(-1),
-                   "forces": out["forces"].detach().cpu().numpy()}
-        for name in ("alpha_static", "static_polarizability_reduced", "ipa_spectrum","rpa_spectrum",
-                     "rpa_interband_spectrum", "bse_spectrum", "shg_spectrum",
-                     "optical_prior_egap", "optical_prior_metal", *_GAP_OUTPUT_FIELDS):
-            value = out.get(name)
-            if value is not None and (not name.endswith("_spectrum") or value.shape[1]):
-                payload[name] = value.detach().cpu().numpy()
+        payload = {name: out[name].detach().cpu().numpy() for name in names if name in out}
+        payload["energy"] = payload["energy"].reshape(-1)
         _prediction_quantum_export(out, frame, args, payload)
-        rank=int(PeriodicGeometry.from_batch(batch).n_periodic[0])
+        aliases = {**_STATIC_EXPORTS, **{ch: ch + "_spectrum" for ch in grids}}
+        missing = sorted(name for name in requested if aliases.get(name, name) not in payload)
+        if missing:
+            raise ValueError(f"Requested observables {missing} were not computed by this checkpoint")
         optics=_predict_optical_export(model,batch,grids,out,payload,rank)
         if getattr(args,"archive_photon_grids",False):
             axis={ch:w.detach().cpu().tolist() for ch,w in grids.items()}
         else:
-            axis=next(iter(grids.values())).detach().cpu().tolist()
+            axis=next(iter(grids.values())).detach().cpu().tolist() if grids else []
         metadata = {
             "schema": _M2D_FORMAT,
             "inference_runtime": runtime,
@@ -411,6 +485,8 @@ def _add_quantum_arguments(parser):
                         help="Head training, hybrid with exact inference, or exact inference only")
     parser.add_argument("--epc-ewald", type=float, help="Ewald parameter in 1/angstrom^2")
     parser.add_argument("--epc-wire-radius", type=float, help="Effective transverse radius in angstroms")
+    parser.add_argument("--epc-sheet-dipoles", action=argparse.BooleanOptionalAction, default=None,
+                        help="Include the mirror-odd dipole term of the open-boundary sheet interaction.")
     parser.add_argument("--epc-lab-frame", action=argparse.BooleanOptionalAction, default=None,
                         help="Include the translation connection for fixed electronic coordinates. "
                              "The input epc_lab_frame flag overrides this default.")
@@ -454,7 +530,7 @@ _CLI_DESKTOP_MODEL = (
     "field_scale", "chem_aug_mix_max", "chem_aug_noise_std", "chem_aug_prob", "d4_functional",
     "qeq_smearing", "qeq_ew3dc", "qeq_stability_floor", "qeq_molecular_hardness_min", "qeq_gaussian_molecular",
     "qeq_hardness_min", "qeq_pme_smearing", "qeq_pme_lr_wavelength", "film_zero_field",
-    "spin_cutoff", "coupling_iterations", "coupling_tol", "deq_alpha_max", "deq_damping", "deq_max_iter",
+    "spin_cutoff", "coupling_iterations", "coupling_tol", "deq_alpha_max", "deq_damping", "deq_permanent_interactions", "deq_max_iter",
     "deq_tol", "polarizability_unit", "enable_waloss", "waloss_dim", *_CLI_BACKBONE_SWITCHES,
 )
 _CLI_DESKTOP_TRAIN = ("w_waloss", "waloss_diagonal_weight", "waloss_off_diagonal_weight",
@@ -483,6 +559,8 @@ def _add_desktop_options(parser, *, legacy):
         default = (kinds[name].default if name in kinds else _train_config_default(name))
         options = ({"action": argparse.BooleanOptionalAction} if isinstance(default, bool)
                    else {"type": type(default) if default is not None else float})
+        if name in {"deq_max_iter", "deq_tol", "coupling_tol"}:
+            options["help"] = argparse.SUPPRESS
         if name == "polarizability_unit":
             options["choices"] = ("angstrom3", "atomic")
         group.add_argument("--" + name.replace("_","-"), default=None, **options)

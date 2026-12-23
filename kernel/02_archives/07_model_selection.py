@@ -70,9 +70,6 @@ def dynamic_architecture_search_space(
         "coupling_iterations": (
             "randint", 1, 2 if active_physics >= 4 else 4
         ),
-        "coupling_tol": (
-            "log_uniform", 1e-7, 1e-4 if active_physics >= 4 else 1e-3
-        ),
         "chem_aug_prob": ("choice", [0.0, 0.025, 0.05, 0.10, 0.20, 0.30]),
         "chem_aug_noise_std": ("choice", [0.0, 0.005, 0.01, 0.025, 0.05, 0.10]),
         "chem_aug_mix_max": ("choice", [0.0, 0.025, 0.05, 0.10, 0.20, 0.30]),
@@ -386,6 +383,7 @@ class AtomicDataDataset(Dataset):
             pbc=torch.tensor(np.asarray(fr.pbc, dtype=bool), dtype=torch.bool).view(1, 3),
         )
         data.num_nodes = int(len(fr.atomic_numbers))
+        _set_polarization_origins(data, fr.metadata, fr.pbc)
         _set_energy_label(data, fr.energy)
         data.forces = torch.tensor(fr.forces, dtype=torch.get_default_dtype())
         data.field = torch.tensor(fr.field, dtype=torch.get_default_dtype()).view(1, 3)

@@ -1016,6 +1016,7 @@ def _read_hdf5_configuration_at(
     end = int(plan.atom_ptr[structure_index + 1])
     structures = handle["structures"]
     props: Dict[str, Any] = {"group_id": plan.group_ids[structure_index]}
+    _read_polarization_origins(structures, structure_index, start, end, props)
     wavefunction_shape = plan.label_shapes.get("orbital_hamiltonian", ())
     if wavefunction_shape:
         props["wavefunction_dim"] = int(wavefunction_shape[0])
@@ -1047,6 +1048,7 @@ def _read_hdf5_configuration_at(
                                      getattr(plan, "component_axes", None))
     for name, values in plan.metadata_values.items():
         props[name] = values[structure_index]
+    _normalize_spin_derivative(props)
     return Configuration(
         atomic_numbers=np.asarray(
             structures["atomic_numbers"][start:end], dtype=int
@@ -1121,6 +1123,13 @@ def _read_hdf5_configurations_at(
         for index in unique
     ]
     weights: List[Dict[str, float]] = [{} for _index in unique]
+    if "has_polarization_origins" in structures:
+        selected = np.flatnonzero(structures["has_polarization_origins"][unique.tolist()])
+        origins = ragged_rows(structures["polarization_origins"], selected)
+        for j in selected:
+            properties[j]["polarization_origins"] = _validate_polarization_origins(
+                origins[j], int(ends[j] - starts[j]), pbc_values[j]
+            )
 
     if include_labels:
         labels = handle["labels"]
@@ -1164,6 +1173,8 @@ def _read_hdf5_configurations_at(
     for name, values in plan.metadata_values.items():
         for i, structure_index in enumerate(unique):
             properties[i][name] = values[int(structure_index)]
+    for props in properties:
+        _normalize_spin_derivative(props)
 
     configurations = [
         Configuration(

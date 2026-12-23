@@ -19,6 +19,8 @@ def _spin_bond_representatives(src, dst, shifts):
 class TimeReversalSpinHamiltonian(torch.nn.Module):
     """Geometry-parameterized J/D/DMI Hamiltonian, exactly even under S -> -S."""
 
+    _version = 2
+
     def __init__(self, hidden: int, rbf_dim: int, spin_cutoff: float, enable_dmi: bool,
                  smooth_pairs: bool = True, exchange_odd: bool = True, cutoff_c2: bool = True):
         super().__init__()
@@ -27,6 +29,8 @@ class TimeReversalSpinHamiltonian(torch.nn.Module):
         self.enable_dmi = bool(enable_dmi)
         self.smooth_pairs = smooth_pairs
         self.exchange_odd = exchange_odd
+        self.bond_dmi = (torch.nn.Parameter(torch.zeros(self.hidden))
+                         if self.enable_dmi and exchange_odd else None)
         self.cutoff = (PolynomialCutoff if cutoff_c2 else CosineCutoff)(self.spin_cutoff)
         self.rbf = GaussianRBF(rbf_dim, self.spin_cutoff)
         pair_dim = 2 * self.hidden + rbf_dim
@@ -53,6 +57,12 @@ class TimeReversalSpinHamiltonian(torch.nn.Module):
         torch.nn.init.zeros_(self.polar_b.weight)
         self.register_buffer("st_basis", _build_st_basis(torch.get_default_dtype()), persistent=False)
 
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, *args):
+        if (self.bond_dmi is not None and local_metadata.get("version", 1) < 2
+                and prefix + "polar_a.weight" in state_dict):
+            state_dict.setdefault(prefix + "bond_dmi", torch.zeros_like(self.bond_dmi))
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, *args)
+
     def forward(
         self,
         *,
@@ -64,6 +74,7 @@ class TimeReversalSpinHamiltonian(torch.nn.Module):
         spins: torch.Tensor,
         edge_pair_scalar: Optional[torch.Tensor] = None,
         edge_r: Optional[torch.Tensor] = None,
+        edge_vec: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
         src_all, dst_all = batch.edge_index[0], batch.edge_index[1]
         di_weights = self.di_gate(scalar_features)
@@ -71,10 +82,11 @@ class TimeReversalSpinHamiltonian(torch.nn.Module):
         di = torch.einsum("nk,kcd->ncd", di_l2, self.st_basis)
         di,magnetic_moments = _spin_site(di,self.moment_head(scalar_features).squeeze(-1),spins,torch)
         shifts = getattr(batch, "shifts", None)
-        if edge_r is None:
+        if edge_vec is None:
             edge_vec = batch.positions[dst_all] - batch.positions[src_all]
             if shifts is not None:
                 edge_vec = edge_vec + shifts
+        if edge_r is None:
             edge_r = torch.linalg.norm(edge_vec, dim=-1)
         pair_mask = _spin_bond_representatives(src_all, dst_all, shifts) & (edge_r <= self.spin_cutoff)
         src, dst = src_all[pair_mask], dst_all[pair_mask]
@@ -114,9 +126,13 @@ class TimeReversalSpinHamiltonian(torch.nn.Module):
         reverse = None
         if getattr(self,"exchange_odd",False):
             reverse = torch.cross(self.polar_a(p_dst).transpose(1,2),self.polar_b(p_src).transpose(1,2),dim=-1)
+        bond = None
+        if getattr(self, "bond_dmi", None) is not None:
+            direction = edge_vec[pair_mask] / r[:, None]
+            bond = _bond_dmi(polar_features[src], polar_features[dst], direction, self.bond_dmi, torch)
         envelope = self.cutoff(r) if getattr(self,"smooth_pairs",False) else None
         pair_energy,jij,dmi = _spin_exchange(jij,gate,pair_cross,reverse,axial_features[src],axial_features[dst],
-                                             spins[src],spins[dst],self.hidden,self.enable_dmi,envelope,torch)
+                                             spins[src],spins[dst],self.hidden,self.enable_dmi,envelope,torch,bond)
         atom_energy = torch.einsum("ni,nij,nj->n", spins, di, spins)
         pair_graph = batch.batch[src]
         n_graphs = _batch_num_graphs(batch)
@@ -211,6 +227,32 @@ class WavefunctionHamiltonianHead(torch.nn.Module):
         packed = self.readout(pooled)
         basis = self.symmetric_basis.to(dtype=packed.dtype, device=packed.device)
         return torch.einsum("bp,pij->bij", packed, basis)
+
+
+def _restore_whole_interactions(model):
+    """Recover physics switches before reconstructing any missing sockets."""
+    # A dataclass inherits defaults for attributes missing from a pickle.
+    # Read the instance first, before replace() can materialize those defaults.
+    fields = vars(model.cfg)
+    qeq = getattr(model, "qeq", None)
+    response = getattr(model, "polarization_solver", None)
+    spin = getattr(model, "spin_layer", None)
+    fields.setdefault("epc_sheet_dipoles", False)
+    fields.setdefault("deq_permanent_interactions", getattr(response, "permanent_interactions", False))
+    if response is not None:
+        response.permanent_interactions = fields["deq_permanent_interactions"]
+    hardness = float(model.cfg.qeq_hardness_min)
+    fields.setdefault("qeq_molecular_hardness_min", hardness + getattr(qeq, "molecular_hardness_boost", 0.))
+    if qeq is not None and not hasattr(qeq, "molecular_hardness_boost"):
+        qeq.molecular_hardness_boost = max(0., float(model.cfg.qeq_molecular_hardness_min) - hardness)
+    fields.setdefault("dmi_exchange_odd", getattr(spin, "exchange_odd", False))
+    if spin is not None and not hasattr(spin, "bond_dmi"):
+        if spin.enable_dmi and fields["dmi_exchange_odd"]:
+            like = spin.polar_a.weight
+            spin.bond_dmi = torch.nn.Parameter(like.new_zeros(spin.hidden), requires_grad=like.requires_grad)
+        else:
+            spin.bond_dmi = None
+    model._restore_electrostatic_convention(fields.get("physics_revision", 1))
 
 
 def _restore_whole_response_extensions(model):

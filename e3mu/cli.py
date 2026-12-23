@@ -106,6 +106,35 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _check_destinations(args: argparse.Namespace) -> None:
+    """Keep the JSON report and exported models separate from the input files."""
+    sources = [getattr(args, key, None) for key in ("task", "checkpoint", "structure", "dataset")]
+    outputs = [getattr(args, "output_structure", None), getattr(args, "output", None)]
+    if args.command == "run-task":
+        task = json.loads(Path(args.task).expanduser().read_text(encoding="utf-8"))
+        sources.extend(task.get(key) for key in ("checkpoint", "structure", "dataset"))
+        action = str(task.get("action", "")).strip().lower().replace("-", "_")
+        options = task.get("options", {})
+        if action in {"export_sevennet", "sevennet_export"}:
+            checkpoint = Path(task["checkpoint"]).expanduser().resolve()
+            outputs.append(options.get("output") or checkpoint.with_name(checkpoint.stem + "_compat_sevennet.pt"))
+        elif action == "relax":
+            outputs.append(options.get("output_structure"))
+        elif action == "evaluate":
+            outputs.append(options.get("output_json"))
+    if args.command == "export-sevennet":
+        checkpoint = Path(args.checkpoint).expanduser().resolve()
+        outputs.append(args.model_output or checkpoint.with_name(checkpoint.stem + "_compat_sevennet.pt"))
+    used = [Path(p).expanduser().resolve() for p in sources if p]
+    for path in outputs:
+        if path:
+            destination = Path(path).expanduser().resolve()
+            if any(destination == p or (destination.exists() and p.exists() and destination.samefile(p))
+                   for p in used):
+                raise ValueError(f"Use distinct paths for inputs and outputs ({destination})")
+            used.append(destination)
+
+
 def _result(args: argparse.Namespace) -> Dict[str, Any]:
     if args.command == "inspect":
         return inspect_checkpoint(
@@ -185,6 +214,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     try:
+        _check_destinations(args)
         result = _result(args)
         output = getattr(args, "output", None)
         if output and args.command not in ("evaluate", "phonon"):

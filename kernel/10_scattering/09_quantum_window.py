@@ -63,14 +63,9 @@ class QuantumWindowEngine:
                 # fixed-state response fit needs just the on-site descriptors.
                 self._epc_env = _epc_species_features(request.pop("coefficients")[0], xp)
                 self.positions = _barray(_mlx_numpy_of(b.positions), self.h, xp)
-                born = self.epc.born_input
-                if born is not None:
-                    born = _barray(born, self.h, xp)
-                elif self.pbc.any():
-                    born = self.out["bec"]
-                else:
-                    born = _barray(np.zeros((self.n,3,3)), self.h, xp)
-                self.born = _epc_neutral_born(born, xp)
+                derivative = (self.out["bec"] if self.pbc.any() and self.epc.born_input is None
+                              else _barray(np.zeros((self.n, 3, 3)), self.h, xp))
+                self.born = _epc_physical_born(self.epc, derivative, xp)
                 self.alpha = (self.out["static_polarizability_reduced"][0] if self.epc.screening is None
                               else _barray(self.epc.screening, self.h, xp))
                 self.metal = (self.out["zero_gap_prob"][0] if self.epc.metal is None

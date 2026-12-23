@@ -172,7 +172,7 @@ class _MLXTrainingCall:
         for job, raw_job in frozen.items():
             names = [n for n in _MLXEvaluation.job_outputs(raw_job) if n in cotangent]
             if (evaluation.spec.ionic_closure=="exact_delta" and "ionic_layout" in X.extras
-                    and any(k.startswith(("~ionic_", "~bec", "~local_charge_bec_")) or k=="_out" for k in raw_job)):
+                    and any(k.startswith(("~ionic_", "~bec")) or k=="_out" for k in raw_job)):
                 names.extend(k for k in ("ionic_physical_reduced","ionic_polarizability_reduced",
                                        "relaxed_polarizability_reduced") if k in cotangent and k not in names)
             if (evaluation.spec.static_em_closure_mode != "legacy" and evaluation.spec.optical_sockets

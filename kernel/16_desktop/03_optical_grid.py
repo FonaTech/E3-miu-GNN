@@ -657,10 +657,15 @@ def _desktop_modes(manifest, fields):
 
 def _desktop_coverage(manifest):
     ranks = " / ".join(f"{d}D" for d in manifest.domains)
-    text = (f"{manifest.structure_count:,} structures   ·   {ranks}   ·   {len(manifest.elements)} elements"
-            f"   ·   {len(manifest.supervised_labels)} training targets")
+    def quantity(n, word):
+        return f"{n:,} {word}" + ("s" if n != 1 else "")
+    text = "   ·   ".join((quantity(manifest.structure_count, "structure"), ranks,
+                           quantity(len(manifest.elements), "element"),
+                           quantity(len(manifest.supervised_labels), "training target")))
     if manifest.zero_vacuum_sheet_count:
-        text += f"\n{manifest.zero_vacuum_sheet_count:,} sheets need vacuum padding to enable PME."
+        count = manifest.zero_vacuum_sheet_count
+        verb = "needs" if count == 1 else "need"
+        text += f"\n{quantity(count, 'sheet')} {verb} vacuum padding for Ewald summation."
     if manifest.wavefunction_dim:
         text += f"   ·   Orbital dimension {manifest.wavefunction_dim}."
     return text

@@ -194,7 +194,7 @@ class SocketRouter:
 
     @staticmethod
     def pme_notice(manifest: Optional[DatasetManifest], auto_pad: bool) -> str:
-        """The downgrade message when PME must default to off, else ''."""
+        """The downgrade message when Ewald must default to off, else ''."""
         count = int(getattr(manifest, "zero_vacuum_sheet_count", 0) or 0)
         if count and not auto_pad:
             return ZERO_VACUUM_PME_NOTICE.format(count=count)
@@ -212,8 +212,6 @@ class SocketRouter:
         pme = bool(getattr(cfg.model, "enable_pme", False))
         if pme and count and not bool(cfg.auto_pad_2d_vacuum):
             errors.append(ZERO_VACUUM_PME_BLOCK.format(count=count))
-        if pme and not HAS_TORCHPME:
-            errors.append("enable_pme=True requires torch-pme, which is not installed.")
         if bool(cfg.auto_pad_2d_vacuum):
             thickness = float(cfg.vacuum_padding_angstrom)
             if not (math.isfinite(thickness) and thickness > 0.0):

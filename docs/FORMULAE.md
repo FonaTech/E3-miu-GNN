@@ -1,62 +1,78 @@
 # Equations and implementation
 
-**Yufeng Zhan and Guohua Hu**
-
-A derivative carries the conventions of the energy, geometry and field that define it. The same cell dipole gives a molecular polarizability in a finite system and a dielectric increment after volume normalization in a crystal. A change of basis likewise changes the matrix derivative in an electron–phonon amplitude. Each entry below identifies the quantity held fixed, its mathematical definition and the corresponding calculation.
-
-[Physical interpretation](PHYSICS.md) · [Architecture](ARCHITECTURE.md) · [Source map](SOURCE_MAP.md) · [Calculation records](REPRODUCIBILITY.md)
+Energies in electron volts refer to one finite structure or one periodic cell, with positions in ångströms and charges in units of the elementary charge. The electronic reference equations define the observables used for supervision. The index pairs each model equation with its physical derivation and the routine that evaluates it.
 
 ## Equation index
 
-The first entries define the electronic reference problem. Equations 5–19a follow the atomic graph through electric, magnetic and mechanical response to the loss. Equations 20–32b extend these relations to reduced dimensions, optical spectra, electronic bands and lattice motion.
+**Table 1. Equation index and source locations.** Each row links the equation below to the derivation and to the routines that use it.
 
-| Entry | Physical quantity | Derivation or source |
+| Equation | Derivation | Implementation |
 | --- | --- | --- |
-| [1–3](#1-electronic-structure-foundation) | Electronic structure, gap and local interactions | [Reference methods](SCIENTIFIC_BACKGROUND.md#from-electronic-structure-to-an-atomistic-energy-model) |
-| [4](#4-hessian-and-dynamical-matrix) | Hessian and mode frequencies | [Force constants](../kernel/09_hamiltonian/05_force_constants.py#L148) |
-| [5](#5-equivariant-message-passing) | Symmetry, messages and directed edges | [`FastEquivariantBlockO3`](../kernel/03_backbone/05_interaction.py#L3) · [`EquivariantEdgeReadout`](../kernel/04_geometry/02_state.py#L70) |
-| [6–8](#6-bornoppenheimer-field-perturbation) | Electric perturbation and field energy | [`_permanent_field_energy`](../kernel/04_geometry/03_registry.py#L201) · [`_induced_energy`](../kernel/04_geometry/03_registry.py#L208) |
-| [9](#9-effective-field-energy-and-response-heads) | Local polarizability and positive optical residues | [`StaticEMSocket._gram`](../kernel/04_geometry/05_energy_sockets.py#L270) · [`UniversalRank2Residue`](../kernel/05_response/01_electronic_prior.py#L451) |
-| [10–11](#10-force-under-an-electric-field) | Force in a field and Born effective charge | [Geometry derivatives](../kernel/11_energy/02_derivatives.py#L661) · [Charge flow](../kernel/11_energy/02_derivatives.py#L517) |
-| [12](#12-long-range-field-and-equilibrium-response) | Ewald sum and induced dipoles | [`SelfConsistentPolarization`](../kernel/11_energy/04_polarization.py#L3) · [Image kernels](../kernel/11_energy/03_electrostatics.py) |
-| [13](#13-response-loss) | Response loss | [Loss functions](../kernel/13_training/02_losses.py) |
-| [14](#14-short-range-bonding-and-interacting-fields) | Total energy and dispersion | [`PESCoreSocket`](../kernel/04_geometry/05_energy_sockets.py#L3) · [`_hamiltonian_energy`](../kernel/04_geometry/03_registry.py#L196) · [`D4DispersionSocket`](../kernel/04_geometry/05_energy_sockets.py#L129) · [`_periodic_d4_energy`](../kernel/11_energy/06_dispersion.py#L99) |
-| [14a–c](#14a-conservative-force-and-cell-stress) | Stress, piezoelectricity and magnetoelastic response | [`PeriodicGeometry.project_stress`](../kernel/04_geometry/01_geometry.py#L157) · [`MixedGranularityE3GNN.forward`](../kernel/11_energy/10_coupled_model.py#L516) |
-| [15](#15-charge-equilibrium) | Charge equilibration and neutral basis | [`DifferentiableQEq`](../kernel/11_energy/03_electrostatics.py#L383) · [`_gaussian_open_green`](../kernel/11_energy/03_electrostatics.py#L285) · [`_wire_ewald`](../kernel/11_energy/03_electrostatics.py#L72) · [`DifferentiableQEq._neutral_helmert_basis`](../kernel/11_energy/03_electrostatics.py#L411) |
-| [16a–b](#16a-spin-pair-readout) | Exchange, magnetic anisotropy and spin–orbit coupling | [`SpinHamiltonianSocket`](../kernel/05_response/06_response_sockets.py#L135) |
-| [17–18](#17-conditioned-message-update) | Coupling through invariant feature modulation | [`UniversalL1Potential`](../kernel/11_energy/01_potential.py#L186) · [`MixedGranularityE3GNN.forward`](../kernel/11_energy/10_coupled_model.py#L516) |
-| [19–19a](#19-masked-objective-and-validation-score) | Observation masks, training loss and checkpoint selection | [`_train_dual_layer_impl`](../kernel/15_execution/03_training_loop.py#L3) · [`_validation_score_terms`](../kernel/13_training/01_configuration.py#L558) · [`WavefunctionHamiltonianHead`](../kernel/11_energy/07_magnetism.py#L136) |
-| [20](#20-periodic-measure-and-reduced-polarizability) | Periodic measure and polarizability | [`PeriodicGeometry.measure`](../kernel/04_geometry/01_geometry.py#L146) · [`UniversalOpticalKernel.project`](../kernel/05_response/04_optical_kernel.py#L300) |
-| [21](#21-charge-per-atom) | Charge per atom and cell replication | [`UniversalL1Potential`](../kernel/11_energy/01_potential.py#L186) |
-| [22](#22-elemental-references-across-data-sources) | Reference energies for multiple data sources | [`_solve_reference_offset_table`](../kernel/02_archives/01_energy_references.py#L77) · [`UniversalL1Potential.reference_energy_delta`](../kernel/11_energy/01_potential.py#L246) |
-| [22a](#22a-training-set-classification-threshold) | Training-only calibration | [Metal threshold](../kernel/13_training/07_elastic_losses.py#L606-L641) |
-| [23](#23-sheet-stiffness-and-internal-relaxation) | Mandel stiffness and internal relaxation | [`ElasticTensorKernel`](../kernel/04_geometry/04_elasticity.py#L135) · [`_stiffness_label_is_stable`](../kernel/13_training/06_elastic_systems.py#L500) · [`_relaxed_stiffness`](../kernel/13_training/05_force_weights.py#L272) |
-| [24](#24-interband-onset-and-linewidth) | Interband onset and spectral broadening | [`_retarded_threshold`](../kernel/05_response/03_causal_response.py#L3) · [`_causal_interband_kernel`](../kernel/05_response/03_causal_response.py#L27) |
-| [25](#25-spectral-weight-and-the-electron-count) | All-electron bound on oscillator strength | [`_electron_capacity`](../kernel/05_response/02_residues.py#L437) · [`_oscillator_factor`](../kernel/05_response/02_residues.py#L415) |
-| [26](#26-screening-by-the-local-electric-field) | Local-field screening | [`_ipa_material_field`](../kernel/05_response/03_causal_response.py#L819) · [`_ipa_modal_vertices`](../kernel/05_response/03_causal_response.py#L843) · [`_ipa_material_screen`](../kernel/05_response/03_causal_response.py#L866) |
-| [27](#27-absorption-below-the-interband-edge) | Excess absorption below the onset | [`_subgap_interband_absorption_loss`](../kernel/13_training/08_optical_losses.py#L112) |
-| [28](#28-excitonic-oscillator-strength) | Excitonic response and resonant reference frames | [`ExcitonBSESocket`](../kernel/05_response/06_response_sockets.py#L74) · [`_bse_residues`](../kernel/05_response/03_causal_response.py#L624) · [`_bse_resonant_grid`](../kernel/05_response/03_causal_response.py#L206) |
-| [29a–c](#29ac-second-harmonic-generation) | Second-harmonic response and tensor symmetry | [`UniversalRank3Residue`](../kernel/05_response/02_residues.py#L76) · [`_shg_bond_response`](../kernel/05_response/02_residues.py#L37) · [`_shg_frequency_products`](../kernel/05_response/03_causal_response.py#L424) · [`_shg_sector_basis`](../kernel/05_response/05_objectives.py#L523) |
-| [30](#30-electronic-and-lattice-contributions-at-zero-frequency) | Static electronic and ionic response | [`_close_static`](../kernel/06_orbitals/01_angular_couplings.py#L215) · [`IonicPolarizabilityHead`](../kernel/05_response/02_residues.py#L263) |
-| [31a–c](#31ac-bands-and-optical-matrix-elements) | Bloch states, interband transitions and optical spectra | [`BandHamiltonianSocket`](../kernel/09_hamiltonian/03_band_socket.py#L3) · [`BandOpticalBaselineSolver`](../kernel/08_screening/06_baseline.py#L3) · [`CollectiveOpticalResidues`](../kernel/07_transitions/03_collective_residues.py#L4) |
-| [32a–b](#32ab-lattice-dynamics-and-polar-scattering) | Phonons and electron–phonon scattering | [`ExactADSupercellEngine`](../kernel/09_hamiltonian/06_differentiation.py#L3) · [`CoupledForceConstants`](../kernel/09_hamiltonian/05_force_constants.py#L148) · [`ElectronPhononSocket`](../kernel/05_response/06_response_sockets.py#L184) |
+| [1. Electronic-structure foundation](#1-electronic-structure-foundation) | [Density and orbital energies](SCIENTIFIC_BACKGROUND.md#density-and-orbital-energies) | Reference theory |
+| [2. Fundamental, orbital and optical gaps](#2-fundamental-orbital-and-optical-gaps) | [Energy differences and optical thresholds](SCIENTIFIC_BACKGROUND.md#distinct-meanings-of-the-gap) | [`_electronic_references`](../kernel/05_response/01_electronic_prior.py#L199) |
+| [3. Localized orbitals and DFT+U](#3-localized-orbitals-and-dftu) | [Occupation matrices and projectors](SCIENTIFIC_BACKGROUND.md#localized-electrons-and-the-source-of-a-label) | Reference theory |
+| [4. Hessian and dynamical matrix](#4-hessian-and-dynamical-matrix) | [Lattice vibrations](QUANTUM_BAND_AND_EPC.md#lattice-vibrations-and-electrical-boundary-conditions) | [`CoupledForceConstants`](../kernel/09_hamiltonian/05_force_constants.py#L148) · [`ExactADSupercellEngine.dynamical_matvec`](../kernel/09_hamiltonian/06_differentiation.py#L327-L352) |
+| [5. Equivariant message passing](#5-equivariant-message-passing) | [Tensor channels](ARCHITECTURE.md#tensor-channels-and-inversion-parity) | [`FastEquivariantBlockO3.forward`](../kernel/03_backbone/05_interaction.py#L64-L80) · [`EquivariantEdgeReadout.forward`](../kernel/04_geometry/02_state.py#L128) |
+| [6. Born–Oppenheimer field perturbation](#6-bornoppenheimer-field-perturbation) | [Electronic ground states](SCIENTIFIC_BACKGROUND.md#electronic-ground-states-and-atomic-forces) | [`_permanent_field_energy`](../kernel/04_geometry/03_registry.py#L201-L205) |
+| [7. Second-order expansion](#7-second-order-expansion) | [Field expansion](PHYSICS.md#electric-perturbation-response) | [`_induced_energy`](../kernel/04_geometry/03_registry.py#L208-L213) |
+| [8. Perturbation terms](#8-perturbation-terms) | [Permanent and induced moments](PHYSICS.md#permanent-and-induced-dipoles) | Reference theory |
+| [9. Effective field energy and response heads](#9-effective-field-energy-and-response-heads) | [Local and spectral tensors](PHYSICS.md#two-tensor-constructions) | [`StaticEMSocket._gram`](../kernel/04_geometry/05_energy_sockets.py#L270-L274) · [`UniversalRank2Residue`](../kernel/05_response/01_electronic_prior.py#L451) |
+| [10. Force under an electric field](#10-force-under-an-electric-field) | [Mechanical and field derivatives](PHYSICS.md#energy-and-its-derivatives) | [`_conservative_geometry_derivatives`](../kernel/11_energy/02_derivatives.py#L631) |
+| [11. Born effective charge](#11-born-effective-charge) | [Polarization branches](PHYSICS.md#electric-work-in-a-periodic-cell) | [`_charge_coordinates`](../kernel/11_energy/02_derivatives.py#L275-L299) · [`_epc_physical_born`](../kernel/10_scattering/01_polar_response.py#L243-L259) |
+| [12. Long-range field and equilibrium response](#12-long-range-field-and-equilibrium-response) | [Bulk and reduced-dimensional image sums](PHYSICS.md#electrostatic-boundaries-and-periodicity) | [`_point_ewald_plan`](../kernel/11_energy/03_electrostatics.py#L228-L247) · [`_point_ewald_matrix`](../kernel/11_energy/03_electrostatics.py#L250) · [`_gaussian_qeq_gram`](../kernel/11_energy/03_electrostatics.py#L294-L315) · [`_gaussian_open_green`](../kernel/11_energy/03_electrostatics.py#L420) · [`_wire_ewald`](../kernel/11_energy/03_electrostatics.py#L139) |
+| [12. Long-range field and equilibrium response](#12-long-range-field-and-equilibrium-response) | [Induction at equilibrium](PHYSICS.md#symmetric-exact-equilibrium) | [`_thole_response`](../kernel/04_geometry/04_elasticity.py#L117-L125) · [`_scp_atomic_factor`](../kernel/11_energy/03_electrostatics.py#L777-L803) · [`SelfConsistentPolarization.forward`](../kernel/11_energy/04_polarization.py#L80) |
+| [13. Response loss](#13-response-loss) | [Masked supervision](TRAINING_AND_VALIDATION.md#mask-aware-objective) | [`_configured_force_loss`](../kernel/02_archives/08_reductions.py#L455-L473) · [`_born_tensor_loss`](../kernel/13_training/02_losses.py#L749-L775) · [`_additional_physics_loss`](../kernel/13_training/02_losses.py#L778) |
+| [14. Short-range bonding and interacting fields](#14-short-range-bonding-and-interacting-fields) | [Charge and dispersion](PHYSICS.md#dft-d4-dispersion) | [`_hamiltonian_energy`](../kernel/04_geometry/03_registry.py#L196-L198) · [`UniversalL1Potential.read_energy`](../kernel/11_energy/01_potential.py#L263-L284) · [`_periodic_d4_energy`](../kernel/11_energy/06_dispersion.py#L99) · [`D4DispersionLayer.forward`](../kernel/11_energy/06_dispersion.py#L211) |
+| [14a. Conservative force and cell stress](#14a-conservative-force-and-cell-stress) | [Strain and normalization](PHYSICS.md#mechanical-normalization) | [`_prepare_differentiable_geometry`](../kernel/11_energy/02_derivatives.py#L381) · [`PeriodicGeometry.project_stress`](../kernel/04_geometry/01_geometry.py#L157-L159) · [`_stress_from_energy_component`](../kernel/11_energy/02_derivatives.py#L553-L570) |
+| [14b. Clamped-ion electromechanical response](#14b-clamped-ion-electromechanical-response) | [Clamped-ion piezoelectricity](PHYSICS.md#born-effective-charge-and-clamped-ion-piezoelectricity) | [`_piezoelectric_from_dipole`](../kernel/11_energy/02_derivatives.py#L573) |
+| [14c. Magnetoelastic response](#14c-magnetoelastic-response) | [Paired spin states](PHYSICS.md#magnetoelastic-stress) | [`MixedGranularityE3GNN._forward_coupled_torch`](../kernel/11_energy/10_coupled_model.py#L643) |
+| [15. Charge equilibrium](#15-charge-equilibrium) | [Constrained equilibrium](PHYSICS.md#exact-constrained-solve) | [`DifferentiableQEq._neutral_helmert_basis`](../kernel/11_energy/03_electrostatics.py#L551-L566) · [`DifferentiableQEq.forward`](../kernel/11_energy/03_electrostatics.py#L670) |
+| [15. Charge equilibrium](#15-charge-equilibrium) | [Curvature and the smooth shift](PHYSICS.md#curvature-and-numerical-stability) | [`_smooth_stability_shift`](../kernel/11_energy/03_electrostatics.py#L41) · [`_gaussian_stability_shift`](../kernel/11_energy/03_electrostatics.py#L16-L38) · [`_stability_loading`](../kernel/11_energy/03_electrostatics.py#L6-L13) |
+| [16a. Spin-pair readout](#16a-spin-pair-readout) | [Antisymmetric exchange](PHYSICS.md#dzyaloshinskiimoriya-interaction) | [`_bond_dmi`](../kernel/04_geometry/04_elasticity.py#L60-L63) · [`_spin_exchange`](../kernel/04_geometry/04_elasticity.py#L66-L79) |
+| [16b. Spin Hamiltonian and effective field](#16b-spin-hamiltonian-and-effective-field) | [Virtual work](PHYSICS.md#virtual-work-and-torque-balance) | [`_spin_site`](../kernel/04_geometry/04_elasticity.py#L49-L57) · [`TimeReversalSpinHamiltonian.forward`](../kernel/11_energy/07_magnetism.py#L66) |
+| [17. Conditioned message update](#17-conditioned-message-update) | [Finite feedback](PHYSICS.md#finite-feedback-and-response) | [`MixedGranularityE3GNN._spin_condition`](../kernel/11_energy/10_coupled_model.py#L431-L440) · [`FastEquivariantBlockO3.update_sites`](../kernel/03_backbone/05_interaction.py#L217) |
+| [18. Feature-wise linear modulation](#18-feature-wise-linear-modulation) | [Conditioned tensor features](PHYSICS.md#scalar-conditioning-of-directional-features) | [`FastEquivariantCoreO3.forward`](../kernel/03_backbone/06_propagation.py#L123) |
+| [19. Masked objective and validation score](#19-masked-objective-and-validation-score) | [Checkpoint selection](TRAINING_AND_VALIDATION.md#how-the-trainer-selects-a-checkpoint) | [`_mechanical_norm_loss`](../kernel/02_archives/08_reductions.py#L424-L452) · [`_validation_score_terms`](../kernel/13_training/01_configuration.py#L558-L585) |
+| [19a. Wavefunction alignment loss](#19a-wavefunction-alignment-loss) | [Orbital frame convention](PHYSICS.md#wavefunction-alignment-and-electronic-hamiltonian) | [`wavefunction_alignment_loss`](../kernel/02_archives/08_reductions.py#L114) |
+| [20. Periodic measure and reduced polarizability](#20-periodic-measure-and-reduced-polarizability) | [Dimensional reduction](OPTICAL_RESPONSE.md#dimensional-reduction) | [`PeriodicGeometry.measure`](../kernel/04_geometry/01_geometry.py#L146-L155) · [`UniversalOpticalKernel.project`](../kernel/05_response/04_optical_kernel.py#L300-L315) |
+| [21. Charge per atom](#21-charge-per-atom) | [Charge and replication](MULTISOURCE_AND_CALIBRATION.md#charge-and-cell-replication) | [`UniversalL1Potential.read_energy`](../kernel/11_energy/01_potential.py#L263-L284) |
+| [22. Elemental references across data sources](#22-elemental-references-across-data-sources) | [Shared and source-specific energies](MULTISOURCE_AND_CALIBRATION.md#common-shifts-and-source-specific-corrections) | [`_solve_reference_offset_table`](../kernel/02_archives/01_energy_references.py#L77) · [`UniversalL1Potential.reference_energy_delta`](../kernel/11_energy/01_potential.py#L246-L261) |
+| [22a. Training-set classification threshold](#22a-training-set-classification-threshold) | [Calibration and scoring](MULTISOURCE_AND_CALIBRATION.md#training-scores-and-the-decision-rule) | [`_gap_validation_report`](../kernel/13_training/07_elastic_losses.py#L607) |
+| [23. Sheet stiffness and internal relaxation](#23-sheet-stiffness-and-internal-relaxation) | [Elastic response](PHYSICS.md#elastic-symmetry-and-internal-stability) | [`ElasticTensorKernel`](../kernel/04_geometry/04_elasticity.py#L159) · [`_stiffness_label_is_stable`](../kernel/13_training/06_elastic_systems.py#L505-L527) · [`_relaxed_stiffness`](../kernel/13_training/05_force_weights.py#L284-L296) |
+| [24. Interband onset and linewidth](#24-interband-onset-and-linewidth) | [Retarded continuum](OPTICAL_RESPONSE.md#retarded-continuum) | [`_retarded_threshold`](../kernel/05_response/03_causal_response.py#L3-L26) · [`_interband_coefficients`](../kernel/05_response/02_residues.py#L390-L413) · [`_causal_interband_kernel`](../kernel/05_response/03_causal_response.py#L29-L55) · [`_retarded_drude`](../kernel/05_response/03_causal_response.py#L668-L684) |
+| [25. Spectral weight and the electron count](#25-spectral-weight-and-the-electron-count) | [Spectral moments](OPTICAL_RESPONSE.md#spectral-weight-and-the-observed-tail) | [`_electron_capacity`](../kernel/05_response/02_residues.py#L461-L467) · [`_oscillator_factor`](../kernel/05_response/02_residues.py#L422) |
+| [26. Screening by the local electric field](#26-screening-by-the-local-electric-field) | [Elimination of the induced field](OPTICAL_RESPONSE.md#transition-dependent-charge-vertices) | [`_ipa_material_field`](../kernel/05_response/03_causal_response.py#L887-L908) · [`_ipa_modal_vertices`](../kernel/05_response/03_causal_response.py#L911-L923) · [`_ipa_material_screen`](../kernel/05_response/03_causal_response.py#L934-L954) |
+| [27. Absorption below the interband edge](#27-absorption-below-the-interband-edge) | [Finite resolution](OPTICAL_RESPONSE.md#subgap-absorption-with-finite-resolution) | [`_subgap_interband_absorption_loss`](../kernel/13_training/08_optical_losses.py#L112) |
+| [28. Excitonic oscillator strength](#28-excitonic-oscillator-strength) | [Bound and unbound transitions](OPTICAL_RESPONSE.md#a-bound-line-and-an-unbound-continuum) | [`_exciton_channel`](../kernel/05_response/03_causal_response.py#L259) · [`_bse_residues`](../kernel/05_response/03_causal_response.py#L692-L699) · [`_bse_resonant_grid`](../kernel/05_response/03_causal_response.py#L208-L222) |
+| [29a–c. Second-harmonic generation](#29ac-second-harmonic-generation) | [Resonances and tensor projections](OPTICAL_RESPONSE.md#two-resonances-and-the-static-limit) | [`_shg_frequency_products`](../kernel/05_response/03_causal_response.py#L481) · [`_shg_bond_response`](../kernel/05_response/02_residues.py#L37) · [`_shg_sector_basis`](../kernel/05_response/05_objectives.py#L523-L542) |
+| [30. Electronic and lattice contributions at zero frequency](#30-electronic-and-lattice-contributions-at-zero-frequency) | [Ionic response](OPTICAL_RESPONSE.md#motion-of-the-ions) | [`_close_static`](../kernel/06_orbitals/01_angular_couplings.py#L231) · [`_ionic_inverse_weights`](../kernel/09_hamiltonian/04_supercells.py#L356-L377) · [`IonicPolarizabilityHead`](../kernel/05_response/02_residues.py#L263) |
+| [31a–c. Bands and optical matrix elements](#31ac-bands-and-optical-matrix-elements) | [Bloch velocities and transitions](QUANTUM_BAND_AND_EPC.md#position-metric-and-velocity) | [`BandHamiltonianSocket`](../kernel/09_hamiltonian/03_band_socket.py#L3) · [`_inline_velocity`](../kernel/07_transitions/01_band_edges.py#L96-L114) · [`BandOpticalBaselineSolver`](../kernel/08_screening/06_baseline.py#L3) · [`CollectiveOpticalResidues`](../kernel/07_transitions/03_collective_residues.py#L4) |
+| [32a–b. Lattice dynamics and polar scattering](#32ab-lattice-dynamics-and-polar-scattering) | [Moving orbital bases](QUANTUM_BAND_AND_EPC.md#displacement-derivative-in-a-nonorthogonal-basis) | [`ExactADSupercellEngine.compute_bloch_gS_jvp`](../kernel/09_hamiltonian/06_differentiation.py#L271-L285) · [`_epc_short_blocks`](../kernel/10_scattering/03_short_range.py#L576) · [`_epc_amplitudes`](../kernel/10_scattering/01_polar_response.py#L635-L640) |
+| [32a–b. Lattice dynamics and polar scattering](#32ab-lattice-dynamics-and-polar-scattering) | [Normal and longitudinal fields](QUANTUM_BAND_AND_EPC.md#normal-dipoles-in-a-sheet) | [`_epc_coulomb`](../kernel/10_scattering/01_polar_response.py#L328) · [`_epc_odd_sheet`](../kernel/10_scattering/01_polar_response.py#L461-L489) · [`_epc_carrier_fit`](../kernel/10_scattering/01_polar_response.py#L364) · [`_epc_nonanalytic`](../kernel/10_scattering/01_polar_response.py#L574-L578) · [`_epc_long_range`](../kernel/10_scattering/01_polar_response.py#L581) |
 
-**Notation.** The energy $`U`$ of a structure depends on the positions $`\mathbf r_i`$, Cartesian spins $`\mathbf S_i`$, total charge $`Q`$ and applied field $`\boldsymbol{\mathcal E}`$. We express energy in eV, charge in elementary-charge units and field in V/Å. The factor $`c_\alpha`$ converts a polarizability volume to energy per squared field. The energy derivatives use unit field scale and the conversions in the [unit table](PHYSICS.md#units-and-conventions).
+**Table 2. Symbols and units.** A superscript $`(f)`$ denotes a derivative taken in the input field coordinates.
+
+| Symbol | Definition | Unit or convention |
+| --- | --- | --- |
+| $`U,\mathbf r_i,\mathbf F_i`$ | Total energy, position, and force on atom $`i`$ | eV, Å, eV/Å |
+| $`A,\mathbf L_{ij}`$ | Lattice matrix and image shift | Lattice vectors are rows, positions are columns |
+| $`Q,q_i,\mathbf S_i`$ | Total charge, site charge, and Cartesian spin | Elementary charges and dimensionless spin coordinates |
+| $`\boldsymbol{\mathcal E}=s\mathbf f`$ | Physical electric field, `field_scale`, and input field | V/Å for the physical field |
+| $`\boldsymbol\mu,\alpha`$ | Dipole and polarizability volume | e Å and Å³ |
+| $`k_e,c_\alpha`$ | Coulomb and field conversion coefficients | $`c_\alpha\simeq 1/k_e`$ in the [electric units](PHYSICS.md#units-and-conventions) |
+| $`z=E+i\eta`$ | Complex photon energy | eV, retarded convention |
+| $`\mathbf k,\mathbf q`$ | Electron and phonon wave vectors | Cartesian inverse lengths in phase products |
+| $`\dagger,\otimes,\odot`$ | Adjoint, tensor product, and componentwise multiplication | Complex conjugation is included in the adjoint |
 
 ## Electronic reference and representation
 
 ### 1. Electronic-structure foundation
 
-Let r collect the electronic coordinates and R the nuclear coordinates. The many-body equation fixes a reference energy for each state,
-
-```math
-\widehat H_{\rm tot}\Psi(r,R)=E\Psi(r,R).
-```
-
-For fixed nuclei, Kohn–Sham density functional theory (DFT) replaces the interacting density problem by a self-consistent one-electron problem. With occupations $`f_i`$ including the spin convention of the reference calculation,
+The total Hamiltonian acts on electronic coordinates $`r`$ and nuclear coordinates $`R`$. Holding the nuclei fixed defines the electronic problem, with Kohn–Sham orbitals occupied according to $`f_i`$ in the chosen spin convention.
 
 ```math
 \begin{aligned}
+\widehat H_{\rm tot}\Psi(r,R)&=E\Psi(r,R),\\
 \left[-\frac{\hbar^2}{2m_e}\nabla^2+V_{\rm eff}(\mathbf x)\right]
 \phi_i(\mathbf x)&=\epsilon_i\phi_i(\mathbf x),\\
 n(\mathbf x)&=\sum_i f_i|\phi_i(\mathbf x)|^2,\\
@@ -65,7 +81,7 @@ V_{\rm xc}(\mathbf x)&=\frac{\delta E_{\rm xc}[n]}{\delta n(\mathbf x)} .
 \end{aligned}
 ```
 
-The nuclear potential and Hartree term fix the external and classical electrostatic parts. The local density approximation (LDA) uses the homogeneous electron gas. A generalized gradient approximation (GGA) also uses spatial variation of the density,
+The local density and generalized gradient approximations differ in which derivatives of the density enter the exchange and correlation energy.
 
 ```math
 \begin{aligned}
@@ -75,11 +91,9 @@ E_{\rm xc}^{\rm GGA}&=\int f(n(\mathbf x),\nabla n(\mathbf x))\,d^3x .
 \end{aligned}
 ```
 
-The [electronic-structure method](SCIENTIFIC_BACKGROUND.md) fixes the meaning of the energies, derivatives and band labels supplied to the graph. Composition offsets in equation 22 act on the energy reference.
-
 ### 2. Fundamental, orbital and optical gaps
 
-At fixed nuclear geometry, removal and addition energies give the fundamental gap. Writing E(N) for the ground-state energy at electron number N,
+The vertical fundamental gap uses ground-state energies at three particle numbers with all nuclei held fixed. In exact Kohn–Sham theory the derivative discontinuity $`\Delta_{\rm xc}`$ connects this gap to the orbital gap.
 
 ```math
 \begin{aligned}
@@ -90,11 +104,11 @@ E_g^{\rm fund}&=E_g^{\rm KS}+\Delta_{\rm xc}.
 \end{aligned}
 ```
 
-Here CBM and VBM denote the conduction minimum and valence maximum. The last equality uses the derivative discontinuity of exact Kohn–Sham theory. The minimum vertical direct transition uses both levels at the same wave vector. A bound, optically allowed electron–hole state can appear below that transition continuum. Equations 24 and 28 treat the continuum edge and excitonic residues separately.
+For a bound bright excitation with a matching direct continuum edge $`E_0`$, the binding energy is $`E_b=E_0-E_X`$.
 
 ### 3. Localized orbitals and DFT+U
 
-For a rotationally invariant occupation correction, let $`n_{I\sigma}`$ be the projected density matrix on site I in spin channel σ. The difference between the on-site Coulomb and Hund parameters sets the effective interaction $`U_{\rm eff}=U_{\rm H}-J_{\rm H}`$.
+The rotationally invariant effective interaction $`U_{\rm eff}`$ penalizes fractional eigenvalues of the occupation matrix in a specified localized subspace.
 
 ```math
 E_{\rm DFT+U}=E_{\rm DFT}
@@ -102,18 +116,14 @@ E_{\rm DFT+U}=E_{\rm DFT}
 \mathrm{Tr}\!\left[n_{I\sigma}(I_d-n_{I\sigma})\right].
 ```
 
-Here $`I_d`$ is the identity in the projected subspace. On an eigenvalue p the correction varies as $`p(1-p)`$. A difference in projector occupations between two spin states changes their splitting even at the same composition. This dependence survives an elemental reference shift.
-
 ### 4. Hessian and dynamical matrix
 
-The energy curvature in atomic coordinates equals the negative displacement derivative of the force,
+A force constant is the negative displacement derivative of a force, with the second site indexed by its lattice translation. The Fourier phase below uses the cell convention for the dynamical matrix.
 
 ```math
 \Phi_{ia,jb}=\frac{\partial^2 U}{\partial r_{ia}\partial r_{jb}}
 =-\frac{\partial F_{ia}}{\partial r_{jb}}.
 ```
-
-Translation invariance implies $`\sum_j\Phi_{ia,jb}=0`$ with the periodic image sum included. For a Cartesian wave vector q and lattice translation R, the cell-periodic convention gives
 
 ```math
 D_{ia,jb}(\mathbf q)=
@@ -121,18 +131,9 @@ D_{ia,jb}(\mathbf q)=
 \Phi_{0ia,\mathbf R jb}e^{i\mathbf q\cdot\mathbf R}.
 ```
 
-A rigid translation thus gives a zero mode at the zone center. The phase convention for fractional reciprocal coordinates includes $`2\pi`$. Equation 32a connects these modes to the supercell calculation.
-
 ### 5. Equivariant message passing
 
-An angular label $`\lambda=(\ell,p)`$ specifies rotation order and inversion parity. The general tensor-product expression for a bond message is
-
-```math
-m_{ij}^{\lambda'}=\sum_{\lambda,L} w_{\lambda L\lambda'}(r_{ij})
-\left[h_j^\lambda\otimes Y_L(\mathbf u_{ij})\right]_{\lambda'} .
-```
-
-The selected Cartesian contractions use the bond to the translated neighbor,
+An orthogonal transformation $`R`$ acts on the relative displacement and on features of definite spatial parity. The default angular cutoff of two leaves three contractions in the scalar message of each feature channel.
 
 ```math
 \begin{aligned}
@@ -140,19 +141,20 @@ The selected Cartesian contractions use the bond to the translated neighbor,
 \mathbf u_{ij}=\mathbf d_{ij}/\|\mathbf d_{ij}\|,\\
 s'&=s,\quad \mathbf v'=R\mathbf v,\quad
 \mathbf a'=\det(R)R\mathbf a,\quad
-T_\ell'=R^{\otimes\ell}T_\ell .
+T_\ell'=R^{\otimes\ell}T_\ell,\\
+m^{s}_{ij}&=w_0s_j+w_1\mathbf v_j\cdot\mathbf u_{ij}
++w_2 T_{2,j}:(\mathbf u_{ij}\otimes\mathbf u_{ij}),\\
+X^\pm_{ij}&=\tfrac12(X_{ij}\pm X_{ji}).
 \end{aligned}
 ```
 
-Under an orthogonal transformation R, the natural-parity tensors of ranks two and three acquire one factor of R per index. The rank-three channel is optional. Both the scalar projection $`\mathbf v_j\cdot\mathbf u_{ij}`$ and the axial product $`\mathbf v_j\times\mathbf u_{ij}`$ are even under inversion. Their different responses to rotation put them in distinct angular channels.
-
-For the directed-bond readout let $`\bar e=(j,i,-\mathbf L_{ij})`$ denote the reverse of e. For any edge quantity X in a common frame, the combinations $`(X_e\pm X_{\bar e})/2`$ have definite exchange symmetry. The [bend calculation](ARCHITECTURE.md#a-bend-at-fixed-bond-lengths) isolates angular dependence before the bond readout.
+The radial weights include the cutoff envelope. Enabling the rank-three channel adds the contraction $`w_3 T_{3,j}:\mathbf u_{ij}^{\otimes 3}`$ to the scalar message. The reverse edge in $`X^\pm_{ij}`$ uses the opposite image shift in the same Cartesian frame.
 
 ## Fields, energy and derivatives
 
 ### 6. Born–Oppenheimer field perturbation
 
-The adiabatic product separates the nuclear amplitude from the electronic state at fixed nuclei. The dipole perturbation defines the sign of every electrical derivative,
+For an isolated system in the Born–Oppenheimer approximation, a uniform field couples linearly to the electric dipole operator.
 
 ```math
 \begin{aligned}
@@ -162,22 +164,18 @@ The adiabatic product separates the nuclear amplitude from the electronic state 
 \end{aligned}
 ```
 
-For a periodic insulator, an infinitesimal field derivative follows a continuous branch of the polarization. The displacement formula in equation 11 specifies the corresponding charge transport.
-
 ### 7. Second-order expansion
 
-Assume a smooth insulating state at fixed positions, spin coordinates, charge and cell. At small electric field,
+The negative field gradient evaluated at zero field gives the permanent dipole for the specified nuclear positions. The negative field Hessian gives the electronic polarizability, with $`c_\alpha`$ converting the polarizability volume to field units.
 
 ```math
 U(\boldsymbol{\mathcal E})=
  U_0+U^{(1)}+U^{(2)}+O(\|\boldsymbol{\mathcal E}\|^3).
 ```
 
-Here $`U_0`$ is the full energy with the active interactions at zero applied field. A polar structure can carry a finite permanent dipole in that state.
-
 ### 8. Perturbation terms
 
-For a nondegenerate electronic ground state, let $`\mu^a_{mn}`$ denote dipole matrix elements and $`E_m`$ the excited-state energies. Perturbation theory gives
+For a nondegenerate reference state, the second-order coefficient contains transitions to excited states $`m`$ with dipole matrix elements $`\mu_{0m}`$.
 
 ```math
 \begin{aligned}
@@ -189,11 +187,9 @@ c_\alpha\alpha_{ab}&=2\,\mathrm{Re}\sum_{m\ne0}
 \end{aligned}
 ```
 
-A contraction with a real field vector gives a sum of squared amplitudes over positive excitation energies. This establishes the sign of the ground-state curvature and motivates positive optical residues.
-
 ### 9. Effective field energy and response heads
 
-The local molecular dipole combines a permanent polar feature with a charge moment relative to the chosen origin $`\mathbf r_c`$. For a polarizability tensor independent of the applied field, the direct induction energy is
+An isolated molecule with centered coordinates and uncoupled local polarizabilities has the following permanent moment and induced energy.
 
 ```math
 \begin{aligned}
@@ -205,17 +201,17 @@ U_{\rm ind}=-\tfrac12 c_\alpha
 \end{aligned}
 ```
 
-The molecular readout adds a bounded traceless anisotropy to a positive isotropic part. For an optical residue a Gram factor can contain a scalar, a transverse projection and a traceless tensor,
+A Gram factor $`L_p`$ gives a positive semidefinite optical residue for transition $`p`$. In wires and sheets, $`P_\perp`$ selects the open directions. The anisotropic correction $`T_p`$ transforms as a symmetric traceless tensor.
 
 ```math
 L_p=a_pI+b_pP_\perp+T_p,\qquad R_p=L_pL_p^{\mathsf T}.
 ```
 
-The projection selects the nonperiodic directions. The [two constructions](PHYSICS.md#two-tensor-constructions) have distinct roles. Equation 12 gives the stationary induced dipoles when mutual polarization is active.
+The standalone static head uses a related Gram construction with an isotropic increment of $`10^{-6}I`$. The [static optical response](OPTICAL_RESPONSE.md#electronic-and-ionic-response) contracts spectral residues with the propagators evaluated at zero frequency.
 
 ### 10. Force under an electric field
 
-Differentiating the expansion at fixed laboratory field gives the mechanical force through second order,
+Differentiating the field expansion in the atomic positions gives the force through quadratic order in the applied field.
 
 ```math
 \begin{aligned}
@@ -227,65 +223,89 @@ Differentiating the expansion at fixed laboratory field gives the mechanical for
 \end{aligned}
 ```
 
-The first correction is linear in the dipole derivative. The quadratic correction samples the change of polarizability along a displacement. In the coupled calculation, automatic differentiation acts on the actual field-dependent energy.
-
 ### 11. Born effective charge
 
-At fixed cell and zero homogeneous field, the finite-system dipole derivative and its reciprocal force derivative are
-
-```math
-Z^*_{i,ab}=\frac{\partial\mu_a}{\partial r_{ib}}
-          =\frac{\partial F_{ib}}{\partial\mathcal E_a}.
-```
-
-For a bulk insulator $`Z^*_{i,ab}=V_0\,\partial P_a/\partial u_{ib}`$, where P is polarization and u is an internal displacement. In the periodic local charge-flow convention the model augments the field-derived response. With local image coordinates $`L_{ij,a}`$ frozen during the charge contraction,
+The position derivative of the dipole equals the field derivative of the force when both variations preserve the electric branch. The axes of the Born tensor specify the polarization direction first and the displacement direction second.
 
 ```math
 \begin{aligned}
-B_{i,ab}&=\sum_j L_{ij,a}\partial_{r_{ib}}q_j,\\
-Z^{\rm flow}_{i,ab}&=(q_i-Q/N)\delta_{ab}
-  + B_{i,ab}-N^{-1}\sum_l B_{l,ab}.
+Z^*_{i,ab}&=\frac{\partial \mu_a}{\partial r_{ib}}=\frac{\partial F_{ib}}{\partial\mathcal E_a},
+&Z^{(f)}_{i,ab}&=sZ^*_{i,ab},\\
+\mathbf u_j&=\mathbf r_j-A^{\mathsf T}o_j,
+&\mathbf d_j&=\mathbf u_j-\tfrac1N\sum_l\mathbf u_l .
 \end{aligned}
 ```
 
-This contribution obeys the acoustic sum rule by construction. The [finite-cluster experiment](PHYSICS.md#mixed-magnetic-mechanical-and-electric-response) compares the two derivative paths directly without a periodic correction.
+The fractional origins $`o_j`$ specify the atomic representatives of one continuous branch. The derivative of the charge moment $`\sum_jq_j\mathbf d_j`$ then separates rigid transport and charge redistribution at fixed cell,
+
+```math
+Z^{q}_{i,ab}=(q_i-Q/N)\delta_{ab}
++\sum_j d_{j,a}\,\partial_{r_{ib}}q_j .
+```
+
+Without explicit origins, the default charge moment uses $`P_\perp(\mathbf r_j-\bar{\mathbf r})`$ and replaces $`\delta_{ab}`$ by $`P_{\perp,ab}`$. Centering the coordinates enforces $`\sum_i Z^q_{i,ab}=0`$ at fixed total charge. The complete tensor differentiates the full field response, including the change in dipole equilibrium.
+
+For polar electron–phonon coupling, a positive scale $`s`$ converts the internal derivative to $`Z^{(f)}/s`$. External tensors in `epc_born_input` already use elementary charges. The acoustic projection subtracts the site mean from either tensor before the long-range calculation.
 
 ### 12. Long-range field and equilibrium response
 
-For point charges in an Ewald split, write $`S(\mathbf k)=\sum_j q_j e^{-i\mathbf k\cdot\mathbf r_j}`$. With splitting parameter $`\kappa`$ the reciprocal part is
-
-```math
-U_{\rm rec}=\frac{2\pi k_e}{V}
-\sum_{\mathbf k\ne0}\frac{e^{-k^2/(4\kappa^2)}}{k^2}
-|S(\mathbf k)|^2 .
-```
-
-The point-charge formula pairs with real-space and self terms. For Gaussian charges, each source instead carries its own Fourier form factor $`e^{-s_j^2 k^2/2}`$ in the reciprocal Gram construction. The [boundary conditions](PHYSICS.md#boundary-conditions-from-a-molecule-to-a-crystal) also select wire, slab and mixed open-space kernels.
-
-A dipole interacts with its neighbors through a damped tensor T. For isotropic polarizability volumes $`\alpha_i`$, define $`t=a r_{ij}^3/\sqrt{\alpha_i\alpha_j}`$. The Thole factors and off-site tensor are
+For point charges in a three-dimensional cell, write $`r_{ij\mathbf T}=\|\mathbf r_j+\mathbf T-\mathbf r_i\|`$ and $`S(\mathbf k)=\sum_j q_j e^{i\mathbf k\cdot\mathbf r_j}`$. The Ewald splitting parameter $`\kappa=1/(\sqrt{2}\sigma)`$ sets the width $`\sigma`$ of the auxiliary Gaussian.
 
 ```math
 \begin{aligned}
-f_3&=1-e^{-t},\qquad f_5=1-(1+t)e^{-t},\\
+U_{\rm real}&=\frac{k_e}{2}\sum_{ij\mathbf T}'q_iq_j
+\frac{\operatorname{erfc}(\kappa r_{ij\mathbf T})}{r_{ij\mathbf T}},\\
+U_{\rm rec}&=\frac{2\pi k_e}{V}
+\sum_{\mathbf k\ne0}\frac{e^{-k^2/(4\kappa^2)}}{k^2}|S(\mathbf k)|^2,\\
+U_{q,\rm Coul}&=U_{\rm real}+U_{\rm rec}
+-\frac{k_e\kappa}{\sqrt{\pi}}\sum_i q_i^2
+-\frac{\pi k_e}{2\kappa^2 V}Q^2 .
+\end{aligned}
+```
+
+The prime excludes $`i=j,\mathbf T=0`$, retaining translated images of each site. The last two terms remove the auxiliary self interaction and set the uniform-background convention for a charged cell.
+
+For physical Gaussian densities of widths $`s_i`$, the free-space kernel retains a finite diagonal. The current metric formulation of the direct pair interaction uses a softening length $`s_{\rm pair}`$. For an isolated pair the two kernels are
+
+```math
+\begin{aligned}
+K^{\rm G}_{ij}&=\frac{k_e}{r_{ij}}
+  \operatorname{erf}\!\left(\frac{r_{ij}}{\sqrt{2(s_i^2+s_j^2)}}\right),\quad
+K^{\rm G}_{ii}=\frac{k_e}{\sqrt{\pi}\,s_i},\\
+K^{\rm dir}_{ij}&=\frac{k_e}{\sqrt{r_{ij}^2+s_{\rm pair}^2}},\quad K^{\rm dir}_{ii}=\frac{k_e}{s_{\rm pair}} .
+\end{aligned}
+```
+
+For local dipole interactions, let $`\mathbf R_{ij}=\mathbf r_i-\mathbf r_j`$ point from source to probe and let $`v_i`$ denote the atomic damping volume. Thole damping gives the charge field $`E_q`$ and pair tensor $`T`$ for a single image,
+
+```math
+\begin{aligned}
+t&=\frac{a r_{ij}^3}{\sqrt{v_i v_j}},\qquad
+f_3=1-e^{-t},\quad f_5=1-(1+t)e^{-t},\\
+E_{q,i}&=k_e\sum_{j\ne i}\frac{q_j f_3}{r_{ij}^3}\mathbf R_{ij},\\
 T_{ij}&=\frac{k_e}{r_{ij}^3}
-    \left(3f_5\mathbf u_{ij}\mathbf u_{ij}^{\mathsf T}-f_3 I\right).
+\left(3f_5\widehat{\mathbf R}_{ij}\widehat{\mathbf R}_{ij}^{\mathsf T}-f_3 I\right),
+\quad i\ne j .
 \end{aligned}
 ```
 
-Let $`A=LL^{\mathsf T}`$ contain the atomic responses in consistent field units. Substitution into $`p=A(E_{\rm drv}+Tp)`$ yields the symmetric equilibrium equation. Including a diagonal stability shift δ gives
+In periodic `gaussian_open` calculations, the corresponding fields follow from derivatives of the lattice Green function. In the full dipole equilibrium calculation, the applied field $`E`$ and permanent moments $`p^0`$ enter the energy through
 
 ```math
 \begin{aligned}
-[(1+\delta)I-L^{\mathsf T}TL]x&=L^{\mathsf T}E_{\rm drv},\\
-p&=Lx,\qquad U_{\rm ind}=-\tfrac12 p^{\mathsf T}E_{\rm drv}.
+U_{\rm perm}&=-(p^0)^{\mathsf T}(E+E_q)-\tfrac12(p^0)^{\mathsf T}T p^0,\\
+E_{\rm drv}&=E+E_q+Tp^0,\qquad LL^{\mathsf T}=c_\alpha\operatorname{diag}_i(\alpha_i),\\
+M_p&=(1+\delta_p)I-\operatorname{sym}(L^{\mathsf T}TL),\\
+M_p x&=L^{\mathsf T}E_{\rm drv},\qquad p=Lx,\qquad
+U_{\rm ind}=-\tfrac12 p^{\mathsf T}E_{\rm drv}.
 \end{aligned}
 ```
 
-The energy on the second line is the stationary value of the shifted quadratic form. It gives the direct induction term of equation 9 in the uncoupled, unshifted limit.
+Here $`\alpha_i`$ is the stabilized site polarizability in volume units. Direct interactions use the curvature bound in [entry 15](#15-charge-equilibrium), while periodic Gaussian widths give $`M_p\succeq 0.2 I`$ at $`\delta_p=0`$.
 
 ### 13. Response loss
 
-For a fully observed structure with quadratic loss, define $`r_t=\widehat y_t-y_t`$. The basic mechanical and electric terms have the form
+For quadratic supervision, let $`r_t`$ denote the normalized prediction error and $`\lVert r_t\rVert^2`$ its observed mean square. A force residual differentiates the energy in both positions and learned parameters during optimization.
 
 ```math
 \begin{aligned}
@@ -295,96 +315,83 @@ L_{\rm elec}&=w_Z\|r_{Z^*}\|^2+w_\mu\|r_\mu\|^2+
 \end{aligned}
 ```
 
-A squared force error couples the optimizer to the mixed derivative $`\partial_\theta\partial_{\mathbf r}U`$. A squared error in a field-derived polarizability adds a second field derivative before the parameter derivative. Section 19 gives the component counts, masks and Huber reduction.
-
 ### 14. Short-range bonding and interacting fields
 
-The [energy assembly](../kernel/04_geometry/03_registry.py#L196) separates local bonding from charge, dispersion, magnetic and electric contributions. The last five terms can share variables with the first through feedback.
+The short-range energy combines elemental references for source $`s`$, an atomic readout, and an optional moment contribution $`p_i`$. The reference slot $`\ell`$ selects the readout, and [entry 21](#21-charge-per-atom) defines the optional intensive charge shift $`c_g`$.
 
 ```math
 \begin{aligned}
 U={}&U_{\rm short}+U_{q,\rm site}+U_{q,\rm Coul}\\
 &+U_{\rm disp}+U_{\rm spin}+U_{\rm resp},\\
-U_{\rm short}={}&\sum_i [b_{z_i}+\Delta b_{s,z_i}+f_E(s_i)]
+U_{\rm short}={}&\sum_i [b_{z_i}+\Delta b_{s,z_i}+f_{E,\ell}(s_i+c_g)+p_i].
 \end{aligned}
 ```
 
-The local expression shows a common reference b, an optional source offset and a site network. Equation 21 adds charge conditioning. A configured moment expansion supplies an additional local term. When charges have equilibrated in an external potential, the site term contains their field work. The remaining electric work accounts for permanent atomic moments and induction.
-
-For charge-dependent dispersion, the pair contribution with Becke–Johnson damping is
+The periodic D4 pair energy uses damping radius $`R_0^{ij}=\sqrt{C_8^{ij}/C_6^{ij}}`$ and cutoff envelope $`w`$. The prime excludes the zero-translation self pair and retains all its periodic images within the cutoff.
 
 ```math
-U_{\rm disp}^{(2)}
-=-\frac12\sum_{ij\mathbf R}' w(r)
-\sum_{n\in\{6,8\}}
-\frac{s_n C_n^{ij}}{r^n+(a_1R_0^{ij}+a_2)^n},
-\qquad r=\|\mathbf r_j+\mathbf R-\mathbf r_i\|.
+\begin{aligned}
+U_{\rm disp}^{(2)}&=-\frac12\sum_{ij\mathbf R}' w(r)
+\sum_{n\in\{6,8\}}\frac{s_n C_n^{ij}}{r^n+(a_1R_0^{ij}+a_2)^n},\\
+r&=\|\mathbf r_j+\mathbf R-\mathbf r_i\|.
+\end{aligned}
 ```
-
-The prime removes the zero-translation self term. In the periodic D4 calculation, w switches off the pair contribution at the outer radius. The [molecular and periodic routes](PHYSICS.md#dft-d4-dispersion) evaluate coordination and image sums for their respective boundary conditions.
 
 ### 14a. Conservative force and cell stress
 
-Let A contain lattice vectors as rows and let P project onto the periodic span. Under the infinitesimal deformation $`B=I+P\,\mathrm{sym}(\varepsilon)P`$,
+The strain acts through $`B=I+P\operatorname{sym}(\varepsilon)P`$ with $`P`$ projecting onto the periodic directions. The tensile stress divides the strain derivative by the measure $`M_d`$ of those directions.
 
 ```math
-\mathbf r_i'=B\mathbf r_i,\qquad
- A'=AB^{\mathsf T},\qquad \mathbf L_{ij}'=B\mathbf L_{ij}.
+\begin{aligned}
+\mathbf r_i'&=B\mathbf r_i,\quad
+A'=AB^{\mathsf T},\quad \mathbf L_{ij}'=B\mathbf L_{ij},\\
+\mathbf F_i&=-\nabla_iU,\qquad
+\sigma^{(d)}=\frac{c_d}{M_d}\operatorname{sym}\partial_\varepsilon U,\\
+\sigma&=\sigma_{\rm L1}+\sigma_{\rm L2}+\sigma_{\rm L3}+\sigma_{\rm disp}.
+\end{aligned}
 ```
 
-The energy then gives the force and tensile-positive stress,
-
-```math
-\mathbf F_i=-\nabla_iU,\qquad
-\sigma^{(d)}=\frac{c_d}{M_d}\,
-\mathrm{sym}\left(\frac{\partial U}{\partial\varepsilon}\right).
-```
-
-The projection is inside the deformation. Wires, sheets and bulk use $`(M_d,c_d)=(L,1),(A_{\rm sheet},16.02176634),(V,1)`$, respectively. For bulk, the [component stress calculation](../kernel/11_energy/10_coupled_model.py#L1121-L1135) groups the local potential, both charge terms plus electric response, the spin term and dispersion,
-
-```math
-\sigma=\sigma_{\rm L1}+\sigma_{\rm L2}+\sigma_{\rm L3}+\sigma_{\rm disp}.
-```
-
-These are derivatives of energy terms evaluated at the same final state. Disabling a module and repeating the calculation can change several terms through the feedback path.
+The pairs $`(M_d,c_d)`$ are $`(L,1)`$ for wires in eV/Å, $`(A_{\rm sheet},16.02176634)`$ for sheets in N/m, and $`(V,1)`$ for bulk in eV/Å³. The first three stress terms differentiate the local energy, the combined charge and dipole energy, and the spin energy, respectively.
 
 ### 14b. Clamped-ion electromechanical response
 
-For symmetric strain at fixed reference volume and fixed fractional coordinates, the energy-derived part of the bulk response is
+Under homogeneous strain, the atomic positions and their chosen origins retain their fractional coordinates. The bulk dipole derivative uses the reference volume $`V_0`$ and the conversion $`C_e=16.02176634`$ from e/Å² to C/m².
 
 ```math
-e_{a,bc}=\frac{1}{V_0}\frac{\partial\mu_a}{\partial\varepsilon_{bc}}
-=-\frac{1}{V_0}\frac{\partial^2 U}
-{\partial\mathcal E_a\,\partial\varepsilon_{bc}}.
+\begin{aligned}
+e^{(f)}_{a,bc}
+&=\frac{C_e}{V_0}\operatorname{sym}_{bc}\frac{\partial\mu_{f,a}}{\partial\varepsilon_{bc}}
+=-C_e\frac{\partial\sigma_{bc}}{\partial f_a},\\
+e^{\rm proper}_{a,bc}
+&=e^{(f)}_{a,bc}/s-\tfrac12(\delta_{ab}\mathcal P_c+\delta_{ac}\mathcal P_b).
+\end{aligned}
 ```
 
-The explicit [periodic charge-flow correction](PHYSICS.md#born-effective-charge-and-clamped-ion-piezoelectricity) adds the strain derivative of the local charge moment. This reference-volume convention differentiates the numerator before division by $`V_0`$.
+The proper tensor on a continuous insulating branch subtracts the affine transport of the zero-field polarization $`\boldsymbol{\mathcal P}=C_e\boldsymbol\mu/V_0`$. The dipole and stress derivatives use the same strained cell and fractional origins throughout the perturbation.
 
 ### 14c. Magnetoelastic response
 
-At identical structure, field, charge and reference method, the paired spin stress is
+In a bulk crystal, magnetoelastic stress compares two spin states at the same positions, cell, electric field, and total charge.
 
 ```math
 \Delta\sigma_{\rm mag}=\frac{1}{V_0}
  \partial_\varepsilon[U(S)-U(S_{\rm ref})].
 ```
 
-Each spin state has its own electronic and magnetic relaxation. A total-stress label provides one member of the difference. A magnetoelastic label also needs the reference spin state and a matched second stress.
-
 ### 15. Charge equilibrium
 
-At fixed atomic features the charge energy is quadratic. Let K be the appropriate Coulomb kernel, η the hardness, χ the electronegativity and φ the applied potential. Include any stability term in A.
+The site hardnesses $`\eta_i`$, electronegativities $`\chi_i`$, and external potentials $`\phi_i`$ define a quadratic functional at fixed atomic features.
 
 ```math
 \begin{aligned}
-A&=\mathrm{diag}(\eta)+K+\delta I,\qquad b=\chi+\phi,\\
+A&=\mathrm{diag}(\eta)+K+\delta_q I,\qquad b=\chi+\phi,\\
 U_q&=b^{\mathsf T}q+\tfrac12 q^{\mathsf T}Aq,
 \qquad \mathbf1^{\mathsf T}q=Q,\\
-Aq+b&=\bar\chi\,\mathbf1 .
+Aq+b&=-\lambda\,\mathbf1 .
 \end{aligned}
 ```
 
-The common electrochemical potential $`\bar\chi`$ enforces equilibrium under charge transfer. Let B be the orthonormal Helmert basis with $`B^{\mathsf T}\mathbf1=0`$ and $`q_0=(Q/N)\mathbf1`$. Elimination gives
+The orthonormal columns of $`B`$ span the neutral subspace, and $`q_0=(Q/N)\mathbf 1`$ enforces the prescribed total charge. Differentiation at fixed $`Q`$ gives
 
 ```math
 \begin{aligned}
@@ -394,57 +401,96 @@ dq&=-BA_N^{-1}B^{\mathsf T}\left[(dA)q+db\right].
 \end{aligned}
 ```
 
-The last line holds at fixed Q. A spatially uniform change of site potential gives $`dq=0`$. In the [two-site example](COUPLING.md) a potential difference along the bond produces a finite longitudinal response.
+For a numerical diagonal increment $`\epsilon`$, the factorization and differential use $`A_N+\epsilon I`$ in place of $`A_N`$. The differential of the original quadratic at that solution retains a projected residual,
+
+```math
+dU_q=q^{\mathsf T}db+\tfrac12q^{\mathsf T}(dA)q-\epsilon z^{\mathsf T}dz.
+```
+
+Gaussian charge densities give $`B^{\mathsf T}KB\succeq0`$, since a spatially uniform potential reference drops out of neutral variations. For $`1<N\le D_{\max}=2^{24}`$, a smooth hardness bound uses $`\tau_q=10^{-5}`$ eV/e²,
+
+```math
+\ell_q=-\tau_q\log\!\left[\frac{D_{\max}}{N}
+ \sum_i e^{-\eta_i/\tau_q}\right]\le\min_i\eta_i.
+```
+
+For point-charge Ewald sums and softened direct pairs, set $`M=B^{\mathsf T}[\operatorname{diag}(\eta)+K]B`$. For local dipole equilibration, use $`M=I-\operatorname{sym}(L^{\mathsf T}TL)`$. With curvature target $`f`$ and active dimension $`d\le D_{\max}`$, the normalized moments give a lower bound in the native matrix units,
+
+```math
+\begin{aligned}
+m&=\operatorname{tr}(M)/d,\qquad C=M-mI,\qquad p=2^{24},\\
+R^{16}&=\frac{D_{\max}}{d}\operatorname{tr}[(C^2+10^{-8}I)^8],\\
+S&=R+p(10^{-8}+0.002|f|),\qquad X=I-C/S,\\
+u_p&=\left[\frac{D_{\max}}d\operatorname{tr}(X^p)\right]^{1/p},\\
+\ell&=m-S(u_p-1)\le \lambda_{\min}(M).
+\end{aligned}
+```
+
+The traces per active coordinate and the hardness average remain invariant under direct sums of identical copies. For either bound, the curvature deficit $`g=f-\ell`$ (or $`f-\ell_q`$ for Gaussian charges) determines a shift $`\delta=\rho_w(g)`$ with $`w=10^{-3}`$ and $`t=(1+g/w)/2`$,
+
+```math
+\rho_w(g)=
+\begin{cases}
+0 & g\le -w,\\
+w t^4(5-6t+2t^2) & -w<g<w,\\
+g & g\ge w .
+\end{cases}
+```
+
+The default targets are $`f=0.1`$ eV/e² for charges and $`f=0.05`$ for the scaled dipole Hessian. The differential of the charge energy includes $`\|q\|^2d\delta_q/2`$ through $`dA`$. Dispersion, induction, and feedback retain their explicit derivatives through the charge solution.
 
 ### 16a. Spin-pair readout
 
-For each distinct bond, let $`s_{ij},v_{ij}`$ denote the scalar and polar edge features and $`\rho(r)`$ the radial basis. The [exchange head](../kernel/11_energy/10_coupled_model.py#L405) reads scalar inputs. Denote the smoothed vector norm by n and the magnetic envelope by f.
+A scalar exchange gate reads symmetric bond scalars, vector norms, and radial functions. The exchange-odd axial vector combines site differences, two polar mixtures $`\mathbf p,\mathbf q`$, and the oriented bond within the cutoff envelope $`f`$.
 
 ```math
 J_{ij}=f(r_{ij})\,g_J\bigl(s_{ij},n(v_{ij}),\rho(r_{ij})\bigr).
 ```
 
-The exchange-odd [Dzyaloshinskii–Moriya term](../kernel/04_geometry/04_elasticity.py#L60) uses the difference of axial features and an antisymmetrized cross product of two polar mixtures. For hidden width H and scalar gates $`g_{ijh}`$,
-
 ```math
 \begin{aligned}
-c_{ijh}&=\tfrac12(p_{ih}\times q_{jh}-p_{jh}\times q_{ih}),\\
-\mathbf D_{ij}&=f(r_{ij})\sum_h
-  \left[g_{ijh}(a_{ih}-a_{jh})+c_{ijh}/H\right].
+c_{ijh}&=\tfrac12(\mathbf p_{ih}\times\mathbf q_{jh}
+ -\mathbf p_{jh}\times\mathbf q_{ih}),\\
+\mathbf P_{ij}&=\sum_h b_h(\mathbf v_{ih}+\mathbf v_{jh}),\\
+\mathbf D_{ij}&=f(r_{ij})\left[
+\sum_h g_{ijh}(\mathbf a_{ih}-\mathbf a_{jh})+
+\frac1C\sum_h c_{ijh}+\mathbf P_{ij}\times\mathbf u_{ij}\right].
 \end{aligned}
 ```
 
-Here p and q denote polar features. Reversing the pair changes the sign of the axial coefficient. The product with spin chirality is invariant.
+A transverse polar component in any of the $`C`$ channels can survive on equivalent sites and couple to the oriented bond. Reversing the bond exchanges its endpoints and reverses the image shift, so $`\mathbf D_{ji}=-\mathbf D_{ij}`$.
 
 ### 16b. Spin Hamiltonian and effective field
 
-Let $`\mathcal B`$ contain one representative of each bond and its periodic reverse. The site anisotropy tensor $`D_i`$ is symmetric and traceless.
+Each physical bond has one representative $`(i,j,\mathbf T)`$ in $`\mathcal B`$, with the translation implicit in $`J_{ij}`$ and $`\mathbf D_{ij}`$. The single-ion term uses the symmetric traceless anisotropy matrix $`D_i`$.
 
 ```math
 \begin{aligned}
 U_{\rm spin}={}&\sum_i\mathbf S_i^{\mathsf T}D_i\mathbf S_i\\
-&+\sum_{(i,j)\in\mathcal B}\left[
+&+\sum_{(i,j,\mathbf T)\in\mathcal B}\left[
   -J_{ij}\mathbf S_i\cdot\mathbf S_j+
   \mathbf D_{ij}\cdot(\mathbf S_i\times\mathbf S_j)\right],\\
 \mathbf H_i^{\rm eff}={}&-\partial_{\mathbf S_i}U.
 \end{aligned}
 ```
 
-The spin derivative acts on the complete energy. A common spin reversal leaves U unchanged and reverses the effective fields. For a fixed-length spin, only the transverse part contributes to the torque $`\mathbf S_i\times\mathbf H_i^{\rm eff}`$.
+The effective field differentiates the complete energy, including the contribution of spin alignment to the local features. The torque for a rotation of a fixed-length spin is $`\mathbf S_i\times\mathbf H_i^{\rm eff}`$.
 
 ### 17. Conditioned message update
 
-Each outer iteration uses the previous charge and potential and a pair statistic evaluated on the specified spins. With $`b_L(x)=x/\sqrt{1+(x/L)^2}`$ and cutoff weight $`f_{ij}`$, the active condition is
+For a site with active electric and magnetic feedback, $`b_c(x)=x/\sqrt{1+(x/c)^2}`$ bounds the two spin descriptors. The default updates mix the charge and electrostatic potential $`z\in\{q,Kq\}`$ before the next pass,
 
 ```math
 \begin{aligned}
-p_i&=\frac{\sum_j f_{ij}\mathbf S_i\cdot\mathbf S_j}
+\bar z^{(0)}&=z^{(0)},\qquad
+\bar z^{(k+1)}=\tfrac12(\bar z^{(k)}+z^{(k+1)}),\\
+a_i&=\frac{\sum_j f_{ij}\mathbf S_i\cdot\mathbf S_j}
              {\sqrt{1+(\sum_j f_{ij})^2}},\\
-c_i&=(\tanh q_i,\tanh(\phi_i/10),b_4(\|\mathbf S_i\|^2),b_4(p_i)).
+\xi_i&=(\tanh\bar q_i,\tanh(\bar\phi_i/10),b_4(\|\mathbf S_i\|^2),b_4(a_i)).
 \end{aligned}
 ```
 
-Activity masks separately control the electric and spin entries. For a layer l, write $`\tilde h_i=M_l(h_i,c_i)`$ for the modulated site features. The ensuing interaction has the form
+Here $`\bar\phi_i`$ denotes the mixed potential at site $`i`$. The smooth neighbor normalization uses the same cutoff weights $`f_{ij}`$ in the spin descriptor and the feature update.
 
 ```math
 h_i^{l+1}=\mathcal U_l\!\left(\tilde h_i,
@@ -452,11 +498,9 @@ h_i^{l+1}=\mathcal U_l\!\left(\tilde h_i,
    {\sqrt{1+(\sum_j f_{ij})^2}}\right).
 ```
 
-This fixed sequence of updates makes the charge–spin dependence differentiable through the final pass. The [reciprocal derivative experiment](assets/generated/coupled-reciprocity.json) distinguishes a geometry-dependent exchange contribution from the electric response induced by the alignment input.
-
 ### 18. Feature-wise linear modulation
 
-For activity $`a_i`$, affine weights $`W_l`$ and bias $`b_l`$, set $`(g_s,h_s,g_T)=a_i(W_l c_i+b_l)`$. Feature-wise linear modulation (FiLM) acts componentwise,
+An affine map of $`\xi_i`$ supplies two scalar coefficients and a gain shared by all directional components within a channel. Applying the smooth bounds preserves the transformation law of each tensor $`T`$.
 
 ```math
 \begin{aligned}
@@ -465,13 +509,11 @@ For activity $`a_i`$, affine weights $`W_l`$ and bias $`b_l`$, set $`(g_s,h_s,g_
 \end{aligned}
 ```
 
-Each gain multiplies the entire angular multiplet. The tensor update commutes with a change of spatial frame. A zero activity mask acts after projection and gives an identity update even for a nonzero affine bias.
-
 ## Supervision and model selection
 
 ### 19. Masked objective and validation score
 
-For observations k and components c of target t, let $`m_{tkc}`$ include both availability and confidence. The active set contains the observed, enabled terms with positive weight. An ordinary squared-error term and the full objective are
+A nonnegative weight $`m_{tkc}`$ selects component $`c`$ of property $`t`$ on sample $`k`$. For each property with positive total weight, the quadratic objective averages normalized squared residuals over its own observations.
 
 ```math
 \begin{aligned}
@@ -481,7 +523,7 @@ L_{\rm train}&=\sum_{t\in\mathcal T} w_t L_t .
 \end{aligned}
 ```
 
-Energies enter per atom. The [mechanical reduction](../kernel/02_archives/08_reductions.py#L424) uses the root-mean-square residual of a force vector or a Mandel stress block. Its scaled Huber function is
+The mechanical Huber objective acts on the root mean square residual of each force vector or Mandel stress block. The quadratic and Huber objectives coincide below the selected transition scale $`\delta`$.
 
 ```math
 \rho_\delta(r)=
@@ -491,81 +533,71 @@ r^2&r\leq\delta,\\
 \end{cases}
 ```
 
-Electric, magnetic, elastic, band and spectral labels add terms with their own normalizations. The [training chapter](TRAINING_AND_VALIDATION.md#mask-aware-objective) gives the unit scales and observed populations. The [selection rule](../kernel/13_training/01_configuration.py#L558) counts one dimensionless error per eligible observable,
+For a validation set with observed properties $`\mathcal V`$, scale $`s_t`$ converts each ordinary mean absolute error to a dimensionless contribution. Optical spectra enter the same average through a dimensionless spectral error computed on the observed energy grid.
 
 ```math
 S_{\rm val}=\frac{1}{|\mathcal V|}\sum_{t\in\mathcal V} d_t,\qquad
-d_t=\frac{\mathrm{MAE}_t}{s_t}
+d_t=\frac{\mathrm{MAE}_t}{s_t}\quad\text{for ordinary errors}.
 ```
-
-for a mean absolute error (MAE) with reference scale $`s_t`$. A finite dimensionless selection metric takes precedence over the raw error for the same observable. Increasing a training weight changes the gradient while leaving the multiplicity of that observable in the validation score unchanged.
 
 ### 19a. Wavefunction alignment loss
 
-For a fixed K-dimensional orbital basis, reference eigenvectors $`U_g^*`$ and positive total graph weight $`W=\sum_g m_g`$, write the aligned residual as
+For reference eigenvectors $`U_g^{\rm ref}`$, the aligned residual separates the diagonal energies and the independent couplings.
 
 ```math
-D_g=(U_g^*)^\dagger(\widehat H_g-H_g^*)U_g^* .
+D_g=(U_g^{\rm ref})^\dagger(\widehat H_g-H_g^{\rm ref})U_g^{\rm ref} .
 ```
-
-The diagonal and strict upper triangle have separate populations,
 
 ```math
 \begin{aligned}
-L_{\rm d}&=\frac{1}{WK}\sum_g m_g\sum_i|D_{g,ii}|^2,\\
-L_{\rm o}&=\frac{2}{WK(K-1)}\sum_g m_g\sum_{i\lt j}|D_{g,ij}|^2,\\
+W&=\sum_g m_g,\quad n_{\rm d}=K,\quad n_{\rm o}=K(K-1)/2,\\
+L_{\rm d}&=\frac{\sum_g m_g\sum_i|D_{g,ii}|^2}{\max(W n_{\rm d},10^{-12})},\\
+L_{\rm o}&=\frac{\sum_g m_g\sum_{i\lt j}|D_{g,ij}|^2}{\max(W n_{\rm o},10^{-12})},\\
 L_{\rm WA}&=\lambda_{\rm d}L_{\rm d}+\lambda_{\rm o}L_{\rm o}.
 \end{aligned}
 ```
 
-The single-orbital case has zero off-diagonal loss. Reference eigenvectors remain fixed during differentiation. The [two-orbital calculation](PHYSICS.md#orbital-energy-and-orbital-mixing) shows how errors of equal norm affect energies and eigenstates differently.
+The basis dimension $`K`$ sets both populations, with an empty coupling sum for a single orbital. The [orbital analysis](PHYSICS.md#gauge-degeneracy-and-the-orbital-basis) treats the dependence of these two terms on the choice of eigenvectors.
 
 ## Mechanics, optical spectra, bands and calibration
 
 ### 20. Periodic measure and reduced polarizability
 
-With $`\alpha`$ in volume units, the [projection](../kernel/05_response/04_optical_kernel.py) preserves all Cartesian components. For periodic ranks zero through two the reduced polarizability is
+Dimensional reduction converts a polarizability volume per cell to the optical response of the periodic object. A bulk electronic response includes the vacuum identity once.
 
 ```math
-\alpha^{(0)}=\alpha,\qquad \alpha^{(1)}=\frac{\alpha}{L},\qquad
-\alpha^{(2)}=\frac{\alpha}{A}.
+\alpha^{(0)}=\alpha,\quad \alpha^{(1)}=\frac{\alpha}{L},\quad
+\alpha^{(2)}=\frac{\alpha}{A_{\rm sheet}},\quad
+\epsilon^{(3)}=I+\frac{4\pi}{V}\alpha .
 ```
-
-For a bulk crystal, the dielectric tensor is $`\varepsilon=I+4\pi\alpha/V`$. The corresponding dielectric increment is $`\varepsilon-I`$.
 
 ### 21. Charge per atom
 
-The [local energy readout](../kernel/11_energy/01_potential.py) uses the scalar features after message passing. The projection `charge_head` has two input components and starts with zero weights.
+Charge conditioning uses a bias-free linear map to add the same feature vector $`c_g`$ to every site in structure $`g`$. Replicating the cell and its charge in the same proportion preserves this intensive input.
 
 ```math
-\widetilde{\mathbf s}_i=\mathbf s_i+W_q
+c_g=W_q
 \begin{pmatrix} Q_g/N_g\\1\end{pmatrix},
-\qquad E_i^{\mathrm{local}}=f_E(\widetilde{\mathbf s}_i).
+\qquad E_i^{\mathrm{local}}=f_{E,\ell}(\mathbf s_i+c_g).
 ```
-
-Replicating the structure and its charge leaves both inputs unchanged. The first component distinguishes charge states and the second supplies a learned offset.
 
 ### 22. Elemental references across data sources
 
-For a reference group $`s`$, $`X_s`$ contains atomic fractions $`n_{gZ}/N_g`$ and $`y_s`$ contains cell energies divided by atom count. Write $`b`$ for the shared elemental references. The [alignment calculation](MULTISOURCE_AND_CALIBRATION.md#aligning-energies-at-fixed-composition) first measures the common shift across $`m_s`$ structures,
+Let $`X_s`$ contain composition fractions and $`y_s`$ energies per atom for $`m_s`$ structures in source $`s`$. The shared reference $`b`$ is augmented by a common shift and regularized elemental corrections.
 
 ```math
 d_s=m_s^{-1}\mathbf 1^{\mathsf T}(y_s-X_s b).
 ```
 
-The deviations for the represented elements solve a regularized least-squares problem,
-
 ```math
 (X_s^{\mathsf T} X_s+\lambda_s I)u_s=X_s^{\mathsf T}[y_s-X_s(b+d_s\mathbf 1)].
 ```
 
-The mathematical offset $`\Delta E_{s,Z}=d_s+u_{sZ}`$ uses $`u_{sZ}=0`$ for an element absent from the fitted group. A group with only one example supplies the common shift alone.
-
-The stored coefficient for a fitted species is the absolute energy $`b_Z+d_s+u_{sZ}`$. Only the fallback entry stores the common shift alone. In the [synthetic transfer calculation](MULTISOURCE_AND_CALIBRATION.md#a-controlled-test-with-an-unseen-element), this distinction controls the energy of a structure containing an element absent from one source.
+The reference for element $`Z`$ is $`b_Z+d_s+u_{sZ}`$, with $`u_{sZ}=0`$ for an element absent from the fitted group.
 
 ### 22a. Training-set classification threshold
 
-Let p be the predicted probability of the metallic class and g the positive gap estimate. For a threshold τ, write TPR and FPR for the true- and false-positive rates on the training sample. The decision and the fitted threshold obey
+When the training records contain both classes, the calibration procedure compares thresholds $`\tau=j/100`$ for integers $`15\le j\le 85`$. The positive class consists of records with a vanishing gap. Its probability $`p`$ and the conditional insulating gap $`g`$ determine the point estimate
 
 ```math
 \begin{aligned}
@@ -579,94 +611,96 @@ g&p\lt\tau_*.
 \end{aligned}
 ```
 
-The [calibration grid](../kernel/13_training/07_elastic_losses.py#L606-L641) spans 0.15 to 0.85 at intervals of 0.01. With both classes present, balanced accuracy is one half of one plus the maximized difference. Validation applies the training threshold unchanged. The continuous intraband response has its own carrier parameters.
+Ties favor fewer false positives for reference gaps strictly between zero and 0.25 eV, then proximity to 0.50, then the larger threshold. Validation and test predictions use the threshold selected on the training records.
 
 ### 23. Sheet stiffness and internal relaxation
 
-The [elastic tensor](../kernel/04_geometry/04_elasticity.py#L135) contains two scalars, two traceless second-rank tensors and one fourth-order harmonic. The [sheet projection](../kernel/04_geometry/04_elasticity.py#L3) restricts all four indices to the periodic plane and divides by its area $`A`$. For orthonormal in-plane vectors $`u,v`$, the Mandel basis is
+The in-plane Mandel basis of a sheet with orthonormal axes $`u,v`$ preserves the norm of a symmetric strain tensor.
 
 ```math
 B_1=u\otimes u,\qquad B_2=v\otimes v,\qquad
 B_3=(u\otimes v+v\otimes u)/\sqrt{2}.
 ```
 
-The sheet matrix in N/m is $`C_{ab}=16.02176634\, B_a:\mathcal C:B_b`$ for $`\mathcal C`$ in eV/Å². Its eigenvalues measure the stiffness along orthogonal strain modes. The [stability test](../kernel/13_training/06_elastic_systems.py#L500) selects reference labels for a stress–strain consistency calculation. For complete labels it tests the symmetry and the minimum eigenvalue of the symmetric part. Partial labels supply diagonal checks in fully observed rows.
-
-A separate [energy calculation](../kernel/13_training/05_force_weights.py#L272) eliminates the internal displacements $`x`$ at a stable stationary point. With $`U`$ the cell energy, $`K=U_{xx}`$ and $`\Xi=U_{x\varepsilon}`$, the relaxed stiffness in energy per periodic measure is
+For internal displacements $`x`$, the Hessian $`K=U_{xx}`$ and strain coupling $`\Xi=U_{x\varepsilon}`$ enter the correction to the clamped stiffness. The pseudoinverse acts on the stable internal subspace after projection of the rigid translations.
 
 ```math
 C_{\mathrm{rel}}=C_{\mathrm{cl}}-\frac{\Xi^{\mathsf T} K^+\Xi}{M_d},
 \qquad C_{\mathrm{cl}}=\frac{U_{\varepsilon\varepsilon}}{M_d}.
 ```
 
-The inverse acts on the stable internal modes after projection of rigid translations. Their relaxation lowers the strain energy by a nonnegative quadratic form.
-
-For a trial strain v, the internal load $`Bv`$ with $`B=U_{u\varepsilon}`$ gives the decrease in stiffness,
-
 ```math
 v^{\mathsf T}(C_{\rm cl}-C_{\rm rel})v
-=\frac{(Bv)^{\mathsf T}K^+(Bv)}{M_d}\geq 0 .
+=\frac{(\Xi v)^{\mathsf T}K^+(\Xi v)}{M_d}\geq 0 .
 ```
 
-Equality holds when the strain produces no force on any active internal coordinate. The [field and strain calculation](PHYSICS.md#internal-relaxation-elasticity-and-the-dielectric-response) derives the corresponding dielectric and piezoelectric increments.
+Eliminating stable internal modes can only soften the energy curvature along a prescribed strain direction. In a direct stiffness prediction, the eigenvalues of the symmetric tensor determine mechanical stability. The expression above gives energy per area for a sheet, with the conversion to N/m in [entry 14a](#14a-conservative-force-and-cell-stress).
 
 ### 24. Interband onset and linewidth
 
-Write $`z=\omega+i\eta`$ in photon-energy units. The [retarded threshold](../kernel/05_response/03_causal_response.py#L3) averages a square root over the interval $`[l,h]`$ of squared onset energies. The roots $`a=\sqrt{z^2-l}`$ and $`b=\sqrt{z^2-h}`$ have positive imaginary parts for $`\mathrm{Im}z>0`$. Integration gives
+For a continuum onset $`E_-`$ in eV, set $`E_+=E_-+\min(0.35,\max(0.04,0.15E_-))`$, $`l=E_-^2`$, and $`h=E_+^2`$. The retarded roots $`a=\sqrt{z^2-l}`$ and $`b=\sqrt{z^2-h}`$ have positive imaginary parts for $`\operatorname{Im}z>0`$.
 
 ```math
 V(z)=\frac{1}{h-l}\int_l^h \sqrt{z^2-t}\,dt
 =\frac{2}{3}\left(a+b-\frac{ab}{a+b}\right).
 ```
 
-For a pole of energy $`\Omega_p`$ and width $`\gamma_p`$, let m be the metal fraction. In this section $`U(z)`$ denotes the continuum function. The [oscillator](../kernel/05_response/03_causal_response.py#L27) combines Ohmic damping with the threshold contribution,
+For $`v(E)=\operatorname{Re}V(E+i0^+)`$, the width coefficient samples the continuum at the resonance and one linewidth above the onset.
 
 ```math
 \begin{aligned}
-U(z)&=mz+(1-m)V(z),\qquad
-B_p=1+(\gamma_p/\Omega_p)^2,\\
-K_p(z)&=\frac{N_p}{B_p-(z/\Omega_p)^2-i b_pU(z)} .
+U(z)&=mz+(1-m)V(z),\qquad B_p=1+(\gamma_p/\Omega_p)^2,\\
+v_{\rm eff,p}&=\sqrt{v(\Omega_p)^2+v(E_-+\gamma_p)^2},\\
+\kappa_p&=\frac{2\gamma_p}{\Omega_p[m\Omega_p+(1-m)v_{\rm eff,p}]},\\
+K_p(z)&=\frac{d_p[B_p+\kappa_p\operatorname{Im}U(0)]}
+ {B_p-(z/\Omega_p)^2-i\kappa_pU(z)} .
 \end{aligned}
 ```
 
-The [coefficients](../kernel/05_response/02_residues.py#L390) set the damping at resonance and the intrinsic static weight $`d_p=K_p(0)`$,
+Here $`m`$ is the metallic fraction and $`d_p`$ is the static weight of pole $`p`$. At $`m=0`$, the intrinsic continuum has zero absorption below $`E_-`$. A separate Drude pole carries the intraband current, and the static dispersion integral uses the regular bound-electron response $`\alpha_{\rm b}`$.
 
 ```math
-b_p=\frac{2\gamma_p}{\Omega_p\,\mathrm{Re}\,U(\Omega_p+i0^+)},
-\qquad N_p=d_p[B_p+b_p\,\mathrm{Im}\,U(0)] .
+\begin{aligned}
+A_D(z)&=-\frac{W_D P_\parallel}{z(z+i\gamma_D)},\\
+\operatorname{Re}\alpha_{\rm b}(0)&=\frac{2}{\pi}\int_0^\infty
+  \frac{\operatorname{Im}\alpha_{\rm b}(E+i0^+)}{E}\,dE .
+\end{aligned}
 ```
 
-For $`m=0`$ and $`0\lt\omega\lt\sqrt l`$, $`V(\omega+i0^+)`$ is imaginary and the continuum contributes a real shift. A finite observation width samples the response above the real frequency axis.
-
-In a reciprocal component with no zero-frequency pole, causality fixes the static response through the absorptive part,
-
-```math
-\mathrm{Re}\,\alpha(0)=\frac{2}{\pi}\int_0^\infty
- \frac{\mathrm{Im}\,\alpha(\omega+i0^+)}{\omega}\,d\omega .
-```
-
-The [continuum example](OPTICAL_RESPONSE.md#retarded-continuum) distinguishes the intrinsic edge from a broadened observation.
+For the intrinsic Drude term, $`E\,\operatorname{Im}A_D(E+i0^+)`$ tends to $`W_D P_\parallel/\gamma_D`$ as $`E\to0^+`$. The grid value at exactly zero records the regular Laurent coefficient $`-W_D P_\parallel/\gamma_D^2`$. A finite observation width instead gives $`A_D(i\eta)=W_D P_\parallel/[\eta(\eta+\gamma_D)]`$.
 
 ### 25. Spectral weight and the electron count
 
-The Thomas–Reiche–Kuhn sum rule sets the all-electron scale $`C=N_e k_e\hbar^2/m_e`$ with $`k_e=e^2/(4\pi\epsilon_0)`$. The electron count is $`N_e=\max(\sum_i Z_i-Q,0)`$. Let $`M`$ be the positive semidefinite coefficient of $`-1/z^2`$ in the cell polarizability. The optional [common scale factor](../kernel/05_response/02_residues.py#L415) for $`C>0`$ is
+For a positive electron count, let $`M`$ be the coefficient of $`-1/z^2`$ in the high-energy expansion of the cell response. The available all-electron oscillator strength $`C`$ and the eigenvalues of $`M`$ have units of eV² Å³.
 
 ```math
-f(M)=\frac{C}{[C^8+\mathrm{Tr}(M^8)]^{1/8}},
-\qquad f(M)\lambda_{\max}(M)\le C.
+\begin{aligned}
+C&=k_e\,\frac{\hbar^2}{m_e}\left[\sum_i Z_i-Q\right]_+,\\
+M&=\sum_p d_p[B_p+\kappa_p\operatorname{Im}U(0)]\Omega_p^2 R_p
+  +W_D P_\parallel .
+\end{aligned}
 ```
 
-The inequality follows from $`\mathrm{Tr}(M^8)\ge\lambda_{\max}(M)^8`$. Unresolved transitions may carry the remaining spectral weight. For zero capacity the implementation sets the factor to zero.
+A trace normalization makes the moment dimensionless before eight successive squarings. With the smooth positive part $`\rho_w`$ of [entry 15](#15-charge-equilibrium), a common multiplier $`f`$ bounds all principal strengths,
+
+```math
+\begin{aligned}
+\sigma&=C+\operatorname{tr}M,\qquad c=C/\sigma,\\
+B&=\left[(M+C I)/\sigma\right]^{256},\qquad b=\operatorname{tr}(B)/3,\\
+\Lambda&=\left[b+\sqrt{\tfrac23\lVert B-bI\rVert_F^2+10^{-14}b^2}\right]^{1/256},\\
+f&=\frac{c}{c+\rho_{10^{-5}}(\Lambda-2c)},\qquad f M\preceq C I .
+\end{aligned}
+```
+
+The same bound acts on the excitonic spectrum with the high-energy moment of its bound line and continuum. Each spectrum accounts for the same electrons in the cell.
 
 ### 26. Screening by the local electric field
 
-The independent-particle response is $`A(z)=\sum_p K_p(z)R_p`$. Let $`D\succeq0`$ be the static local-field kernel. With a common charge vertex, the screened response in the random phase approximation is
+A common reaction field $`D`$ screens the bare response $`A=\sum_p K_p R_p`$. Transition-dependent real vertices $`v_p`$ weight each pole separately in the induced field, giving the second expression below.
 
 ```math
 A_{\mathrm{scr}}(z)=A(z)[I+D A(z)]^{-1}.
 ```
-
-For real [mode-dependent vertices](../kernel/05_response/03_causal_response.py#L843) $`v_p`$, the mixed response $`L`$ and charge response $`M_q`$ enter the [Dyson equation](../kernel/05_response/03_causal_response.py#L866) in a fixed matrix order,
 
 ```math
 \begin{aligned}
@@ -675,88 +709,72 @@ A_{\mathrm{scr}}&=A-L(I+D M_q)^{-1}D L .
 \end{aligned}
 ```
 
-At zero frequency, $`A_{\mathrm{scr}}(0)\preceq A(0)`$. At high frequencies the correction is of order $`z^{-4}`$, which leaves the leading oscillator moment unchanged.
-
-For a scalar pole $`A=f/(\Omega^2-z^2)`$ and positive D, elimination of the local field gives $`A_{\rm scr}=f/(\Omega^2+Df-z^2)`$. The resonance moves upward while the static susceptibility decreases. This example explains the direction of the shift in the [screening calculation](OPTICAL_RESPONSE.md#screening-a-pair-of-transitions).
-
 ### 27. Absorption below the interband edge
 
-The [spectral loss](../kernel/13_training/08_optical_losses.py#L112) compares the imaginary part of the calculated response with the tail of a broadened reference. Write $`w_{ia}`$ for the trapezoidal weight of energy $`\omega_i`$ along direction $`a`$. Only intervals observed at both endpoints contribute. A smooth window concentrates the sum below onset $`E_g`$,
-
-```math
-s_i=\mathrm{sigmoid}[(E_g-\delta_m-\omega_i)/\delta_w].
-```
-
-For one eligible sample, the uncapped loss is
-
-```math
-\mathcal L_{\mathrm{gap}}=
-\frac{1-m}{\mathcal N}
-\sum_i\left[\sum_a w_{ia}s_i
-  \left(\mathrm{Im}\chi_{aa}(\omega_i)-b_{ia}\right)\right]_+ .
-```
-
-The baseline $`b_{ia}`$ equals the observed tail when the weighted sum over observed axes at that energy is positive. Otherwise it is zero. The normalization $`\mathcal N`$ contains the weighted window width and a static response scale. The window and scale remain fixed in the backward pass.
-
-### 28. Excitonic oscillator strength
-
-The Bethe–Salpeter equation (BSE) branch [transforms](../kernel/05_response/03_causal_response.py#L624) a positive residue $`R_p`$ using learned scalars $`g_p,h_p`$ and the transverse projector $`P_\perp`$,
+The window $`s_j`$ selects observed trapezoid intervals at nonnegative energies with quadrature weights $`t_{ja}`$. For predicted and reference absorption $`y_{ja}`$ and $`b_{ja}`$ along axis $`a`$, the uncapped penalty is
 
 ```math
 \begin{aligned}
-T_p&=I+\left[\exp(2\tanh(h_p/4))-1\right]P_\perp,\\
-R_p^{\mathrm{BSE}}&=\exp[4\tanh(g_p/4)]\,T_p R_p T_p^{\mathsf T} .
+s_j&=\operatorname{sigmoid}\left[(E_g-0.25-E_j)/0.05\right],\qquad c_{ja}=s_jt_{ja},\\
+\mathcal N&=S\max\left(\sum_{ja}c_{ja},\,0.05n_{\rm axes}\right),\\
+L_{\rm edge}&=\frac{1-m}{\mathcal N}
+ \sum_j\left[\sum_a c_{ja}y_{ja}
+ -\left[\sum_a c_{ja}b_{ja}\right]_+\right]_+ .
 \end{aligned}
 ```
 
-The congruence preserves positive semidefiniteness and retains the mixed longitudinal and transverse components.
+Energies and interval widths are in eV, and the static response scale $`S`$ has a lower bound of one. For a positive cap $`c`$, each eligible spectrum contributes $`c\tanh(L_{\rm edge}/c)`$ to the average.
 
-For an arbitrary probe u, the projected strength is proportional to $`(T_p^{\mathsf T}u)^{\mathsf T}R_p(T_p^{\mathsf T}u)`$. Thus the transformation can change the polarization of the resonance while preserving nonnegative absorption. A shift in the energy reference changes the abscissa, as in the [exciton example](OPTICAL_RESPONSE.md#a-spectrum-on-a-shifted-energy-axis).
+### 28. Excitonic oscillator strength
+
+The causal pole model places the bound poles at $`\pm E_X-i\gamma_X`$ and the continuum onset at $`E_X+E_b`$. The onset recovers the quasiparticle edge when the bound-state energy floor is inactive. A congruence changes each positive semidefinite residue with independent gains for the periodic and open directions.
+
+```math
+\begin{aligned}
+K_X(z)&=\frac{d_X(E_X^2+\gamma_X^2)}{E_X^2-(z+i\gamma_X)^2},\\
+T_p&=I+(\sqrt{h_p}-1)P_\perp,\quad R_p^X=g_pT_pR_pT_p^{\mathsf T},\\
+A_X(z)&=K_X(z)R_X+\sum_{p>1}K_p(z)R_p^X .
+\end{aligned}
+```
 
 ### 29a–c. Second-harmonic generation
 
-In the [three-propagator model](../kernel/05_response/03_causal_response.py#L424), $`J`$ is the normalized virtual transition amplitude with $`J(0)=1`$. The output and input placements of pole $`p`$ give $`A_p=K_p(2z)J(z)^2`$ and $`B_p=K_p(z)J(z)J(2z)`$. The fully symmetric and mixed components have weights
+For the second harmonic of a pump at $`z`$, the two incident fields sample the same complex propagator. The causal oscillator model combines their amplitudes with the emitted field at $`2z`$ through a normalized intermediate response $`J(0)=1`$.
 
 ```math
-W_{\mathrm{sym},p}=\frac{d_p^2}{3}(A_p+2B_p),\qquad
+\begin{aligned}
+J(z)&=\frac{\sum_p m_p K_p(z)/d_p}{\sum_p m_p},\\
+A_p(z)&=K_p(2z)J(z)^2,\qquad B_p(z)=K_p(z)J(z)J(2z),\\
+W_{\mathrm{sym},p}&=\tfrac13 d_p^2(A_p+2B_p),\qquad
 W_{\mathrm{mix},p}=d_p(A_p-B_p).
+\end{aligned}
 ```
 
-At $`z=0`$, both placements reduce to $`d_p`$. Only the fully symmetric term survives, with weight $`d_p^3`$. The incident legs have width $`\eta`$ and the outgoing leg has width $`2\eta`$.
-
-In the [bond term](../kernel/05_response/02_residues.py#L37), exchanging endpoints reverses both the learned bond coefficient and the odd directional tensor. Their product is independent of the bond orientation convention. Spatial inversion of the material reverses the polar third-rank tensor. Inversion-related contributions cancel in a centrosymmetric structure.
-
-The [orthogonal decomposition](../kernel/05_response/05_objectives.py#L523) resolves the 18 input-symmetric components into blocks of dimension 3, 7, 3 and 5. A further nine coordinates record the part antisymmetric under exchange of the two incident fields. For an arbitrary measured tensor $`X`$ the five projections satisfy
+The weights $`m_p`$ select the intermediate transitions. The two placements coincide at zero frequency, leaving only the fully symmetric tensor with coefficient $`d_p^3`$. Five orthogonal sectors partition the squared norm of the finite-frequency response symmetric in its two input indices.
 
 ```math
 \|X\|_F^2=\sum_{s=1}^5\|P_s X\|_F^2 .
 ```
 
-For the [inversion test](OPTICAL_RESPONSE.md#symmetry-controls-on-model-sheets), the tensor law is $`X'_{abc}=R_{ai}R_{bj}R_{ck}X_{ijk}`$ with repeated indices summed. Setting $`R=-I`$ gives $`X'=-X`$. A centrosymmetric structure requires $`X'=X`$, so its bulk electric-dipole second harmonic vanishes. The argument holds at every frequency.
-
 ### 30. Electronic and lattice contributions at zero frequency
 
-The [static matching calculation](../kernel/06_orbitals/01_angular_couplings.py#L215) applies to the bound-electron spectrum. In the intrinsic zero-width limit,
+At fixed strain, the interband tensor at zero frequency supplies the electronic part of the short-circuit response. Each stable mass-weighted mode above the softening interval contributes through its mode charge $`z_\nu`$ and curvature $`\lambda_\nu`$.
 
 ```math
 A_{\mathrm{el}}^{\mathrm{red}}=\lim_{\omega\to0}\mathrm{Re}A_{\mathrm{inter}}^{\mathrm{red}}(\omega),
 \qquad A_{\mathrm{rel}}^{\mathrm{red}}=A_{\mathrm{el}}^{\mathrm{red}}+\Delta A_{\mathrm{ion}}^{\mathrm{red}} .
 ```
 
-The [ionic model](../kernel/05_response/02_residues.py#L263) constructs a cell polarizability $`\sum_i L_i L_i^{\mathsf T}`$ from internal displacement factors. In three dimensions the electronic term includes the vacuum identity and the ionic contribution is an increment. A free-carrier pole has a singular static susceptibility and is treated separately.
-
-For the alternative [internal-mode calculation](../kernel/09_hamiltonian/04_supercells.py#L462), a stable mode ν with effective charge vector $`z_\nu`$ and mass-weighted stiffness $`\lambda_\nu`$ contributes
-
 ```math
-\Delta\alpha_\nu=
- \frac{z_\nu z_\nu^{\mathsf T}}{c_\alpha\lambda_\nu}.
+z_\nu=\sum_i Z_i^*\frac{e_{i\nu}}{\sqrt{m_i}},\qquad
+\Delta\alpha_\nu=\frac{z_\nu z_\nu^{\mathsf T}}{c_\alpha\lambda_\nu}.
 ```
 
-The calculation uses a smooth compliance for modes in the low-frequency window. Equation 20 converts the sum of these volumes to a reduced increment. Only the full bulk dielectric tensor receives a vacuum identity.
+The eigenvector $`e_\nu`$ has unit norm in mass-weighted coordinates. Bulk dielectric increments use $`4\pi\Delta\alpha_\nu/V`$, since the electronic term already contains the identity. The [compliance filter](PHYSICS.md#mode-charges-and-the-optical-limit) acts on curvatures in eV/(Å² u), where u is the unified atomic mass unit. Dimensional reduction follows [entry 20](#20-periodic-measure-and-reduced-polarizability).
 
 ### 31a–c. Bands and optical matrix elements
 
-For Cartesian wave vectors and lattice translations, the Bloch sums and generalized eigenproblem are
+In the cell convention, the phase of each orbital block depends on the translation $`\mathbf R`$ of the neighbor cell.
 
 ```math
 H(\mathbf k)=\sum_{\mathbf R}H(\mathbf R)e^{i\mathbf k\cdot\mathbf R},
@@ -767,21 +785,21 @@ H(\mathbf k)=\sum_{\mathbf R}H(\mathbf R)e^{i\mathbf k\cdot\mathbf R},
 H(\mathbf k)C_n(\mathbf k)=\varepsilon_n(\mathbf k)S(\mathbf k)C_n(\mathbf k),\qquad C^\dagger S C=I.
 ```
 
-The [band calculation](QUANTUM_BAND_AND_EPC.md) uses the occupied and empty states to construct velocity and position matrix elements. The [optical solver](../kernel/08_screening/06_baseline.py) evaluates the linear and second-harmonic response in this basis.
-
-In the orbital-center gauge, let $`H_a,S_a`$ be the Cartesian derivatives including the intra-cell displacement. With residual position matrix $`B^a`$ in the eigenframe, the [covariant velocity calculation](../kernel/07_transitions/01_band_edges.py#L598) gives
+For $`X=H,S`$, a wave vector derivative in the position gauge brings down the full displacement between orbital centers $`\boldsymbol\tau_i`$ and $`\boldsymbol\tau_j+\mathbf R`$. The residual position matrix $`B^a_{mn}`$ in the eigenstate basis accounts for dipoles beyond the orbital centers.
 
 ```math
 \begin{aligned}
+(X_a)_{ij}={}&\sum_{\mathbf R}\mathrm{i}(\mathbf R+\boldsymbol\tau_j-\boldsymbol\tau_i)_a
+  X_{ij}(\mathbf R)e^{i\mathbf k\cdot\mathbf R},\\
 \hbar v^a_{mn}={}&C_m^\dagger
- [H_a-\tfrac12(\epsilon_m+\epsilon_n)S_a]C_n\\
- &+i(\epsilon_m-\epsilon_n)B^a_{mn},\\
+ [H_a-\tfrac12(\varepsilon_m+\varepsilon_n)S_a]C_n\\
+ &+i(\varepsilon_m-\varepsilon_n)B^a_{mn},\\
 r^a_{cv}={}&-i\hbar v^a_{cv}/T_{cv},\qquad
- T_{cv}=\epsilon_c-\epsilon_v .
+ T_{cv}=\varepsilon_c-\varepsilon_v .
 \end{aligned}
 ```
 
-For an insulating independent-particle spectrum, let $`w_{\mathbf k}`$ be the integration weight and g the spin multiplicity. Pairing the positive and negative frequency poles gives the reciprocal polarizability volume,
+Under $`H\mapsto H+\Delta S`$, the change in $`H_a`$ cancels the change in the mean eigenvalue multiplying $`S_a`$. For a gapped system with spin degeneracy $`g`$ and normalized integration weights $`w_{\mathbf k}`$, vertical transitions give the independent-particle polarizability volume
 
 ```math
 \alpha_{ab}(z)=k_e g
@@ -790,28 +808,27 @@ For an insulating independent-particle spectrum, let $`w_{\mathbf k}`$ be the in
 \frac{2T_{cv}}{T_{cv}^2-z^2}.
 ```
 
-The occupied states v and empty states c belong to the same wave vector. The factor $`2/T_{cv}`$ at zero frequency recovers the perturbative denominators of equation 8. The [optical calculation](QUANTUM_BAND_AND_EPC.md#optical-transitions-in-the-orbital-basis) also retains the occupations and possible intraband weight in a metal.
-
 ### 32a–b. Lattice dynamics and polar scattering
 
-For the image convention of the cell-periodic basis, write $`\Phi_{0a\alpha,\mathbf T b\beta}`$ for a force constant between atoms in cells $`0`$ and $`\mathbf T`$. The short-range dynamical matrix is
+For a normal mode $`\nu`$ of the [dynamical matrix](#4-hessian-and-dynamical-matrix), $`\partial_\nu`$ includes the displacement amplitude of the zero-point vibration. For states $`m`$ at $`\mathbf k+\mathbf q`$ and $`n`$ at $`\mathbf k`$, the short-range vertex in the comoving frame uses the symmetric metric derivative.
 
 ```math
-D^{\mathrm{SR}}_{a\alpha,b\beta}(\mathbf q)=
-\sum_{\mathbf T}
-\frac{\Phi_{0a\alpha,\mathbf T b\beta}}{\sqrt{m_a m_b}}\,
- e^{i\mathbf q\cdot\mathbf T}.
+\begin{aligned}
+g^{\rm SR}_{mn\nu}
+&=C_m^\dagger[\partial_\nu H-\tfrac12(\varepsilon_m+\varepsilon_n)\partial_\nu S]C_n,\\
+\delta g_{mn\nu}&=-(\varepsilon_m-\varepsilon_n)C_m^\dagger K_\nu C_n .
+\end{aligned}
 ```
 
-For a mode displacement $`\partial_\nu`$, the short-range matrix element uses the derivative of both the Hamiltonian and the overlap. The electronic factor between states at $`\mathbf k`$ and $`\mathbf k+\mathbf q`$ is
+An inelastic transition in a fixed electronic frame also probes the orbital connection $`K_\nu`$ through $`\delta g`$. For `epc_lab_frame=1`, the translational generator $`T_\nu`$ supplies the approximation
 
 ```math
-C_m^\dagger\left[\partial_\nu H-\frac{\varepsilon_m+\varepsilon_n}{2}\partial_\nu S\right]C_n .
+K_\nu^{\rm tr}=\tfrac12\left[S(\mathbf k+\mathbf q)T_\nu+T_\nu S(\mathbf k)\right].
 ```
 
-The [polar term](../kernel/10_scattering/01_polar_response.py#L310) uses the Born charges and the electronic response with a Coulomb kernel for the periodic dimension. Its amplitude contains $`1-p_{\mathrm{metal}}`$. An optional free-carrier contribution also enters the screening denominator.
+The adjoint of a complex-mode perturbation exchanges the electronic endpoints and reverses the phonon wave vector. The connection correction vanishes at equal energies, while a general inelastic transition also depends on deformation of the orbitals.
 
-For the nonzero Cartesian momentum transfer $`\mathbf Q=\mathbf q+\mathbf G`$, a dipole source is linear in Q. At fixed direction and without free-carrier screening, the Coulomb kernel can cancel or enhance this factor. With wire radius R and $`Q=\|\mathbf Q\|`$, the long-wavelength dependence for a nonzero mode charge is
+In the absence of mobile carriers, the small-wave-number behavior of the longitudinal potential depends on the periodic dimension. For wire radius $`R`$ and wave number $`Q`$, the dipole factor multiplying the Green function gives
 
 ```math
 Q V_d(Q)\ \sim\
@@ -822,4 +839,15 @@ Q|\log(QR)|&d=1,\\
 \end{cases}
 ```
 
-These limits follow from the [dimensional Green functions](QUANTUM_BAND_AND_EPC.md#the-macroscopic-electric-field). The [chain and screening calculation](QUANTUM_BAND_AND_EPC.md#reciprocal-space-limits-in-the-model-calculations) evaluates the kernels at finite momenta. The intrinsic electronic response enters their denominators. The displacement that generates the macroscopic field already accounts for the moving ions.
+For a sheet with normal $`\hat{\mathbf n}`$, define $`\mathbf Q=\mathbf q+\mathbf G`$, $`Q=\|\mathbf Q\|>0`$ and $`z_i=\hat{\mathbf n}\cdot(\boldsymbol\tau_i-\overline{\boldsymbol\tau})`$. In the dipole approximation with scalar range $`\xi`$, the source of a normal field and its value at an orbital center carry opposite phases,
+
+```math
+\begin{aligned}
+s^\perp_{a\beta}&=iQ(\hat{\mathbf n}^{\mathsf T} Z_a^*)_\beta
+  e^{-i\mathbf Q\cdot\boldsymbol\tau_a},\\
+b_i^\perp&=Qz_i e^{i\mathbf Q\cdot\boldsymbol\tau_i},\\
+W^\perp&=-\frac{2\pi k_e}{A_{\rm sheet} Q}e^{-Q^2/(4\xi)} .
+\end{aligned}
+```
+
+The negative weight lowers the squared frequency of a mode carrying a normal dipole. An orbital centered on the mean plane samples zero odd potential even when the normal term changes the vibrational curvature. The [full contraction](QUANTUM_BAND_AND_EPC.md#normal-dipoles-in-a-sheet) uses the same projected source for the force constants and the scattering potential.

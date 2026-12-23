@@ -1,7 +1,5 @@
 # Figure captions
 
-**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**
-
 ## Shared features and staged physical observables
 
 A shared backbone encodes the local environment of each atom in molecules, chains, sheets and bulk crystals. The four planes show scalar, polar vector, axial vector and second-rank tensor channels at the same sites. During the energy calculation, charge and spin information can modify the shared features through a bounded update. The response stage provides the band states and the static dielectric response needed for polar electron–phonon coupling.
@@ -10,7 +8,7 @@ A shared backbone encodes the local environment of each atom in molecules, chain
 
 ## Screening, bound excitons and second-harmonic generation
 
-The independent-particle approximation (IPA) gives the bare spectrum. When the random phase approximation (RPA) includes local-field screening, the main absorption peak shifts to higher energy in this simulated example. The static response combines the zero-frequency electronic polarizability with a separate ionic contribution. In the Bethe–Salpeter equation (BSE) spectrum, electron–hole attraction produces discrete peaks below the continuum edge. In the lower right structure, inversion symmetry cancels the bulk electric-dipole contribution to second-harmonic generation. An optional sum rule uses the electron count to bound the continuum oscillator strength.
+The independent-particle approximation (IPA) gives the bare spectrum. When the random phase approximation (RPA) includes local-field screening, the main absorption peak shifts to higher energy in this simulated example. The static response combines the zero-frequency electronic polarizability with a separate ionic contribution. Electron–hole attraction creates bound states below the continuum. The exciton model assigns optical weight to an effective bound resonance and the continuum of unbound pairs. In the lower right structure, inversion symmetry cancels the bulk electric-dipole contribution to second-harmonic generation. An optional sum rule uses the electron count to bound the continuum oscillator strength.
 
 [Print figure](pdf/Figures/optical-dyson-bse-shg-pipeline.pdf) · [Mechanism and calculation](Reading-notes.md#screening-bound-excitons-and-second-harmonic-generation)
 
@@ -34,6 +32,6 @@ The PyTorch reference implementation and the MLX backend on Apple silicon share 
 
 ## A common energy for atomic, electric and magnetic interactions
 
-The model constructs a neighbor graph from molecular and periodic structures, including inputs from density functional theory (DFT). The E(3)-equivariant graph uses relative positions and separates polar from axial vectors. Spatial inversion reverses the polar vectors and preserves the axial vectors. The layer numbers distinguish physical contributions within the energy calculation. Charge equilibration (QEq) fixes the net charge of each structure and supplies atomic charges for the D4 dispersion correction. Suitable periodic systems can use particle mesh Ewald (PME) electrostatics. The magnetic energy includes exchange, single-ion anisotropy and an optional Dzyaloshinskii–Moriya interaction (DMI). The negative gradients of the total energy in position and spin coordinates give the atomic forces and effective fields, respectively. Each entry in the force-constant matrix is a second derivative of the energy in atomic coordinates. Feature-wise linear modulation (FiLM) returns charge, potential and time-even spin information to the atomic features for a fixed number of updates.
+The model constructs a neighbor graph from molecular and periodic structures, including inputs from density functional theory (DFT). The E(3)-equivariant graph uses relative positions and separates polar from axial vectors. Spatial inversion reverses the polar vectors and preserves the axial vectors. The layer numbers distinguish physical contributions within the energy calculation. Charge equilibration (QEq) fixes the net charge of each structure and supplies atomic charges for the D4 dispersion correction. Periodic boundary conditions determine which lattice images enter the Ewald sum. The solver uses the resulting interaction matrix to determine the stationary charges. Exchange, single-ion anisotropy and the optional Dzyaloshinskii–Moriya interaction (DMI) couple the spins to the lattice. The negative gradients of the total energy in position and spin coordinates give the atomic forces and effective fields, respectively. Each entry in the force-constant matrix is a second derivative of the energy in atomic coordinates. Feature-wise linear modulation (FiLM) returns charge, potential and time-even spin information to the atomic features for a fixed number of updates.
 
 [Print figure](pdf/Figures/mixed-granularity-charge-spin-film.pdf) · [Mechanism and calculation](Reading-notes.md#a-common-energy-for-atomic-electric-and-magnetic-interactions)

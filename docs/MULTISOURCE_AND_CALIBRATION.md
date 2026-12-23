@@ -1,24 +1,24 @@
 # Combining energy references and calibrating electronic response
 
-**Yufeng Zhan and Guohua Hu**
+Displacing an atom at fixed electronic charge changes the energy of its bonds to the neighboring atoms. Two electronic structure methods can agree on that difference even when they assign different absolute energies to the system. A reaction energy assembled across both methods can inherit the entire discrepancy in the reference energies.
 
-Two electronic-structure calculations can agree on the forces in a crystal and assign different zeros to its total energy. A second ambiguity arises when one archive represents the crystal by a primitive cell and another uses a charged supercell. Comparing these energies requires a common reference and an explicit account of the cell size and charge state.
+Cell replication raises a separate issue when the input structure carries a net charge. Doubling a charged wire at fixed carrier density doubles its charge, whereas adding vacuum around the wire leaves both quantities unchanged. In Figure 1 the [archive fields](DATASETS.md#canonical-ragged-hdf5) identify the electronic reference, periodic axes, charge state and observed properties independently for each structure.
 
-Figure 1 follows the molecular and periodic records from their source files to the held-out evaluation. The [archive fields](DATASETS.md#canonical-ragged-hdf5) store the reference, charge, periodic axes and observations separately. The horizontal position of a target in a mask specifies the observable, while the switch below it determines whether it enters the loss.
+![Energy alignment, charge conditioning, observation masks and training thresholds.](assets/proposal/multisource-0d-3d-contract.png)
 
-![Archive labels, reference alignment, charge per atom, selective supervision and threshold calibration.](assets/proposal/multisource-0d-3d-contract.png)
-
-*Figure 1. Physical inputs and observed targets.* The left columns specify energy references and charge states. The right column applies a threshold fixed by the training scores to a separate set of structures.
+**Figure 1. Reference alignment and electronic classification across molecular and periodic archives.** Elemental offsets align the energy zeros, while charge per atom preserves the local input under cell replication. Observation masks select the terms that contribute to a gradient update. The threshold for reporting a vanishing gap follows from the training scores and remains fixed during evaluation.
 
 ## Aligning energies at fixed composition
 
-Two structures with the same composition receive the same elemental correction, so their energy difference is independent of that correction. A balanced reaction also cancels the elemental zeros when every term uses a consistent reference. Mixing conventions across reactants and products can leave a residual even in a stoichiometrically balanced equation.
+An elemental change of reference adds the same energy to every configuration with the same atom counts. Within one convention, the correction also cancels in a balanced reaction because the reactants and products contain equal numbers of each element. Different conventions for the two sides can leave a residual even after balancing the reaction.
 
-The [reference fit](../kernel/02_archives/01_energy_references.py#L77-L188) groups observed training energies by the `energy_reference` identifier supplied for each structure. A source can contain several references, and trajectories from different archives can share one convention. Distinguish the functional, pseudopotentials and applied corrections whenever these define different energy zeros.
+For example, consider the formation of one sheet of $`\mathrm{WS}_2`$ from elemental solids at a common electronic reference. A shift of $`c_{\mathrm W}`$ per tungsten atom and $`c_{\mathrm S}`$ per sulfur atom adds $`c_{\mathrm W}+2c_{\mathrm S}`$ to both sides per formula unit. Changing the reference for the sheet alone adds that entire quantity to its formation energy.
+
+The [reference fit](../kernel/02_archives/01_energy_references.py#L77-L188) groups observed training energies by `energy_reference`. Calculations in different files can share an energy zero, while a single file can include several electronic structure methods. Changes to pseudopotentials, exchange and correlation or elemental corrections can require distinct identifiers even for the same material.
 
 ### Shared atomic energies
 
-The [canonical atomic fit](../kernel/02_archives/01_energy_references.py#L3-L53) uses a design matrix A with one row of **element counts** for each observed training structure. The corresponding entry of E is the total cell energy. In Eq. (1) the vector b contains the shared elemental energies, and the prior μ is the median training energy per atom.
+The [canonical atomic fit](../kernel/02_archives/01_energy_references.py#L3-L53) estimates a common set of elemental energies from the total energies of the training structures. Row $`g`$ of the matrix $`A`$ counts the atoms of each element, and $`E_g`$ is the corresponding cell energy. With $`\mu`$ equal to the median training energy per atom, the fit minimizes $`\lVert Ab-E\rVert^2+\lambda_0\lVert b-\mu\mathbf 1\rVert^2`$ over the elemental coefficients $`b`$.
 
 ```math
 \begin{aligned}
@@ -30,11 +30,13 @@ The [canonical atomic fit](../kernel/02_archives/01_energy_references.py#L3-L53)
 \tag{1}
 ```
 
-The largest singular value of the count matrix sets the scale of the regularizer. A set of geometries with one stoichiometry determines only one linear combination of the elemental energies. The prior fixes the remaining directions, so individual elemental coefficients retain a dependence on the reference convention.
+The scale of the penalty follows the largest singular value of the composition matrix. For a collection of pure water cells, the energies constrain only the combination $`2b_{\mathrm H}+b_{\mathrm O}`$ per molecule. The prior selects the remaining component even when both bond lengths and angles vary throughout the sample.
+
+Cell size affects this fit through the total energy residual. For equal errors per atom, doubling the number of atoms quadruples the squared residual in the shared fit. The subsequent estimate of the difference between reference conventions gives the two records equal weight.
 
 ### Common shifts and source-specific corrections
 
-For reference s the second fit replaces element counts with **atomic fractions**. Divide the count vector and cell energy of each of its mₛ training structures by that structure's atom count. The results form the rows of Xₛ and the entries of the per-atom energy vector yₛ. A primitive cell and its replicated counterpart now carry equal weight in the mean residual. Equation (2) separates the common shift dₛ from the elemental deviations uₛ.
+For reference $`s`$, dividing each count vector and its energy by the number of atoms produces the fractions $`x_g`$ and energy per atom $`y_g`$. The $`m_s`$ rows of $`X_s`$ collect these fractions, and the corresponding entries of $`y_s`$ collect the energies. Their mean residual against the shared fit gives the common shift $`d_s`$ about which the elemental corrections $`u_s`$ vary.
 
 ```math
 \begin{aligned}
@@ -47,7 +49,7 @@ G_s &= X_s^{\mathsf T}X_s,\\
 \tag{2}
 ```
 
-The last solve uses a column for each element represented in the training rows of reference s. The [solver](../kernel/02_archives/01_energy_references.py#L86-L120) counts these elements as kₛ and forms the diagonal of Gₛ. For a single observation the fit estimates the common shift dₛ and sets the entire vector uₛ to zero. For larger samples let aₛ and cₛ denote the maximum and mean of this diagonal. The ridge in Eq. (3) increases the influence of the common shift in small samples.
+A single structure determines a mean shift but supplies no compositional contrast, so the [solver](../kernel/02_archives/01_energy_references.py#L86-L120) sets $`u_s=0`$ for that reference. For multiple structures, the linear system retains the $`k_s`$ elements that occur in the group. The maximum $`a_s`$ and mean $`c_s`$ of the retained diagonal entries of $`G_s`$ determine the ridge strength.
 
 ```math
 \lambda_s =
@@ -59,7 +61,11 @@ The last solve uses a column for each element represented in the training rows o
 \tag{3}
 ```
 
-The [energy readout](../kernel/11_energy/01_potential.py) stores an **absolute coefficient** for each fitted element under its atomic number. The `__default_shift__` entry instead stores a **difference** from the baseline. Table 1 specifies which terms enter the atomic sum when the source lacks a coefficient for an element. Adding the shared baseline twice to a fitted entry would create a composition-dependent error.
+The regularizer acts most strongly along directions with little variation in composition. A nonzero singular value $`\sigma`$ of $`X_s`$ gives a factor $`\sigma^2/(\sigma^2+\lambda_s)`$ multiplying the unregularized correction in the corresponding direction. Each component orthogonal to the span of the observed composition vectors retains its shifted baseline.
+
+The [energy readout](../kernel/11_energy/01_potential.py) looks up each fitted coefficient by atomic number. Each entry already includes the common baseline, so its value enters the atomic sum directly. The separate `__default_shift__` entry stores only the difference $`d_s`$ needed for a species missing from that group.
+
+**Table 1. Atomic contributions to the energy reference.** The shared model table contains every element in the calculation. A reference group may cover only a subset of those elements. The last row applies when the training set supplies no offset for that group.
 
 | Training information for element Z and reference s | Coefficient entering the atomic sum |
 | --- | --- |
@@ -67,21 +73,29 @@ The [energy readout](../kernel/11_energy/01_potential.py) stores an **absolute c
 | Element absent from this group but present in the model | Shared elemental energy plus common shift |
 | No fitted entry for the group | Shared elemental energy |
 
-*Table 1. Reference applied to one atom.* The default shift transfers a reference zero to a species already represented by the model's element table.
+The [training loop](../kernel/15_execution/03_training_loop.py#L868-L883) enables `fit_energy_reference_offsets` by default and gives priority to an explicit coefficient table. Both the [streaming](../kernel/02_archives/01_energy_references.py#L122-L188) and [in-memory](../kernel/02_archives/01_energy_references.py#L191-L236) paths omit the additional fit when all observed training energies share one reference. The independent `source_identity` field locates the file for [topology reuse](../kernel/02_archives/01_energy_references.py#L239-L260).
 
-The [training loop](../kernel/15_execution/03_training_loop.py#L868-L883) enables `fit_energy_reference_offsets` by default, with an explicit coefficient table taking precedence. Both [streaming](../kernel/02_archives/01_energy_references.py#L122-L188) and [in-memory](../kernel/02_archives/01_energy_references.py#L191-L236) calculations skip the additional fit when the source has a single reference. Assign explicit reference identifiers when pooling different energy conventions. The separate `source_identity` entry allows the stream to identify the file for [topology reuse](../kernel/02_archives/01_energy_references.py#L239-L260).
+Separating [physical parents](DATASETS.md#partitioning-related-structures) before the fit keeps a strained cell and its equilibrium geometry in the same partition. Neighboring points on a distortion path carry nearly identical information about the source offset. A shift inferred from the entire path would already include the energy residual of any point later assigned to validation.
 
-For a subsampled canonical stream the reference fit can use the full eligible training partition before the loader selects a subset. The [integrated sheet calculation](../tests/test_kernel_regression.py#L10163-L10196) estimates the offsets before applying a cap to the foundation rows used for gradient updates. The [packed OMat24 curriculum](DATASETS.md#composite-packed-tiers) uses its own foundation reference and masks the embedded response energies during joint optimization.
+The rows used to estimate a reference can outnumber those sampled for gradient updates. In the [integrated sheet calculation](../tests/test_kernel_regression.py#L10224-L10255), the full eligible training partition determines the offsets before the loader limits the number of foundation structures. The [packed OMat24 curriculum](DATASETS.md#composite-packed-tiers) retains the foundation energy convention and masks energies in the embedded response data during joint training.
 
 ### Consequences for derivatives
 
-At fixed composition, a reference correction stays constant under a displacement, a homogeneous strain or a change of spin. Differentiation removes this additive constant from the forces, stresses, magnetic fields and Hessian of the total energy. Two geometries with the same element counts retain their relative energy and original forces at fixed model weights.
+At fixed composition and charge, the reference energy is constant under displacement, homogeneous strain and spin rotation. Its derivatives vanish in the forces, stresses, magnetic fields and Hessian at fixed model weights. The correction can change the energies entering a training loss and thereby affect the parameters learned during optimization.
 
-A comparison along the same distortion path can distinguish an energy offset from a difference between electronic methods. Plot the aligned energy difference against displacement and compare its slope with the difference between the corresponding force components, including the force sign. A nonzero slope requires separate references for the underlying surfaces or a model that conditions the energy on the electronic method.
+A common distortion path separates a change of energy zero from a change of bonding. Let $`R_i(t)`$ describe the trajectory of atom $`i`$ at fixed cell and field in two calculations labeled A and B. Differentiating the difference between their aligned energies connects its slope to a force measurement.
+
+```math
+\frac{\mathrm d}{\mathrm dt}\left(E_{\mathrm A}-E_{\mathrm B}\right)
+= -\sum_i\left(\mathbf F_i^{\mathrm A}-\mathbf F_i^{\mathrm B}\right)
+\cdot\frac{\mathrm d\mathbf R_i}{\mathrm dt}.
+```
+
+Only the component of the force difference parallel to the chosen displacement contributes to this slope. A scan along several independent directions can resolve differences hidden by a single symmetry direction. Near a shared stationary point, a difference in curvature likewise survives alignment and can change the corresponding vibrational frequencies. Reproducing two different forces on identical nuclei requires a method label that can modify the interactions themselves.
 
 ## A controlled test with an unseen element
 
-Consider two synthetic records containing two silicon atoms each, with the energy axis of B raised by 0.4 eV per atom. The shared baseline assigns −5 eV per atom to silicon and −4 eV per atom to sulfur. One observation of B determines its common shift, which also applies to sulfur even though neither record contains sulfur.
+Consider a model with shared elemental energies of −5 eV for silicon and −4 eV for sulfur. Two synthetic structures each contain two silicon atoms, with reference B raised by 0.4 eV per atom relative to A. The single B observation fixes its common shift and transfers that shift to sulfur.
 
 ```python
 from types import SimpleNamespace
@@ -101,9 +115,26 @@ np.testing.assert_allclose(table["B"]["14"], -4.6)
 np.testing.assert_allclose(prior[1] + table["B"]["__default_shift__"], -3.6)
 ```
 
-The B coefficient for sulfur is −3.6 eV per atom after this transfer. Quantifying the resulting error requires a reference calculation for a composition containing the missing element.
+The resulting coefficient for sulfur in B is −3.6 eV per atom. The silicon observations alone cannot determine how closely sulfur follows the same offset. A test on a compound containing the missing species exposes the resulting error.
 
-The [larger numerical experiment](assets/scripts/generate_kernel_figures.py#L893-L944) constructs 120 compositions per reference using silicon, sulfur, molybdenum and tungsten. Tungsten appears in the training compositions of A and B and is absent from those of C and D. Independent Gaussian noise has a standard deviation of 0.03 eV per atom, with random seed 42. For each reference, Table 2 compares the known and reconstructed shifts of one WS₂ formula unit.
+The [synthetic composition experiment](assets/scripts/generate_kernel_figures.py#L920-L969) takes 120 samples per reference from a model of silicon, sulfur, molybdenum and tungsten. For each element, the sampled count ranges uniformly from zero to three, with tungsten excluded in C and D. Two silicon atoms replace an empty draw, and Gaussian noise with standard deviation 0.03 eV per atom perturbs the training energies.
+
+All four calculations use elemental energies of $`(-5.42,-4.13,-10.85,-12.96)`$ eV in the order Si, S, Mo and W. The rows of the following matrix give the prescribed shifts in the same order, in electronvolts per atom. In C and D the last column enters the test energy but has no effect on any training observation.
+
+```math
+\begin{array}{c|rrrr}
+ & \mathrm{Si} & \mathrm{S} & \mathrm{Mo} & \mathrm{W}\\
+\hline
+\mathrm A & 0 & 0 & 0 & 0\\
+\mathrm B & -0.62 & -0.58 & -0.66 & -0.60\\
+\mathrm C & 0.38 & 0.41 & 0.34 & 0.39\\
+\mathrm D & -1.15 & -1.10 & -1.22 & -1.18
+\end{array}
+```
+
+Each reference assigns a known energy to a single formula unit of tungsten disulfide. The [numerical record](assets/generated/figure_provenance.json) reports the absolute error per atom against this value after fitting the noisy compositions with random seed 42. In A the shared baseline is exact by construction, so the scatter in the training energies introduces a small error.
+
+**Table 2. Absolute errors for synthetic tungsten disulfide energies.** The shared reference uses the prescribed elemental baseline. Both fitted estimates use identical coefficients for every observed element. They differ only in the offset applied to tungsten in C and D.
 
 | Absolute error in eV per atom | A | B | C | D |
 | --- | ---: | ---: | ---: | ---: |
@@ -111,23 +142,21 @@ The [larger numerical experiment](assets/scripts/generate_kernel_figures.py#L893
 | Fitted coefficients with zero shift for absent elements | 0.00799 | 0.00184 | 0.13606 | 0.38577 |
 | Fitted coefficients with common shift for absent elements | 0.00799 | 0.00184 | 0.01027 | 0.00065 |
 
-*Table 2. Synthetic tungsten disulfide energies.* The [numerical record](assets/generated/figure_provenance.json) gives the unrounded residuals. Each comparison uses one fixed test composition per reference.
+![Reference errors, charge scaling under replication and target sensitivity.](assets/generated/multisource-alignment-and-charge.png)
 
-Within each of C and D, the last two fits in Table 2 use the same sulfur coefficient. The separation of their bars in panel a of Figure 2 isolates the choice of tungsten coefficient within each source. The shared baseline is exact for A by construction, so fitting noisy samples introduces a small error there.
+**Figure 2. Energy offsets, cell replication and target scales.** In panel a, the error axis is linear below 0.001 eV per atom and logarithmic above it. Panel b compares a primitive cell with a supercell carrying four times its charge. Panel c gives the local sensitivity of a transformed target to a change in its physical value.
 
-![Reference errors on synthetic tungsten disulfide, a charge-conditioned supercell and derivatives of transformed labels.](assets/generated/multisource-alignment-and-charge.png)
+For a formula unit of $`\mathrm{WS}_2`$, the transferred tungsten offset changes the predicted energy per atom by $`d_s/3`$. The signed residual per atom is $`(\Delta b_{\mathrm W}+2\Delta b_{\mathrm S})/3`$, where each $`\Delta b`$ denotes the fitted coefficient minus its prescribed value. The absolute errors in Figure 2a depend on the relative signs of these two contributions.
 
-*Figure 2. Reference choice, cell replication and target scale.* The energy-error axis in a is linear below 0.001 eV per atom and logarithmic above it. Panels b and c show the charge response and local sensitivity of transformed labels.
-
-For reference D the common shift reduces the error from 0.38577 to 0.00065 eV per atom. In reference C the error falls from 0.13606 to 0.01027 eV per atom. This transfer depends on how closely the unknown elemental shift follows the common offset in each synthetic source.
+In D the tungsten contribution is +20.73 meV per formula unit, while the two sulfur atoms contribute −22.68 meV together. This cancellation leaves an absolute error of 0.65 meV per atom. In C the corresponding terms have the same sign, leaving 10.27 meV per atom even after transfer of the common shift.
 
 ## Charge and cell replication
 
-The same nuclei at the same positions can represent different charge states. The [local charge descriptor](../kernel/03_backbone/07_readout.py#L70) supplies the pair (Q/N, 1) to a bias-free linear map. The model adds the resulting vector to the scalar features immediately before the local energy readout. [PyTorch](../kernel/11_energy/01_potential.py) and [MLX](../kernel/12_mlx/04_propagation.py#L400-L440) apply this two-component map at the same point in the calculation of the local energy.
+A charge state distinguishes electronic configurations that have identical nuclear positions. Immediately before the energy readout, the [local charge descriptor](../kernel/03_backbone/07_readout.py#L70) maps $`(Q/N,1)`$ to a scalar feature increment through a bias-free linear transformation. Both [PyTorch](../kernel/11_energy/01_potential.py) and [MLX](../kernel/12_mlx/04_propagation.py#L400-L443) add this increment to the local features of every atom.
 
-The charge map starts at zero, although its constant channel can contribute to a neutral structure after training. At the default setting `condition_charge=None`, the [training scan](../kernel/15_execution/03_training_loop.py#L528-L560) enables the map when a finite training charge exceeds 10⁻⁶ elementary charges in magnitude. Choosing `True` or `False` fixes the architecture independently of the charge states represented in the training sample. At prediction time the model assumes neutrality for an omitted charge, so a charged structure requires its net charge as input.
+The map starts at zero and can learn a constant contribution even for a neutral system. With `condition_charge=None`, the [training scan](../kernel/15_execution/03_training_loop.py#L528-L560) enables the map if a finite training charge exceeds $`10^{-6}`$ elementary charges in magnitude. An explicit `True` or `False` fixes this choice independently of the sample, and prediction assumes neutrality when the net charge is absent.
 
-For equivalent periodic neighborhoods, replicating the cell m times while scaling its total charge by m leaves the descriptor unchanged. Summing the equivalent atomic contributions then gives the second equality in Eq. (4).
+Replicating a periodic cell $`m`$ times at fixed charge density multiplies its atom count and net charge by the same factor. Every site retains both its local environment and its charge descriptor. The sum of equivalent site energies then scales with the number of copies.
 
 ```math
 \frac{mQ}{mN}=\frac{Q}{N},
@@ -136,46 +165,51 @@ E_{\mathrm{local}}^{(m)}(mQ)=mE_{\mathrm{local}}^{(1)}(Q).
 \tag{4}
 ```
 
-The [replication test](assets/scripts/generate_kernel_figures.py#L961-L1004) uses a two-site silicon–oxygen sheet, a 2 × 2 supercell and 21 primitive charges from −2 to +3 elementary charges. The calculation isolates the ground energy in double precision with nonzero charge weights and all response terms disabled. The largest discrepancy after division by four was 1.11 × 10⁻¹⁶ eV.
+The [replication test](assets/scripts/generate_kernel_figures.py#L990-L1036) compares a two-site silicon–oxygen sheet with a $`2\times2`$ supercell at 21 primitive charges between −2 and +3 elementary charges. The charge map varies the local features while the atom positions remain fixed. The example uses seed 19 and charge weights spaced uniformly between −0.18 and 0.24. Disabling the response terms isolates the contribution of the local energy, which spans 0.18015 eV over the sweep.
 
-Holding Q fixed while increasing the number of atoms changes Q/N and describes a different experiment. In a coupled calculation the [charge-equilibration solve](PHYSICS.md#electrostatics-and-polarization) also enforces the specified sum over site charges. The two operations constrain different aspects of the charge state.
+In double precision the largest difference between the primitive energy and one quarter of the supercell energy was $`1.11\times10^{-16}`$ eV. Holding the net charge fixed during replication would instead dilute the carriers over a larger cell. In a coupled calculation, the [charge equilibration solve](PHYSICS.md#electrostatics-and-polarization) distributes the prescribed total charge among sites according to their local chemical environments.
 
 ## Boundary conditions and physical units
 
-The [periodic geometry](../kernel/04_geometry/01_geometry.py) uses the independent periodic vectors to define the measure in Table 3. A large vacuum dimension can be numerically convenient for a sheet calculation. Counting that vacuum in the reference area would make the inferred material response depend on a simulation setting.
+The [periodic geometry](../kernel/04_geometry/01_geometry.py) sets the measure that converts an extensive derivative to a material response. Stretching a wire changes the length conjugate to its axial tension, whereas changing the transverse vacuum leaves this length fixed. The corresponding measure for a sheet is the area spanned by its two periodic vectors.
 
-| Periodic rank | Measure | Mechanical target | Reduced electronic response |
-| --- | --- | --- | --- |
-| Molecule, 0 | Unity | No bulk stress | Molecular polarizability in Å³ |
-| Wire, 1 | Length of the periodic vector | Axial `stress_wire` in eV Å⁻¹ | Polarizability per length in Å² |
-| Sheet, 2 | Area spanned by the two periodic vectors | In-plane `stress_sheet` in N m⁻¹ | Polarizability per area in Å |
-| Bulk, 3 | Absolute cell determinant | Cauchy `stress` in eV Å⁻³ | Dimensionless dielectric increment |
+**Table 3. Transformations of reference labels under changes of cell.** A repeated cell contains $`m`$ identical motifs. The [mechanical and electric units](PHYSICS.md#mechanical-normalization) refer to the physical periodic subspace. These transformations assume the same physical state and electrostatic boundary.
 
-*Table 3. Mechanical and electric measurements by periodic rank.* A bulk dielectric increment excludes the identity tensor. The full dielectric tensor includes it once.
+| Change in representation | Extensive quantities | Quantities preserved |
+| --- | --- | --- |
+| Replicate along a periodic axis | Energy, total charge and cell polarizability scale by $`m`$ | Energy and charge per atom, stress and reduced polarizability |
+| Add vacuum along an open axis | The physical cell response retains its value in the isolated limit | Periodic measure and number of sites |
+| Rotate the structure and cell together | Vector and tensor components rotate with the frame | Scalar energy, stress eigenvalues and tensor norms |
 
-Figure 3 separates changes in the simulation box from changes in the atomic structure. Panels a and b keep the model weights fixed while varying the vacuum height and the in-plane geometry, respectively. Panel c fixes the classification threshold learned from training scores and compares errors in two independent populations.
+![Vacuum dependence, sheet stiffness and classification of synthetic scores.](assets/generated/dimensional-mechanics-and-calibration.png)
 
-![Response to vacuum height, calculated sheet stiffness and a classifier evaluated on independent scores.](assets/generated/dimensional-mechanics-and-calibration.png)
+**Figure 3. Variations in geometry and electronic classification at fixed parameters.** Panel a changes the height of the simulation box, while panel b changes the in-plane geometry. The ×2 markers identify pairs of overlapping points. The vertical line in panel c locates the threshold selected on the training scores.
 
-*Figure 3. Geometry and classification controls.* Panel a varies the vacuum height and panel b varies the sheet geometry. The ×2 markers denote pairs of points that overlap at the plotted scale. The vertical line in c gives the threshold determined on training scores.
+The [vacuum calculation](assets/scripts/generate_kernel_figures.py#L1112-L1152) keeps a three-site sheet centered at nine box heights between 12 and 32 Å. The reduced in-plane polarizability $`\alpha_{xx}`$ and sheet stiffness $`C_{11}`$ each have zero numerical spread in double precision. Volume normalization would reduce the response to 37.5% of its initial value at the largest height.
 
-The [vacuum calculation](assets/scripts/generate_kernel_figures.py#L1084-L1136) keeps a three-site sheet centered as the box height increases through nine values from 12 to 32 Å. The in-plane components αₓₓ and C₁₁ each had zero numerical spread in double precision. Volume normalization introduces a factor of 12/32 at the largest height, leaving 37.5% of the value at 12 Å.
+In the [distortion calculation](assets/scripts/generate_kernel_figures.py#L1171-L1205), the [elastic readout](../kernel/04_geometry/04_elasticity.py#L3-L24) combines isotropic and angular terms into a symmetric Mandel matrix. Its coefficients determine the sign of each eigenvalue. The example fixes the model seed at 31, sets the two scalar biases to 2.4 and 0.85, and varies the geometry seed from 100 through 111.
 
-The [distortion calculation](assets/scripts/generate_kernel_figures.py#L1140-L1197) keeps the model weights fixed at seed 31 and uses geometry seeds 100 to 111. The twelve in-plane areas range from 8.51 to 10.14 Å². The lowest eigenvalue of the symmetric Mandel stiffness varies from 7.91 to 9.43 N m⁻¹ across these geometries. Its positivity tests the stiffness construction on this sample of distorted cells.
+The lowest eigenvalue ranges from 7.91 to 9.43 N/m for cell areas between 8.51 and 10.14 Å². Multiplying each eigenvalue by its area recovers the cell coefficient for the softest normalized strain mode. In this conversion one electronvolt per square angstrom corresponds to 16.02176634 N/m. The resulting interval of 5.00783 to 5.00792 eV shows that area normalization accounts for nearly all the trend in panel b of Figure 3.
 
 ## Supervision with sparse labels
 
-The [Neo inventory](DATASETS.md#observations-by-target) gives 662 structures with Born effective charges in each of Standard and Large. Increasing the total number of structures without adding such labels lowers the chance of drawing one in a random batch.
+Increasing the number of energy and force observations can make a particular response harder to sample. In the [Neo inventory](DATASETS.md#observations-by-target), Standard contains 46,414 structures and Large contains 613,267. Each inventory includes 662 structures with Born effective charges.
+
+For $`r`$ observed structures among $`N`$ records, a uniform draw of $`b`$ distinct records misses that observable with probability $`\binom{N-r}{b}/\binom{N}{b}`$. A draw of 64 from the complete inventories would miss Born charges with probabilities of 39.85% in Standard and 93.32% in Large. Actual training batches draw from the eligible training partition, whose label frequencies govern the opportunities for joint supervision.
 
 ### Allocation within a batch
 
-The [batch sampler](../kernel/15_execution/02_sampling.py#L3-L163) combines the force and stress strata with the available response labels. For a population containing both gap classes, the [ordering routine](../kernel/17_interfaces/03_sheet_training.py#L56-L92) places one member of each class in as many batches as possible. The remaining structures fill the open places in each batch. A short final batch or a limit on edges can alter the realized composition.
+The [batch sampler](../kernel/15_execution/02_sampling.py#L3-L163) uses masks for forces and stresses to determine the mechanical strata. During joint or response training, selected auxiliary targets enter the ordering when their weights are positive and their coverage falls below half the sample. These targets include optical spectra, ionic and relaxed polarizabilities, sheet stiffness and binding energy per area.
 
-A sample of sixteen structures with three zero-gap records can fill four batches of four. Without repetition, the rarer class can occur in at most three of those batches. Reordering the rows distributes those observations through the epoch while retaining the empirical class frequencies before any capacity restrictions.
+Born charges enter the response loss through their observation masks. The selection of structures and source archives determines their frequency in an epoch. A larger fraction of periodic structures with stress data need not increase this frequency.
 
-The [force strata](../kernel/13_training/05_force_weights.py#L3-L65) use periodic rank, configuration type and the largest observed atomic force norm. The intervals end at 0.01 eV Å⁻¹ inclusive for the quiet group and start at 0.5 eV Å⁻¹ for the high-force group. Two structures with the same maximum force can enter different strata through their periodic rank or configuration type.
+For a sample with both gap classes, the [ordering routine](../kernel/17_interfaces/03_sheet_training.py#L56-L92) places one member of each class in as many batches as possible. The remaining structures occupy the open places subject to capacity and edge limits. Suppose sixteen structures include three with a measured zero gap. When four batches of four exhaust the sample without replacement, at most three batches can contain both classes. Distributing the three zero-gap examples among separate batches preserves the frequency of each class over the epoch.
 
-The `balance_force_stress_batches` switch controls batch ordering and, when `stratify_force_weights=None`, the relative force weights in the loss. An explicit `False` retains the supplied force weights while permitting balanced batches. When enabled, the weight of an observed atom in structure i follows Eq. (5). Here aᵢ counts observed atoms, nₕ counts observed structures in stratum h of that batch and nₘₐₓ is the largest such count.
+Force sampling also depends on the magnitude of the largest observed atomic force in each structure. The [force strata](../kernel/13_training/05_force_weights.py#L3-L65) group structures by periodic rank, configuration type and this maximum norm. The quiet interval extends through 0.01 eV/Å, and the high-force interval begins at 0.5 eV/Å.
+
+The `balance_force_stress_batches` option controls batch ordering. With `stratify_force_weights=None`, the same switch controls the relative importance of force observations in the training objective. Setting `stratify_force_weights=False` preserves the supplied weights while allowing the sampler to balance batches.
+
+When force weighting is active, $`a_i`$ counts atoms with observed forces in structure $`i`$. Within its batch, $`n_h`$ counts structures with force observations in stratum $`h`$ and $`n_{\max}`$ is the largest such count. For atom $`j`$ the original confidence weight $`w_{ij}`$ enters the training objective with the following adjustments.
 
 ```math
 w'_{ij}=\frac{w_{ij}}{a_i}
@@ -183,11 +217,11 @@ w'_{ij}=\frac{w_{ij}}{a_i}
 \tag{5}
 ```
 
-Dividing by aᵢ prevents a large cell from acquiring extra influence simply through its atom count. A stratum represented by one structure among nine in the largest stratum receives a factor of three. The validation report counts observed force components in physical units.
+Dividing by the number of observed atoms gives each structure the same aggregate weight for uniform confidence within one stratum. A stratum with one structure receives a factor of three when the largest stratum has nine. The upper bound of four limits the contribution of isolated configurations, while validation reports errors per observed force component in physical units.
 
 ### Robust residuals and target scales
 
-A fixed absolute error in polarizability can dominate a squared loss when the reference spans several orders of magnitude. The [auxiliary loss](../kernel/13_training/08_optical_losses.py#L214-L265) compresses the prediction and target separately before comparing them. Equation (6) gives the transformation and its slope for positive scale s.
+An error of one cubic angstrom represents a different fraction of the electronic polarizability in a small molecule and a large cluster. The [auxiliary loss](../kernel/13_training/08_optical_losses.py#L214-L265) compares a transformed prediction with a separately transformed target. For a positive scale $`s`$, the derivative of this transformation determines the local sensitivity to a change in the target.
 
 ```math
 f_s(y)=s\,\mathrm{asinh}(y/s),
@@ -196,7 +230,9 @@ f'_s(y)=\frac{1}{\sqrt{1+(y/s)^2}} .
 \tag{6}
 ```
 
-The slope in Figure 2c falls from one at the origin to about 0.10 at ten times the scale. The transformation reduces the sensitivity to large residuals in the tails while preserving the order of the target values. The areal binding energy uses a scale of 50 meV Å⁻², and Table 4 lists the [polarizability scales](../kernel/13_training/05_force_weights.py#L144-L148) controlled by `polarizability_asinh_scales`.
+Small values retain their original scale because the slope approaches unity near the origin. At ten times the scale, the slope has fallen to about 0.10 in Figure 2c. For two large positive values the transformed difference approaches $`s\log(\hat y/y)`$, so equal fractional errors incur comparable penalties.
+
+**Table 4. Compression scales for observed polarizabilities.** Periodic rank fixes the units of each column. The `polarizability_asinh_scales` setting can override the [default scales](../kernel/13_training/05_force_weights.py#L144-L148) separately for each response. A distinct Huber scale sets the crossover between quadratic and linear penalties on the transformed difference.
 
 | Reduced response | Molecule (Å³) | Wire (Å²) | Sheet (Å) | Bulk (dimensionless) |
 | --- | ---: | ---: | ---: | ---: |
@@ -204,23 +240,25 @@ The slope in Figure 2c falls from one at the origin to about 0.10 at ten times t
 | Ionic | 10 | 5 | 5 | 2 |
 | Relaxed | 25 | 15 | 5 | 8 |
 
-*Table 4. Compression scales for the observed tensors.* Each column uses the units of its own periodic measure. The comparison uses the difference between transformed values, followed by a separate residual scale.
+The areal binding energy uses a compression scale of 50 meV/Å² and a Huber scale of 5 meV/Å². This separation allows the loss to respond quadratically to small errors near weak binding. In strongly bound structures the logarithmic dependence reduces the contribution from a given absolute energy error.
 
-For sheet stiffness, the loss acts on the root mean square of the observed Mandel residuals. For a fully observed tensor, this norm is invariant under rotation of the in-plane axes. Clipping each Cartesian entry separately would give a different loss after rotation. The [elastic consistency term](../kernel/13_training/07_elastic_losses.py#L3-L101) compares the response with derivatives of the potential energy.
+For sheet elasticity, applying the Huber penalty to the root mean square of the observed Mandel residuals preserves rotation invariance for a complete tensor. A rotation of the in-plane axes mixes its entries through an orthogonal transformation, leaving the Frobenius norm fixed. The [elastic consistency term](../kernel/13_training/07_elastic_losses.py#L3-L101) compares the predicted response with the curvature of the energy along sampled strain directions.
 
-Broadening an interband resonance spreads some of its spectral weight below the nominal absorption edge. The [subgap loss](../kernel/13_training/08_optical_losses.py#L112-L190) integrates over observed intervals and subtracts the reference tail before penalizing positive excess. For bulk data it removes the dielectric identity contribution from the static normalization. Only the observed part of the subgap region contributes to the comparison with the broadened reference.
+Spectral broadening can move part of an interband resonance below the nominal absorption edge in the reference calculation. The [subgap loss](../kernel/13_training/08_optical_losses.py#L112-L190) integrates both spectra over observed intervals and penalizes excess weight above this reference tail. For a bulk crystal the static normalization uses the dielectric increment after subtracting the identity contribution.
 
 ## Selecting a metal threshold on the training split
 
-The electronic prior estimates two quantities for each structure, a probability of zero gap and the size of a positive gap. The decision rule reports zero when the probability reaches the threshold τ and the positive estimate otherwise. The [class mask](../kernel/01_foundations/06_hdf5.py#L403-L444) marks a measured zero as metallic and a gap above 10⁻⁴ eV as gapped. A strictly positive value at or below this resolution receives neither class.
+The electronic prior estimates a probability of zero gap and a continuous gap conditional on the material being gapped. A probability at or above the reporting threshold $`\tau`$ yields a zero gap. Otherwise the reported gap takes the continuous estimate.
 
-The primary band gap and the independent-particle approximation (IPA) gap can describe different electronic references. On a shared axis, a valid primary observation takes precedence over an IPA label on the same row. When the two gaps refer to distinct axes, each contributes to the training count on its own axis. The [single-class check](../kernel/15_execution/03_training_loop.py#L1001-L1040) disables `w_zero_gap` when exactly one class is present, retaining the configured weights for applicable positive-gap and onset terms.
+The [class mask](../kernel/01_foundations/06_hdf5.py#L405-L412) assigns an observed zero to the metallic class and values above $`10^{-4}`$ eV to the gapped class. A strictly positive value at or below that resolution remains unclassified. The [single-class check](../kernel/15_execution/03_training_loop.py#L1002-L1040) disables `w_zero_gap` when exactly one class occurs, retaining the applicable positive-gap and onset objectives.
 
-The [classification objective](../kernel/13_training/08_optical_losses.py#L66-L111) weights the class contributions in proportion to their counts. A balanced decision statistic gives equal importance to the two conditional success rates even when one class dominates the archive.
+The primary band gap and the gap in the independent-particle approximation (IPA) can refer to different electronic calculations. When both describe the same energy axis, an observed primary gap takes precedence over the IPA label. On separate axes, a zero primary gap and a resolved positive IPA gap contribute one observation to each class.
+
+The [classification objective](../kernel/13_training/08_optical_losses.py#L66-L111) weights the mean score for each class by its observed fraction. For a constant predictor, the binary log loss reaches its minimum at the observed fraction of metals. One metal per three insulators therefore favors a metallic probability of one quarter. The choice of a reporting threshold depends separately on the costs of missing a metal and misclassifying a gapped material.
 
 ### Training scores and the decision rule
 
-Equation (7) uses the true-positive rate (TPR) for the fraction of zero-gap structures correctly classified as metallic. The false-positive rate (FPR) is the fraction of gapped structures classified as metallic. Maximizing balanced accuracy (BA) gives the same ordering as maximizing Youden's statistic J.
+The true-positive rate (TPR) counts the fraction of zero-gap structures correctly identified as metallic. The false-positive rate (FPR) counts the fraction of gapped structures assigned to that class. Giving the two class recalls equal weight defines balanced accuracy (BA), which ranks thresholds in the same order as Youden’s statistic $`J`$.
 
 ```math
 \begin{aligned}
@@ -230,15 +268,15 @@ J(\tau) &= \mathrm{TPR}(\tau)-\mathrm{FPR}(\tau),\\
 \tag{7}
 ```
 
-The [calibration routine](../kernel/13_training/07_elastic_losses.py#L606-L641) evaluates 71 thresholds from 0.15 to 0.85 in steps of 0.01. For equal J it first favors fewer false positives among gaps below 0.25 eV. Further ties favor proximity to 0.5 and finally the larger threshold.
+The [calibration routine](../kernel/13_training/07_elastic_losses.py#L607-L645) evaluates 71 thresholds between 0.15 and 0.85 in steps of 0.01. Several thresholds can assign identical classes to every observed structure. Ties in balanced accuracy favor a lower false-positive rate among positive gaps below 0.25 eV. Further ties favor proximity to 0.5 and finally the larger threshold.
 
-In `gap_threshold_mode="calibrated"`, the [epoch loop](../kernel/15_execution/03_training_loop.py#L2927-L2944) uses scores collected from training batches when both classes occur. Validation reuses the resulting threshold with calibration disabled, and the selected model stores it with the calibration parameters. The setting `gap_threshold_mode="fixed"` uses `gap_fixed_threshold`, which defaults to 0.5.
+The [epoch loop](../kernel/15_execution/03_training_loop.py#L2928-L2942) pools training scores when `gap_threshold_mode="calibrated"` and selects a threshold if both classes occur across the epoch. Validation applies the resulting threshold unchanged, and the selected model stores it alongside the other calibration parameters. The alternative `gap_threshold_mode="fixed"` uses `gap_fixed_threshold`, whose default is 0.5.
 
-The reporting threshold leaves the [carrier response](../kernel/05_response/01_electronic_prior.py#L284-L297) unchanged. A separate `carrier_threshold` controls the continuous dependence of the response on the IPA metallic probability. A [regression test](../tests/test_kernel_regression.py#L8622-L8639) changes the reporting threshold from 0.2 to 0.8 for a probability of 0.5. It checks that the reported class changes while the computed Drude weight, screened spectrum and direct gap stay fixed.
+A separate `carrier_threshold` controls the continuous dependence of the [carrier response](../kernel/05_response/01_electronic_prior.py#L355-L359) on the IPA metallic probability. A [fixed-probability calculation](../tests/test_kernel_regression.py#L8680-L8698) sets the probability to 0.5 and moves the reporting threshold from 0.2 to 0.8. This switches the assigned class while leaving the Drude weight, screened spectrum and direct gap unchanged.
 
 ### Worked calibration experiment
 
-The [synthetic score experiment](assets/scripts/generate_kernel_figures.py#L1199-L1229) in Figure 3 draws normally distributed logits for each class and converts them to probabilities. Small shifts in their means and widths distinguish the two samples. The example supplies constant positive gaps of 1 eV to isolate the decision rule from gap regression.
+The [synthetic score experiment](assets/scripts/generate_kernel_figures.py#L1227-L1249) in Figure 3c draws normally distributed logits within each class and converts them to probabilities. The two samples have slightly different means and widths but the same proportion of metals. A constant positive gap of 1 eV isolates the effect of classification on the reported point estimate.
 
 ```python
 import numpy as np
@@ -259,19 +297,17 @@ report = _gap_validation_report([held], threshold=tau, calibrate=False)
 print(tau, report["zero_gap_recall"] - report["pos_gap_fpr"])
 ```
 
-Table 5 compares the predictions at τ = 0.47, the threshold that maximizes J on the training sample. The difference between the held-out true-positive rate of 78/80 and false-positive rate of 31/240 gives J = 0.84583. Averaging the two class recalls with equal weights gives a balanced accuracy of 0.92292 on this sample.
+**Table 5. Synthetic classification counts at the training optimum.** The training sample contains 300 zero gaps and 900 positive gaps. The independent sample preserves these proportions with 80 zero gaps and 240 positive gaps. Each row uses the threshold selected on the training sample.
 
 | Population | Correct zero | Missed zero | False zero | Correct positive |
 | --- | ---: | ---: | ---: | ---: |
 | Training | 285 | 15 | 49 | 851 |
 | Held out | 78 | 2 | 31 | 209 |
 
-*Table 5. Synthetic classification counts.* Each row uses the same threshold. The two class denominators are 300 and 900 for training and 80 and 240 for evaluation.
+The training maximum of $`J=0.89556`$ occurs at $`\tau=0.47`$. On the independent sample, the difference between the true-positive rate of 78/80 and the false-positive rate of 31/240 gives $`J=0.84583`$. The two class error rates of 2.50% and 12.92% correspond to a balanced accuracy of 0.92292.
 
-The gold marker in panel c of Figure 3 lies on the validation curve at the training optimum. At the adjacent threshold τ = 0.48, the training and held-out values of J are 0.89333 and 0.86250. The classifier uses the training maximum of 0.89556 at τ = 0.47.
+Raising the threshold to 0.48 would correct four false metallic assignments in the independent sample without losing a true metal. In the training sample the same change would miss two more metals while correcting four false positives. These shifts bring the training and independent values of $`J`$ to 0.89333 and 0.86250, respectively.
 
-At the training threshold, 2 of 80 held-out metals fall below the cut-off and 31 of 240 insulators receive a metallic assignment. The two class-specific error rates, 2.50% and 12.92%, enter J with equal weight.
+Changing the decision threshold leaves the Brier score fixed because it measures the mean squared probability error before classification. The scores here are 0.06255 for training and 0.07946 for independent evaluation. The positive-gap mean absolute error uses the continuous estimate, while the errors within gap intervals use the reported point estimate.
 
-The positive-gap mean absolute error compares the continuous gap estimate with known positive gaps. The binned errors use the point estimate after thresholding, whereas the Brier score measures squared probability error before thresholding.
-
-Training scores determine the threshold. Validation scores determine [checkpoint selection](TRAINING_AND_VALIDATION.md#how-the-trainer-selects-a-checkpoint). Assess the selected checkpoint on a separate set of physical parents. Archive the split identifiers, source shifts, temperature and thresholds with the [calculation record](REPRODUCIBILITY.md#calculations-behind-the-figures).
+In a model fit, validation scores guide [checkpoint selection](TRAINING_AND_VALIDATION.md#how-the-trainer-selects-a-checkpoint) after the training scores determine the threshold. The [synthetic experiment](REPRODUCIBILITY.md#calculations-behind-the-figures) specifies both samples through a random seed. For a trained model, the partition identifiers distinguish the validation parents from the independent test population. Applying the stored energy shifts, probability temperature and thresholds to that population gives the final test scores.

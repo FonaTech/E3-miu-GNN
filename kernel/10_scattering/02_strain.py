@@ -211,7 +211,9 @@ class _EPCRow:
     broadening_ev: Optional[float] = None
     k_weights: Optional[np.ndarray] = None
     q_weights: Optional[np.ndarray] = None
+    sheet_normal: Optional[np.ndarray] = None
     born_input: Optional[np.ndarray] = None
+    field_scale: float = 1.
     short_only: bool = False
     screening: Optional[np.ndarray] = None
     metal: Optional[float] = None

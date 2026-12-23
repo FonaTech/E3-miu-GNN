@@ -1,45 +1,43 @@
 # Architecture of E3-miu-GNN
 
-**Yufeng Zhan and Guohua Hu**
-
-A pair of neighboring atoms can have almost the same bond geometry in a molecule and at the surface of a crystal. The surrounding charge distribution and the boundary conditions differ. E3-miu-GNN uses one graph to represent local bonding and a separate description of periodicity to evaluate fields, strain and collective response.
-
-[Physical background](SCIENTIFIC_BACKGROUND.md) · [Origin of the name](WHY_E3_MIU_GNN.md) · [Source map](SOURCE_MAP.md) · [Python interface](API.md)
+A bond at the surface of a crystal can have the same length and chemical composition as a bond in a molecule. Its contribution to the energy depends on the surrounding atoms and on how charge can move through that environment. E3-miu-GNN represents the immediate neighborhood by a graph, solves for electric interactions across the structure, and returns the resulting site potentials to the graph.
 
 ## Data flow
 
-Follow the gold site from the structure into the four planes of the shared backbone. Its species and neighbors determine a scalar, a polar vector, an axial vector and a traceless second-rank tensor for each hidden channel. A reflection distinguishes the two kinds of vector. A change in electric boundary conditions can leave the graph unchanged while altering the charges that return along the gold loop.
+For a given arrangement of nuclei, the network assigns scalar, vector, and tensor features to each site. Both ends of a bond carry information about the surrounding material by the time the network constructs the orbital matrix connecting them. The same site features enter the energy of a spin pair, where a change in the relative orientation of the moments can modify the bond force.
 
 ![Four atomic environments enter a shared backbone that supplies energy, response and electron–phonon calculations.](assets/proposal/socket-v6-unified-backbone.png)
 
-*Shared representation across dimensions.* The planes depict different features at the same atomic sites. The gold path carries a bounded update from the charge and spin calculations. The upper branch supplies forces. The middle branch supplies electronic bands and optical spectra. The lower branch combines electronic states, dielectric response and lattice vibrations in a scattering amplitude. [Vector figure](assets/publication/pdf/Figures/socket-v6-unified-backbone.pdf)
+**Figure 1. Atomic features and physical observables in E3-miu-GNN.** The four planes represent different tensor fields on the same atoms. Charge and magnetic order modulate the subsequent atomic interactions, which determine the energy and its derivatives. Electronic transitions contribute to absorption, while the coupling of electronic states to vibrating ions transfers crystal momentum between electrons and phonons.
 
-The stages on the right follow the dependencies of a physical calculation. The spin Hamiltonian enters the energy stage because differentiating the exchange energy contributes to the force. The electronic band Hamiltonian enters the response stage, where its eigenvalues describe one-electron states relative to a specified reference energy.
+A **socket** specifies the inputs, outputs, parameters, and prerequisites of a physical calculation. Charge equilibration, for example, returns the partial charges that the dispersion model uses to interpolate its atomic reference data. Both operations contribute to the energy before differentiation. The orbital Hamiltonian supplies electronic states for optical and scattering calculations, so it belongs to the response stage.
 
-A **socket** binds a physical calculation to its inputs, outputs, configuration and required predecessors. An example is `d4_dispersion`, which reads charges from `electrostatics_qeq`. A **state** holds the atomic and bond tensors evaluated for a particular geometry and conditioning. A change in charge feedback creates a new state. Several readouts can use the same state within one pass.
+The **backbone state** stores the atomic tensors, bond features, and geometry shared by the selected operations. This separation of the state from the calculation makes it possible to evaluate several optical spectra at a fixed geometry. The wave vectors, photon energies, and frequency resolution can then vary independently of the local graph.
 
 ## Component map
 
-The [coupled model](../kernel/11_energy/10_coupled_model.py#L3) extends `DualLayerFieldModel`. The names `ground` and `response` refer to parameter groups and readouts. In the current calculation the ground core produces the features that the response adapter reads. The following map follows the lifetime of a single evaluation.
+The [coupled model](../kernel/11_energy/10_coupled_model.py) extends `DualLayerFieldModel` and uses two groups of parameters named `ground` and `response`. The former generates the site tensors, while the latter adapts those tensors to predict the quantities entering the electric and dispersion energies. In particular, the charge solver receives the electronegativity and hardness associated with each site's current environment.
+
+**Table 1. Objects that carry one structure through the calculation.** The implementation links identify the definitions that construct or transform each group of quantities.
 
 | Operation | Definition | Information passed on |
 | --- | --- | --- |
 | Specify species, coordinates, cell and applied variables | [`Configuration`](../kernel/01_foundations/04_graphs.py#L79), [`ModelConfig`](../kernel/03_backbone/01_configuration.py#L4) | Structure, physical switches, dimensions and numerical conventions |
-| Construct the graph and choose a periodic measure | [`AtomicData`](../kernel/01_foundations/04_graphs.py#L252), [`PeriodicGeometry`](../kernel/04_geometry/01_geometry.py) | Positions, shifted edges, graph indices and projectors |
+| Construct the graph and choose a periodic measure | [`AtomicData`](../kernel/01_foundations/04_graphs.py#L274), [`PeriodicGeometry`](../kernel/04_geometry/01_geometry.py) | Positions, shifted edges, graph indices and projectors |
 | Propagate messages | [`FastEquivariantCoreO3`](../kernel/03_backbone/06_propagation.py#L56), [`FastEquivariantBlockO3`](../kernel/03_backbone/05_interaction.py#L3) | Parity-resolved tensors on atoms |
 | Resolve bond features | [`EquivariantEdgeReadout`](../kernel/04_geometry/02_state.py), [`BackboneState`](../kernel/04_geometry/02_state.py#L4) | Aligned site, edge and image records |
 | Read local energies | [`UniversalL1Potential`](../kernel/11_energy/01_potential.py#L186), `BackupGroundModel` | Atomic references, learned corrections and their graph sum |
 | Read electric quantities | [`EquivariantAdapter`](../kernel/11_energy/01_potential.py#L378), [`BackupResponseModel`](../kernel/11_energy/01_potential.py#L436) | Site electronegativities, hardnesses, permanent dipoles and polarizabilities |
-| Solve for charge and polarization | [`DifferentiableQEq`](../kernel/11_energy/03_electrostatics.py#L383), [`SelfConsistentPolarization`](../kernel/11_energy/04_polarization.py) | Constrained charges, induced dipoles, potentials and residuals |
-| Evaluate dispersion and magnetism | [`D4DispersionLayer`](../kernel/11_energy/06_dispersion.py#L160), [`TimeReversalSpinHamiltonian`](../kernel/11_energy/07_magnetism.py#L19) | Dispersion energy, exchange, anisotropy and spin energy |
+| Solve for charge and polarization | [`DifferentiableQEq`](../kernel/11_energy/03_electrostatics.py#L530), [`SelfConsistentPolarization`](../kernel/11_energy/04_polarization.py) | Constrained charges, induced dipoles, potentials and residuals |
+| Evaluate dispersion and magnetism | [`D4DispersionLayer`](../kernel/11_energy/06_dispersion.py#L185), [`TimeReversalSpinHamiltonian`](../kernel/11_energy/07_magnetism.py#L19) | Dispersion energy, exchange, anisotropy and spin energy |
 | Resolve the active calculation | [`SocketRegistry`](../kernel/04_geometry/03_registry.py#L216), [`_SocketPlan`](../kernel/04_geometry/03_registry.py#L174) | Order of energy, response and scattering operations |
-| Differentiate the energy | [Geometry derivatives](../kernel/11_energy/02_derivatives.py#L661), [`CoupledForceConstants`](../kernel/09_hamiltonian/05_force_constants.py#L148) | Forces, stress, elastic curvature and vibrational response |
+| Differentiate the energy | [Geometry derivatives](../kernel/11_energy/02_derivatives.py#L631), [`CoupledForceConstants`](../kernel/09_hamiltonian/05_force_constants.py#L148) | Forces, stress, elastic curvature and vibrational response |
 
 ## Atomic representation
 
 ### Graph geometry
 
-Each structure supplies atomic numbers, positions, three lattice rows and a periodicity flag per row. The graph stores a central index i in the first row of `edge_index` and a neighbor index j in the second. The translation $`\mathbf L_{ij}`$ identifies the image of j. The [propagation code](../kernel/03_backbone/06_propagation.py#L127-L135) forms
+Each input structure specifies the atomic numbers, Cartesian positions, lattice vectors, and directions of periodic repetition. The two rows of `edge_index` pair the central atom $`i`$ with a neighbor $`j`$. The lattice translation $`\mathbf L_{ij}`$ selects the image of that neighbor in the [edge displacement](../kernel/03_backbone/06_propagation.py#L127-L135),
 
 ```math
 \mathbf d_{ij}=\mathbf r_j+\mathbf L_{ij}-\mathbf r_i,
@@ -47,22 +45,24 @@ Each structure supplies atomic numbers, positions, three lattice rows and a peri
 \qquad \mathbf u_{ij}=\mathbf d_{ij}/r_{ij}.
 ```
 
-A single atom in a primitive cell can have many neighbors with its own index. Removing every edge with $`i=j`$ would remove these finite bonds. The [topology builder](../kernel/01_foundations/04_graphs.py#L582) retains translated images and excludes the zero-distance self-edge. It uses a double-precision distance test for isolated structures. Periodic structures use the Atomic Simulation Environment (ASE) or the optional MACE neighborhood implementation.
+A primitive cell with one atom illustrates why a bond needs both indices and an image translation. Every neighbor has $`i=j`$, yet each nonzero lattice translation identifies a distinct displacement from the central site. The [graph builder](../kernel/01_foundations/04_graphs.py#L605) removes the zero-distance self-edge and retains translated images within the cutoff. It uses double-precision distances for isolated systems and the Atomic Simulation Environment or the optional MACE neighbor list for periodic cells.
 
-| Structure | Rank of periodic subspace | Mechanical deformation | Intensive normalization |
-| --- | ---: | --- | --- |
-| Molecule | 0 | Internal coordinates | Per molecule for a molecular response |
-| Wire | 1 | Along the wire axis | Repeat length |
-| Sheet | 2 | Within the lattice plane | In-plane area |
-| Crystal | 3 | Full symmetric strain | Cell volume |
+The lattice rows marked as periodic span the subspace in which the energy responds to homogeneous deformation. A simulation cell for a monolayer may include a third vector to separate its images in the structure file. When only the two in-plane vectors repeat, their cross product determines both the sheet normal and the area used to normalize stress.
 
-The periodicity flags also select the electrostatic image treatment. A large third lattice row assigned for file compatibility can leave the rank at two. The [strain projector](PHYSICS.md#mechanical-normalization) then excludes the vacuum direction, including for a sheet tilted away from the Cartesian axes.
+**Table 2. Geometry operators on the periodic subspace.** The projector $`P`$ selects the strain components that enter the [mechanical work](PHYSICS.md#mechanical-normalization). The unit vectors $`\hat u`$ and $`\hat n`$ denote the wire axis and sheet normal.
+
+| Rank | Projector | Independent symmetric strains | Open electric directions |
+| --- | --- | --- | --- |
+| 0 | Zero | None | All three |
+| 1 | $`\hat u\hat u^{\mathsf T}`$ | One axial strain | Transverse plane |
+| 2 | $`I-\hat n\hat n^{\mathsf T}`$ | Two extensions and one shear | Sheet normal |
+| 3 | $`I`$ | Three extensions and three shears | None |
 
 ### Radial filters and smooth neighborhoods
 
-The default [radial basis](../kernel/03_backbone/03_radial_filters.py#L115) uses fixed Gaussians. Learned Gaussian centers and widths and a spherical Bessel basis are available as `trainable_gaussian` and `bessel`. The radial network maps these values to a separate coefficient for each contraction and channel.
+The [radial network](../kernel/03_backbone/03_radial_filters.py#L115) maps the distance of each bond to a coefficient for each contraction and channel. The default Gaussian basis has fixed centers and widths. Setting `rbf_type` to `"trainable_gaussian"` allows both to vary during fitting, while `"bessel"` selects a spherical Bessel basis.
 
-For $`x=r/r_c`$ in the interval from zero to one, the [cutoff functions](../kernel/03_backbone/03_radial_filters.py#L3-L27) are
+For a bond of length $`r`$ within the cutoff $`r_c`$, let $`x=r/r_c`$. The [envelope](../kernel/03_backbone/03_radial_filters.py#L3-L27) multiplies every radial coefficient and vanishes outside the cutoff,
 
 ```math
 \begin{aligned}
@@ -71,26 +71,30 @@ f_{\rm cos}(x)&=\tfrac12[1+\cos(\pi x)].
 \end{aligned}
 ```
 
-Both vanish outside the cutoff. The default polynomial has zero first and second derivatives at the outer boundary. The cosine has zero slope but finite curvature there. A force-constant calculation resolves this difference when a bond enters the graph.
+At $`x=1`$ the polynomial and its first two derivatives vanish, allowing a bond to leave the graph continuously through the force-constant order. The cosine also reaches zero with zero slope, but its curvature changes discontinuously where the interaction ends.
 
-A hard neighbor count in the denominator would change the weight of every other edge when a neighbor disappears. The current [aggregation](../kernel/03_backbone/05_interaction.py#L205-L215) instead uses the same envelope to define the mass of the neighborhood. For messages $`m_{ij}`$ that already contain one cutoff factor,
+An additional discontinuity can arise if the normalization of a neighborhood changes abruptly as one atom leaves it. In that case every surviving bond acquires a new weight at the same instant. The [current aggregation](../kernel/03_backbone/05_interaction.py#L205-L215) measures coordination by the sum of envelope values. For messages $`m_{ij}`$ that already include one envelope factor, the normalized sum is
 
 ```math
 n_i=\sum_j f_c(r_{ij}/r_c),\qquad
 \bar m_i=\frac{\sum_j m_{ij}}{\sqrt{1+n_i^2}} .
 ```
 
-The denominator approaches unity for an isolated atom. At high coordination it approaches the sum of the cutoff weights. The earlier count-based average remains available through the checkpoint's physics revision.
+The denominator tends to unity in the isolated-atom limit and approaches the weighted coordination number in a dense neighborhood. The [copper shell calculation](../models/README.md#a-neighbor-shell-at-the-cutoff) measures the effect of the integer neighbor count used by the two revision 1 checkpoints.
 
 ### Element representation
 
-The categorical encoder learns a scalar vector for each element in the table. The [continuous encoder](../kernel/03_backbone/02_tensor_bases.py#L198) maps a normalized set of elemental properties to the same space. Group and period describe shell filling, while electronegativity, first ionization energy and electron affinity characterize charge transfer. Atomic radius, mass and a group-based valence estimate complete the input.
+The categorical encoder associates each element in the species table with a learned vector of scalar features. The [continuous encoder](../kernel/03_backbone/02_tensor_bases.py#L198) projects normalized elemental properties onto the same channels. Group and period encode shell filling, while electronegativity, first ionization energy, and electron affinity characterize charge transfer. The remaining inputs describe atomic radius, mass, and a valence estimate based on the periodic group.
 
-The table order also selects the atomic energy references. A permutation of species requires the same permutation of the embedding and reference rows. The optional noise and mixing operations act on the continuous descriptors during training. Their default amplitudes and selection probability are zero.
+The position of each element in the table also selects its reference energy in the local potential. Reordering the elements therefore requires permuting the rows of the embedding and the reference energies together. Optional noise and mixing during training act on the continuous descriptors and preserve the species indices of the graph.
 
 ### Tensor channels and inversion parity
 
-With H hidden channels and N sites, the Cartesian basis stores each independent angular component once. The [basis construction](../kernel/03_backbone/02_tensor_bases.py#L7-L78) fixes the five traceless quadratic components. For rank three it symmetrizes cubic monomials, removes traces and orthonormalizes the remaining tensors. The default representation propagates through angular order two.
+A common translation of all atoms leaves each bond displacement unchanged. Under an orthogonal transformation $`R`$, a polar vector transforms as $`R\mathbf v`$ and an axial vector as $`\det(R)R\mathbf a`$. This distinction preserves the [Euclidean symmetry](WHY_E3_MIU_GNN.md#e3-specifies-the-spatial-symmetry) of the messages when a spatial reflection reverses the orientation of the coordinate frame.
+
+At angular order two, the [Cartesian basis](../kernel/03_backbone/02_tensor_bases.py) assigns five components to the symmetric traceless part of a matrix. Symmetrization and removal of traces at order three leave seven independent components, all odd under inversion. The default state has $`1+3+3+5=12`$ components per channel, increasing to 19 when the third-order channel is active.
+
+**Table 3. Independent components at $`N`$ sites with $`H`$ channels.** The suffixes `e` and `o` indicate even and odd parity under inversion.
 
 | Field | Shape | Representation | Example of a source |
 | --- | --- | --- | --- |
@@ -100,9 +104,7 @@ With H hidden channels and N sites, the Cartesian basis stores each independent 
 | `t2` | N × H × 5 | Even rank two, 2e | Symmetric traceless bond dyad |
 | `t3` | N × H × 7 | Odd rank three, 3o | Traceless cubic direction when `e3mu_use_l3=True` |
 
-A common translation cancels in every relative vector. An orthogonal map R sends a polar vector to $`R\mathbf v`$ and an axial vector to $`\det(R)R\mathbf a`$. Together these laws give the default backbone its [E(3) equivariance](WHY_E3_MIU_GNN.md). Only the scalar features have nonzero initial values in the ordinary atomic pass.
-
-For a particular channel, suppressing its index, three scalar paths in the [edge update](../kernel/03_backbone/05_interaction.py#L148-L193) are
+A scalar message can carry directional information through the projection of a neighbor's tensor onto their common bond. With a separate set of radial weights in each channel, the contributions through angular order two are
 
 ```math
 m^{(s)}_{ij}=
@@ -110,101 +112,87 @@ m^{(s)}_{ij}=
   +w_2(r)T_j^{(2)}:(\mathbf u_{ij}\otimes\mathbf u_{ij}).
 ```
 
-The optional rank-three contraction adds a cubic projection. The cross product of a polar vector with the bond direction enters the axial channel. Crossing an axial vector with the same direction gives a polar message. At a site the [update network](../kernel/03_backbone/05_interaction.py#L217) reads the existing scalar, the aggregated scalar and the squared norms of the incoming state. Scalar coefficients multiply all Cartesian components of each tensor together. Two learned linear mixtures of the polar channels also generate an axial vector through their cross product.
+The optional third-order contraction adds a cubic projection by taking three contractions with the same bond direction. In the vector channels, crossing a polar feature with the bond direction produces an axial feature. Crossing an axial feature with the bond direction returns a polar vector.
+
+The [site update](../kernel/03_backbone/05_interaction.py#L217) combines the incoming scalar and the aggregated scalar message with the squared norms of the tensors entering the block. The resulting coefficients multiply all Cartesian components of each directional feature by the same amount. Two learned mixtures of the polar features provide a further axial contribution through their cross product at each site.
 
 ### A bend at fixed bond lengths
 
-Place identical neighbors 3 Å from a central site and vary their angle from 90° to 180°. Their separation is at least $`3\sqrt{2}`$ Å. With a 4 Å cutoff, only the two central bonds and their reverse edges exist. Every radial weight stays constant. The first scalar messages carry no information about the bend.
+With two central bonds of equal length, changing the angle alters the relative direction of the two messages while preserving their radial coefficients. At a straight angle the polar vectors from equivalent neighbors cancel, whereas their rank-two dyads reinforce one another. The [angular sweep](WHY_E3_MIU_GNN.md#local-geometry-in-e3-miu-gnn-nequip-and-mace) isolates the transfer of both signals to the scalar features.
 
-For unit bond directions u and w, a first polar feature is proportional to $`u+w`$. The corresponding quadrupole is proportional to $`Q(u)+Q(w)`$, where $`Q(u)=uu^{\mathsf T}-I/3`$. The identity $`Q(u):Q(w)=\cos^2\theta-1/3`$ gives the two normalized squared norms
+The order of the updates determines when the energy can respond to a given feature. At initialization, only the species scalars have nonzero values. The first block can generate polar features along bonds, but the axial update requires an existing polar or axial input. As a result the first axial features appear in the second block, after that block has already read the incoming squared norms.
 
-```math
-\begin{aligned}
-P_1(\theta)&=\|u+w\|^2/2=1+\cos\theta,\\
-P_2(\theta)&=\tfrac38\|Q(u)+Q(w)\|_{\rm F}^2
-            =\tfrac14+\tfrac34\cos^2\theta .
-\end{aligned}
-```
+**Table 4. Earliest paths to the local scalar energy.** The graph has scalar inputs, no auxiliary energy terms, and the usual scalar site readout. Each row refers to the end of an interaction block.
 
-A straight pair cancels in the vector channel and reinforces in the quadrupole channel. These opposite limits are visible at the right edge of panel **b**. The scalar change appears one interaction later, after the update has access to the tensor norms.
+| Block | New information available to a directional readout | Information available in the updated scalars |
+| --- | --- | --- |
+| First | Polar vectors, bond quadrupoles, and optional cubic moments | Chemical identity and radial coordination |
+| Second | Cross products of neighboring directions and of polar mixtures at a site | Projections on bonds and norms of first-block tensors |
+| Third | Transport of the second-block axial features into polar messages | Squared norms of the second-block axial features and correlations across adjacent bonds |
 
-![A fixed-length bend, two angular laws, changes of the scalar channels and separate measurements with one or both norm inputs held fixed.](assets/generated/angular-messages.png)
-
-*Transfer of angular information to scalar features.* Panel a shows the two bonds in the graph. In panel b, markers give the values before the final rank-two gate after inversion of the smooth magnitude bound. The lines follow the angular laws. Panel c follows eight central scalar channels relative to the straight geometry. Panel d records the largest change over angles and channels when selected inputs retain their straight-geometry values. “Polar only” and “Rank two only” identify the norm allowed to vary. The logarithmic axis resolves the small residual when both are fixed.
-
-In the [double-precision calculation](assets/scripts/measure_angular.py) the first scalar update gives the same features at all 181 angles. After the second update the largest change in a scalar channel reaches 1.851 × 10⁻⁵. Fixing the polar norm reduces the change to 3.041 × 10⁻⁸, and fixing both norms leaves 2.220 × 10⁻¹⁶. The relative amplitudes in the [angular curves](assets/generated/angular-messages.json) depend on the initialized weights, while the contraction laws depend only on geometry.
-
-```bash
-python3 docs/assets/scripts/measure_angular.py --out-dir build/angle
-python3 -m pytest -q tests/test_euclidean_symmetry.py -k bond_angle
-```
+An axial readout at the end of two interactions can already enter antisymmetric exchange. For a scalar energy on a graph containing only the three consecutive bonds of a four-atom chain, the third interaction opens a path sensitive to torsion. Longer cutoffs can also reveal a torsion directly through a changing end-to-end distance. The [ethanol calculations](BENCHMARKS.md#torsional-torque-in-ethanol) vary depth and cutoff separately to distinguish these mechanisms.
 
 ### Bond features and exchange of endpoints
 
-After the final interaction, the [edge readout](../kernel/04_geometry/02_state.py#L139-L166) combines endpoint features, direction and radial functions. Reversing an edge exchanges i with j and changes the lattice image to its negative. Inversion of the whole specimen preserves the atom indices. The two operations answer different symmetry questions.
+Two discrete operations act on a directed bond. Inverting the entire specimen transforms each tensor according to its spatial parity and preserves the site labels. Reversing the bond exchanges the endpoint indices and changes the sign of the image translation. For instance, the difference $`s_j-s_i`$ is even under spatial inversion and odd under reversal of the bond.
 
-The scalar difference $`s_j-s_i`$ illustrates how a bond coefficient can be even under inversion and odd under endpoint exchange. The [reverse-edge map](../kernel/04_geometry/02_state.py#L168-L199) pairs integer lattice offsets, leaving Cartesian displacements differentiable in both positions and cell vectors. The option `enable_parity_split` provides channels of definite exchange symmetry on each bond. The independent option `e3mu_use_parity` separates polar and axial vectors under spatial inversion.
+The [edge readout](../kernel/04_geometry/02_state.py#L139-L166) constructs bond features using the endpoint tensors, radial functions, and bond direction. Its [reverse-edge map](../kernel/04_geometry/02_state.py#L168-L211) pairs integer lattice offsets so that Cartesian displacements remain differentiable when the lattice deforms. The two options `e3mu_use_parity` and `enable_parity_split` control the spatial and endpoint symmetries, respectively.
+
+The distinction matters for an interface with a polar axis. Two sites related by lattice translation can carry the same polar feature $`\mathbf p`$. Their difference vanishes, but the cross product $`\mathbf p\times\mathbf u_{ij}`$ still defines an axial vector that reverses sign on exchanging the sites. This is the bond contribution to the [Dzyaloshinskii–Moriya interaction](PHYSICS.md#dzyaloshinskiimoriya-interaction).
 
 ## Energy head
 
-For the local potential, let z denote an element index and $`b_z`$ its fitted reference energy. With a single energy reference the [readout](../kernel/11_energy/01_potential.py#L263) takes the form
+For a structure $`g`$ with one reference convention, the [local potential](../kernel/11_energy/01_potential.py#L263) sums a chemical reference $`b_{z_i}`$ and learned contributions at each site,
 
 ```math
 U_{\rm short}=\sum_i\left[b_{z_i}+f_\theta(s_i+c_g)+p_i\right].
 ```
 
-The graph correction $`c_g`$ projects the [intensive descriptor](../kernel/03_backbone/07_readout.py#L70) $`(Q_g/N_g,1)`$ when charge conditioning is enabled. Replication by a factor m changes both Q and N by m. It leaves this input unchanged. The optional term $`p_i`$ contracts [moments of neighbors](../kernel/11_energy/01_potential.py#L67-L101) from different radial channels when `pes_moment_cutoff` is positive.
+The scalar readout $`f_\theta`$ takes the final site features $`s_i`$ and a correction $`c_g`$ shared by atoms in the same graph. When charge conditioning is active, $`c_g`$ is the projection of the [intensive descriptor](../kernel/03_backbone/07_readout.py#L70) $`(Q_g/N_g,1)`$. Replicating a charged unit cell multiplies both its charge and its atom count by the number of copies. Each copy then receives the same shift to its input features as the original cell.
 
-The [reference fit](../kernel/01_foundations/04_graphs.py#L750) uses the composition matrix with one column per element. If every cell has the same stoichiometry, only one linear combination of the atomic references is identifiable. Regularization selects a finite solution. The [multi-source procedure](MULTISOURCE_AND_CALIBRATION.md) also estimates source-dependent offsets. At fixed composition the offsets shift the zero of energy and leave atomic forces unchanged.
+A positive `pes_moment_cutoff` adds the term $`p_i`$ through [neighbor moments](../kernel/11_energy/01_potential.py#L67-L101) formed in different radial channels. Their contractions allow one radial shell to influence how a second shell contributes to the site energy. This term has its own spatial range, which must be included when interpreting a change of interaction depth.
+
+The [reference fit](../kernel/01_foundations/04_graphs.py#L773) estimates one energy per element using the composition matrix of the training set. If every structure has the same stoichiometry, only the corresponding linear combination of atomic reference energies is identifiable. Regularization then selects a particular set of reference coefficients. The [multisource fit](MULTISOURCE_AND_CALIBRATION.md) also estimates the offsets between archives, which shift energies at fixed composition and leave the forces unchanged.
 
 ## Response representation
 
-The [response adapter](../kernel/11_energy/01_potential.py#L378) starts as the identity. Its scalar outputs supply charge proposals, electronegativities, hardnesses, a dispersion scale and coefficients for directional readouts. A polar vector contributes to a dipole through a scalar weight. A symmetric traceless tensor contributes the anisotropic part of the atomic polarizability. The [local tensor bound](PHYSICS.md#two-tensor-constructions) ties its magnitude to the positive isotropic part.
+The [response adapter](../kernel/11_energy/01_potential.py#L378) initially passes the atomic features unchanged to the readouts for electronegativity, hardness, charge, and atomic response. Its scalar coefficients weight the polar vectors that contribute to the permanent site dipole and the quadrupoles that determine polarizability anisotropy. A [bound on the anisotropy](PHYSICS.md#two-tensor-constructions) preserves a positive polarizability in every direction.
 
-The charge proposal can be corrected to the specified total. With charge equilibration active, a constrained solve determines how the total distributes among the sites. The static molecular dipole can then include charge displacement, permanent site dipoles and induced dipoles. In a periodic calculation the [local charge-flow term](PHYSICS.md#born-effective-charge-and-clamped-ion-piezoelectricity) enters the displacement and strain responses.
+When charge equilibration is active, the constrained energy minimum determines the partial charges of the atoms in each structure. In a molecule the charge displacement relative to the chosen origin contributes directly to the dipole. In a crystal the [polarization branch](PHYSICS.md#electric-work-in-a-periodic-cell) also specifies which site displacements couple to the electric field. Translating an atom by a lattice vector requires carrying its reference origin through the same translation.
 
-Three matrices carry different physical information.
+A matrix prediction also depends on the frame in which its rows and columns are defined. A change of orbital basis, for example, rotates the electronic matrix even when the physical crystal remains fixed.
+
+**Table 5. Matrix elements and their physical frames.** The orbital and spin readouts use different transformation laws for the axes of a matrix.
 
 | Matrix | Basis and source | Observable |
 | --- | --- | --- |
 | Magnetic anisotropy | Cartesian spin components at a site, [magnetic layer](../kernel/11_energy/07_magnetism.py#L19) | Orientation-dependent energy and effective field |
-| Aligned electronic Hamiltonian | Fixed orbital subspace per graph, [`WavefunctionHamiltonianHead`](../kernel/11_energy/07_magnetism.py#L136) | Diagonal shifts and orbital mixing in a reference eigenbasis |
+| [Aligned electronic Hamiltonian](PHYSICS.md#wavefunction-alignment-and-electronic-hamiltonian) | Fixed orbital subspace per graph, [`WavefunctionHamiltonianHead`](../kernel/11_energy/07_magnetism.py#L152) | Diagonal shifts and orbital mixing in a reference eigenbasis |
 | Band Hamiltonian and overlap | Site-centered orbitals on translated cells, [`BandHamiltonianSocket`](../kernel/09_hamiltonian/03_band_socket.py#L3) | Bloch states, transitions and displacement matrix elements |
 
-The aligned head pools site scalars and predicts the independent triangular entries of a symmetric matrix. Its [wavefunction alignment objective](PHYSICS.md#wavefunction-alignment-and-electronic-hamiltonian) provides gradients to the representation during training. The band calculation retains the image of each bond until the phase factor for a given wave vector has been applied.
+The [band Hamiltonian](QUANTUM_BAND_AND_EPC.md#angular-momentum-and-the-orbital-frame) rotates the orbital blocks with the local environment. Each block retains the lattice translation of its bond until the Bloch sum applies the phase for the requested wave vector.
 
 ## Mixed-granularity feedback
 
-An initial pass evaluates the local state, site charges and spin readouts. When feature-wise linear modulation (FiLM) is active, the [conditioning step](../kernel/11_energy/10_coupled_model.py#L794-L866) forms a vector of four scalar quantities per atom. Write $`b_L(x)=x/\sqrt{1+(x/L)^2}`$ for smooth saturation and $`n_i`$ for the cutoff mass defined earlier. In an active region of the current model,
+The first atomic calculation gives the local environment used to estimate the charge and potential on each atom. Feature-wise linear modulation (FiLM) then uses these two scalars and two spin invariants to change the messages entering the next calculation. The [magnetic inputs](../kernel/11_energy/10_coupled_model.py) are the squared spin length and a cutoff-weighted sum of pair alignments divided by $`\sqrt{1+n_i^2}`$, where $`n_i`$ is the sum of cutoff weights. Reversing all spins preserves both inputs, while rotating one spin changes its alignment with the neighboring moments.
 
-```math
-\begin{aligned}
-p_i^{\rm spin}&=
-  \frac{\sum_j f_c(r_{ij}/r_c)\,\mathbf S_i\cdot\mathbf S_j}
-       {\sqrt{1+n_i^2}},\\
-c_i&=\bigl(\tanh q_i,\tanh(\phi_i/10),
-    b_4(\|\mathbf S_i\|^2), b_4(p_i^{\rm spin})\bigr).
-\end{aligned}
-```
+Each interaction maps the four [conditioning variables](PHYSICS.md#scalar-conditioning-of-directional-features) to a gain and a shift for the scalars and a gain for directional features. Applying the same gain to every component of a tensor preserves its transformation law. A direction-independent additive shift is possible only in the scalar channel. The gain lies between 0.75 and 1.25, and inactive sites retain their original features.
 
-Every entry is invariant under spatial transformations and simultaneous reversal of all spins. Reversing a single spin preserves its length but changes the pair contribution. The [four-site perturbation](PHYSICS.md#mixed-magnetic-mechanical-and-electric-response) measures the resulting redistribution of charge when the alignment weights are active.
+**Table 6. Charge inputs in the default two-update calculation.** The superscript labels the solution obtained at each pass. The table uses `film_zero_field=True` and `periodic_charge_flow=True`, with identical mixing for the site potential.
 
-For each interaction, an affine map of $`c_i`$ produces three H-component arrays $`g_s,b_s,g_T`$. A site activity mask multiplies the projected values, including the learned bias. The [modulation](../kernel/03_backbone/06_propagation.py#L183-L203) is
+| Pass | Charge supplied to the modulation | Charge obtained | Subsequent use |
+| --- | --- | --- | --- |
+| Initial | Zero descriptor | $`q^{(0)}`$ | First feedback input |
+| First update | $`q^{(0)}`$ | $`q^{(1)}`$ | Equal-weight mixture with the initial input |
+| Second update | $`(q^{(0)}+q^{(1)})/2`$ | $`q^{(2)}`$ | Reference for induction and dispersion |
 
-```math
-\begin{aligned}
-s'&=(1+0.25\tanh g_s)s+b_5(b_s),\\
-T'&=(1+0.25\tanh g_T)T .
-\end{aligned}
-```
-
-One tensor gain per channel multiplies the polar, axial and higher-rank features. A zero activity mask gives the identity. In a new joint spin and FiLM model the [spin-dependent columns](../kernel/11_energy/10_coupled_model.py#L24-L30) start at zero. Their weights learn how strongly local bonding responds to magnetic order.
-
-With the default `film_zero_field=True`, the feedback passes compute charges at zero applied field and the final solve includes the requested field. The next pass receives the mean of the old and new charges. The same rule applies to the potential when periodic charge flow is active. The model records changes in charges and magnetic moments over a prescribed number of updates, two by default. The [coupling chapter](COUPLING.md) traces a perturbation through these passes.
+The final electric calculation applies the requested field to the environment established by these passes. The [outer residual](PHYSICS.md#finite-feedback-and-response) compares the latest charges with the mixed input to the last update. In the default two-step calculation that input is the mean of the initial charges and the first updated charges. The inner solver residual measures stationarity at fixed features. Physical derivatives include the dependence of each new environment on the preceding charges.
 
 ## Execution by physical dependency
 
-The [registry](../kernel/11_energy/01_potential.py) binds eleven physics modules, called sockets, to a common model. The [execution plan](../kernel/04_geometry/03_registry.py) orders the active calculations. It adds an induced-polarization step, `polarization_deq`, which shares the static response interface.
+The [registry](../kernel/11_energy/01_potential.py) assigns eleven selectable calculations to three stages according to the quantities each calculation consumes. The [execution plan](../kernel/04_geometry/03_registry.py#L174) adds `polarization_deq` as an internal operation for the induced dipoles that share the static electric interface.
+
+**Table 7. Physical calculations registered in Socket-v6.** The stage identifies when the inputs become available within a forward calculation.
 
 | Stage | Socket | Physical operation | Implementation |
 | --- | --- | --- | --- |
@@ -216,25 +204,47 @@ The [registry](../kernel/11_energy/01_potential.py) binds eleven physics modules
 | Response | `static_em` | Dipole and static electronic and ionic response | [StaticEMSocket](../kernel/04_geometry/05_energy_sockets.py) |
 | Response | `band_hamiltonian` | Hamiltonian and overlap blocks, Bloch bands and transition amplitudes | [BandHamiltonianSocket](../kernel/09_hamiltonian/03_band_socket.py) |
 | Response | `linear_optics_rpa` | Independent-particle and screened optical spectra | [LinearOpticsRPASocket](../kernel/05_response/06_response_sockets.py) |
-| Response | `exciton_bse` | Bound electron–hole excitations | [ExcitonBSESocket](../kernel/05_response/06_response_sockets.py) |
-| Response | `nonlinear_shg` | Second-harmonic generation | [NonlinearSHGSocket](../kernel/05_response/06_response_sockets.py) |
+| Response | `exciton_bse` | Bound resonances and the electron–hole continuum | [ExcitonBSESocket](../kernel/05_response/06_response_sockets.py) |
+| Response | `nonlinear_shg` | Symmetry-adapted second-harmonic response | [NonlinearSHGSocket](../kernel/05_response/06_response_sockets.py) |
 | Scattering | `epc_socket` | Electron–phonon matrix elements and linewidths | [ElectronPhononSocket](../kernel/05_response/06_response_sockets.py) |
 
-The [ordering rules](../kernel/04_geometry/03_registry.py#L128-L171) distinguish a required input from an order preference. Dispersion requires the charge solution. When induction also runs, it precedes dispersion. The screened optical calculation takes the static response as an input. It can use a learned electronic prior or a baseline derived from bands. The [selection method](../kernel/11_energy/10_coupled_model.py#L86) adds the band and static calculations when the user selects electron–phonon coupling.
+Dispersion needs site charges, which the plan obtains from the `electrostatics_qeq` stage. In the mixed calculation, that stage uses equilibrated charges when the solver runs. Otherwise the atomic readout supplies charges shifted by a common amount to impose the requested total.
 
-The matrix below lists only direct dependencies. Reading upward from the last row leads to the electronic states and the dielectric response that screen the polar interaction. Indirect couplings enter through the shared state and derivatives of the assembled energy.
+Some dependencies specify only the order of two active operations. With induction and dispersion both selected, the induced moments are computed first. Electronic bands likewise take precedence over the static response when the two share an electronic reference.
+
+This distinction becomes important in the polar scattering calculation. A request for `epc_socket` activates `band_hamiltonian` for the electronic states and `static_em` for the electrical response. A separate request for optical absorption can use the same band states, or it can start with the transition energies and weights predicted by the atomic model.
 
 ![Source lines in the kernel by topic, with a matrix distinguishing required dependencies and optional ordering.](assets/generated/kernel-architecture-scale.png)
 
-*Source organization and calculation order.* **a**, Line counts for the seventeen sections of the [source index](../kernel/README.md). **b**, Each row consumes inputs from the marked columns. Teal denotes a required predecessor. Gold denotes ordering when both operations are active. The induction step brings the number of operations in this matrix to twelve. The [registry](../kernel/11_energy/01_potential.py#L3) exposes eleven selectable sockets.
+**Figure 2. Code and physical dependencies.** **a**, Source lines in each of the seventeen topics defined by the [source index](../kernel/README.md). **b**, Each row reads the inputs identified by its columns. Required inputs must already be available or computed within the stage. Conditional entries impose an order only when both operations run. The separate induction step accounts for the twelfth row.
+
+### Inspecting a calculation
+
+A saved model exposes its registry independently of the operations selected for a particular structure. The following example reads the two required inputs of the scattering calculation and the order of the dispersion calculation from a checkpoint.
+
+```python
+from pathlib import Path
+from E3_miu_GNN import MixedGranularityE3GNN
+
+path = Path("models/base model with E-MAE 0.43eV_atoms.pt")
+model = MixedGranularityE3GNN.load(path)
+plan = {name: (stage, parents)
+        for name, stage, parents in model.sockets.plan().spec}
+print(plan["epc_socket"])
+print(plan["d4_dispersion"])
+```
+
+The first entry gives stage 3 and the pair `("band_hamiltonian", "static_em")`. The second gives stage 1 and `("electrostatics_qeq",)`. The [base potential](../models/README.md) used in the example evaluates the local energy when called through the calculator in automatic mode.
 
 ### Availability, selection and supervision
 
-The [state resolver](../kernel/04_geometry/03_registry.py#L278) compares selected operations with the periodic domains in the data manifest. An available module that matches the request receives `AUTO_ACTIVE`. An unselected or unmatched operation receives `OPTIONAL_COMPAT`, while `UNAVAILABLE` marks an implementation absent from the model. Each record carries the reason for the choice and the corresponding weight.
+The [state resolver](../kernel/04_geometry/03_registry.py#L278) compares the requested calculations with available implementations and the periodic dimensions declared by the data manifest. A matching operation receives `AUTO_ACTIVE`, while `OPTIONAL_COMPAT` identifies an unselected operation or one outside the current domains. The status `UNAVAILABLE` records the absence of an implementation in the current model.
 
-A training label has a separate mask. A calculation can require an intermediate quantity on a graph that has no label for it. For example, charge-dependent dispersion needs the charge solution even if the data contain only an energy. The loss acts on the energy. Its derivative reaches the charge model through the dispersion calculation. The [data chapter](DATASETS.md) gives the representation of missing targets.
+A property can enter a calculation as an intermediate variable even when the training archive contains no observations of it. An energy label, for example, supplies a gradient to a charge solver through the charge dependence of dispersion. The [observation mask](DATASETS.md) controls direct supervision of the charges independently of that energy gradient.
 
 ### Configuration dependencies
+
+**Table 8. Configuration choices that change the physical inputs or tensor representation.** The [model parameters](API.md) specify the corresponding defaults.
 
 | Objective | Configuration and required information |
 | --- | --- |
@@ -243,43 +253,49 @@ A training label has a separate mask. A calculation can require an intermediate 
 | Induction and dispersion | `enable_deq` constructs the induced-dipole solver. `enable_d4` selects dispersion with charge input. The molecular calculation uses the [D4 dependencies](PHYSICS.md#dft-d4-dispersion). |
 | Magnetic order | `enable_spin` constructs the spin layer. `enable_dmi` includes the Dzyaloshinskii–Moriya term with the parity-aware core. Noncollinear information distinguishes antisymmetric exchange from isotropic exchange. |
 | Feedback | `enable_film` requires the parity-aware core. Electric or magnetic activity supplies the conditioning. |
-| Electronic matrices | `enable_waloss` selects the fixed-basis auxiliary head. An orbital basis and an image convention define the separate band model. Selecting it enables the directed-edge split. |
+| Electronic matrices | The orbital basis and image convention determine the band blocks. Selecting the band model enables the directed-edge split. |
 | Collective spectra | `linear_optics_rpa` supplies the common spectral calculation for `exciton_bse` and `nonlinear_shg`. Each spectrum uses its own requested frequency grid. |
 
-The [training stages](../kernel/11_energy/10_coupled_model.py#L110-L135) determine which modules are eligible during optimization. Base covers potential, charge, dispersion, elastic and magnetic calculations. Response extends eligibility to fields, optics, bands and scattering, while Joint selects the full registry. At each step the [training schedule](TRAINING_AND_VALIDATION.md) determines which parameters change and which observations contribute gradients. The stage numbers in the matrix above describe dependencies within a physical calculation.
+The [training stages](../kernel/11_energy/10_coupled_model.py#L110-L135) control eligibility for optimization independently of the dependency order in Table 7. Base includes local energy, charge, dispersion, elastic, and magnetic modules. Response extends this set to fields, optics, bands, and scattering, while Joint selects the full registry. The [training schedule](TRAINING_AND_VALIDATION.md#choosing-a-training-mode) then determines the parameter groups that receive updates and the terms that contribute to each loss.
 
 ## A single energy for forces and effective fields
 
-The [energy function](../kernel/04_geometry/03_registry.py#L196) sums six arguments,
+A change in one atomic position affects the short-range environment, the charge distribution, and the exchange interactions of nearby spins. The [energy function](../kernel/04_geometry/03_registry.py#L196) collects these contributions before taking any force or field derivative,
 
 ```math
 U=U_{\rm short}+U_{q,\rm site}+U_{q,\rm Coul}
   +U_{\rm disp}+U_{\rm spin}+U_{\rm resp}.
 ```
 
-For an equilibrated charge distribution the external charge work is already present in the site term. The permanent-dipole calculation includes explicit charge work only on the path that needs it. Likewise, an induction solve contributes the stationary polarization energy once. Expanding the [field perturbation](PHYSICS.md#electric-perturbation-response) explains the factor of one half that accompanies a linear induced dipole.
+The local charge term includes the work of the external field on the equilibrated charges in the selected electric branch. The response term contains the work on permanent dipoles and the energy of induction, together with permanent pair interactions when enabled. A linearly induced moment grows as the field is switched on, giving the factor of one half in its [stationary energy](PHYSICS.md#permanent-and-induced-dipoles).
 
 ### Energy and derivative order
 
+Each additional physical perturbation introduces one more derivative in an energy-based fit. A force observation requires differentiating once in position and then in the model parameters. Fitting the response of that force to a displacement requires two position derivatives before the parameter derivative.
+
+**Table 9. Perturbations of the common energy.** The derivative order applies to observables evaluated by energy differentiation. Direct tensor readouts have a separate parameter dependence.
+
 | Variation of the state | Quantity obtained | Derivative used in fitting |
 | --- | --- | --- |
-| Displacement | Negative position gradient, the atomic force | Mixed derivative with respect to position and parameters |
+| Displacement | Negative position gradient, the atomic force | Mixed position–parameter derivative |
 | Symmetric strain | Energy gradient divided by the periodic measure | Strain–parameter derivative |
 | Cartesian spin | Negative spin gradient, the effective field | Spin–parameter derivative |
 | Homogeneous electric field | Negative field gradient, the dipole | Field–parameter derivative |
 | Two displacements | Force constants | Parameter derivative of an energy Hessian |
-| Displacement and electric field | Born effective charge, with the periodic charge-flow convention where selected | Derivative of the mixed response |
+| Displacement and electric field | Born effective charge on the selected electric branch | Derivative of the mixed response |
 | Internal displacement and strain | Coupling for the [relaxed stiffness](PHYSICS.md#elastic-symmetry-and-internal-stability) | A projected linear solve for the internal displacement |
 
-Fitting a force requires the gradient of the energy to remain differentiable in the model parameters. Fitting a force constant adds a second position derivative before that parameter derivative. When an experiment probes selected directions of motion, a Hessian–vector product evaluates the required projection directly.
+For a trial displacement $`u`$, the [internal relaxation solver](PHYSICS.md#internal-relaxation-elasticity-and-the-dielectric-response) computes the action $`Ku`$ of the force-constant matrix. The corresponding force change is $`-Ku`$, so each iteration needs only the Hessian–vector product along the current search direction.
 
 ### Output contract
 
-The [forward result](../kernel/11_energy/10_coupled_model.py#L1275-L1334) groups observables by physical meaning. Component names preserve the conventions of earlier checkpoints.
+The native forward calculation groups graph energies, atom-resolved contributions, and derivatives under distinct keys. In particular, `energy_pme` identifies the Coulomb contribution for every electrostatic boundary condition, including direct interactions in a molecule.
+
+**Table 10. Native model outputs.** The [interface conventions](INTERFACES.md) specify units, signs, and tensor ordering for external callers.
 
 | Population | Principal keys | Interpretation |
 | --- | --- | --- |
-| Graph energy | `energy`, `energy_short`, `energy_qeq`, `energy_pme`, `energy_d4`, `energy_spin`, `energy_response` | Total and its six terms. The field `energy_pme` holds the Coulomb contribution across boundary conditions. |
+| Graph energy | `energy`, `energy_short`, `energy_qeq`, `energy_pme`, `energy_d4`, `energy_spin`, `energy_response` | Total and six additive terms |
 | Atoms and cells | `forces`, `stress`, `stress_sheet`, `stress_wire`, `stress_l1`, `stress_l2`, `stress_l3`, `stress_dispersion` | Derivatives and requested component stresses |
 | Electric response | `charges`, `atomic_dipoles`, `induced_dipoles`, `dipole`, `atomic_polarizability`, `polarizability`, `bec`, `piezoelectric` | Site charges and moments, graph dipole, field and displacement derivatives |
 | Dispersion and magnetic interaction | `c6`, `spin_pair_index`, `Jij`, `Di`, `DMIij` | Dispersion diagnostics, bond labels, site anisotropy and pair couplings |
@@ -287,30 +303,24 @@ The [forward result](../kernel/11_energy/10_coupled_model.py#L1275-L1334) groups
 | Mechanics | `elastic_tensor`, `elastic_voigt`, `stiffness_sheet`, `binding_energy_areal` | Cartesian and reduced stiffnesses, areal binding readout |
 | Electronic observables | `orbital_hamiltonian`, active band and optical outputs | [Matrix conventions](QUANTUM_BAND_AND_EPC.md) and [spectral grids](OPTICAL_RESPONSE.md) |
 
-The activity fields and [solver diagnostics](PHYSICS.md#solver-diagnostics) disambiguate a computed zero from a schema entry filled with zeros. A zero magnetic moment in a calculation with no active spin branch carries no magnetic label.
+The electric activity fields gate contributions to the energy. They can equal one for a direct charge or polarizability readout as well as for a collective solve. The model configuration and active sockets identify which operator supplied the result. Observation masks independently control the reference terms in the loss. A known spin configuration can therefore affect the predicted energy even when the archive has no target for the magnetic moment. The [evaluation interface](API.md#dataset-evaluation) returns the observed component count for each metric.
 
 ## Electronic and vibrational states
 
-A displacement affects an optical transition through the energies and wave functions of the two electronic states. It affects scattering through a matrix derivative contracted with a normal mode. The first operation sums over occupied and unoccupied bands. The second connects a state at k to one at k + q. The diagram shows where these operations reuse the same electronic representation.
+The orbital readout supplies the real-space Hamiltonian and overlap blocks needed for two different experiments. In an optical calculation the transition energy and velocity matrix element determine how much light an occupied state can absorb. The integration samples the Brillouin zone because a transition far from the plotted band path can carry substantial oscillator strength.
 
-![Real-space orbital matrices lead to bands and optical transitions. The lower path combines a lattice mode with electronic states.](assets/proposal/quantum-band-epc-supercell.png)
+A scattering calculation couples two electronic states to a displacement pattern of the lattice. The short-range vertex differentiates the Hamiltonian and the overlap, while the polar contribution uses the electric field generated by the same mode. A [normal dipole in a sheet](QUANTUM_BAND_AND_EPC.md#normal-dipoles-in-a-sheet) can change the restoring force even when the potential at a symmetry plane vanishes.
 
-*Electronic and vibrational states.* The normalized honeycomb example follows the same path in reciprocal space for bands and phonons. The optical calculation samples the full zone. A polar displacement produces an additional electric field whose screening depends on the carriers. [Vector figure](assets/publication/pdf/Figures/quantum-band-epc-supercell.pdf)
-
-A line through reciprocal space can show the locations of band extrema. Optical weight also depends on transition amplitudes away from that line. The [band and scattering chapter](QUANTUM_BAND_AND_EPC.md) follows the Bloch sums through the overlap metric and compares the resulting dispersion with an analytical chain.
-
-The phonon calculation has two energy choices. The default `short_polar` route combines a short-range calculation with the selected polar terms. The `coupled_exact` route differentiates the active coupled energy in a commensurate cell. Recording the energy choice with a phonon spectrum fixes which restoring forces enter the comparison.
+The choice of phonon energy determines which interactions contribute to that restoring force. The default `short_polar` calculation combines short-range force constants with explicit polar terms, while `coupled_exact` differentiates the active coupled energy in a commensurate cell. The [electronic and vibrational calculation](QUANTUM_BAND_AND_EPC.md#short-range-and-coupled-derivatives) specifies the associated electrical conditions and the normalization of each mode.
 
 ## Source organization and execution
 
-The [single-file kernel](../E3_miu_GNN.py) remains the executable source. The [directory tree](SOURCE_MAP.md#kernel-directory-tree) exposes the same definitions in individually readable files. Reconstruct a calculation by following the relevant row of the component map to its readout, then the corresponding term of the energy or response calculation.
+The [executable kernel](../E3_miu_GNN.py) and the [source tree](SOURCE_MAP.md#kernel-directory-tree) contain the same definitions in the same order. Each entry in Table 1 links a physical operation to the part of the source that supplies its tensors to the next calculation.
 
-[PyTorch and MLX](MLX_BACKEND_AND_PARITY.md) read the same parameters and dependency order. The PyTorch graph computes reference derivatives. The Apple silicon path evaluates the selected operations in MLX and returns parameter derivatives through a vector–Jacobian product. Comparing a force alone tests the position gradient. Comparing the gradient of a force loss tests a further derivative through that calculation.
+[PyTorch and Apple MLX](MLX_BACKEND_AND_PARITY.md) evaluate the same physical operations with a common parameter set. The MLX path sends parameter derivatives to the optimizer through a vector–Jacobian product. For a force loss, this product contracts the Jacobian of the predicted forces with the loss derivative for each component. Agreement between the resulting gradients tests this weighted combination of responses.
 
 ### Checkpoint boundary
 
-A [native mixed model](../kernel/11_energy/10_coupled_model.py#L360) stores the configuration, ordered element numbers and atomic references alongside the complete parameter dictionary and its ground and response subsets. Metadata identify the active sockets, gap calibration and fingerprint of any bound electric position operator. Weights-only loading reads the dictionary format. The explicit compatibility option also accepts legacy files containing the model object.
+A native checkpoint stores the model configuration, ordered element numbers, atomic references, and learned parameters together with the active calculations and gap calibration. The [loader](../kernel/11_energy/09_checkpoints.py) uses the recorded physics revision to interpret neighborhood normalization and electrostatic conventions. The [band](../kernel/09_hamiltonian/03_band_socket.py#L106-L116) and [optical](../kernel/05_response/04_optical_kernel.py#L93-L103) modules also carry versions for the orbital environments and the construction of screened spectra.
 
-The [model configuration](../kernel/03_backbone/01_configuration.py) distinguishes the physics revision from optical and module serialization versions. For example, the [band readout](../kernel/09_hamiltonian/03_band_socket.py#L106-L116) assigns versions 5, 6 and 7 to the legacy, multipole and coupled environments. The [optical kernel](../kernel/05_response/04_optical_kernel.py#L93-L103) records the selected independent-particle and screening construction. The [loader](../kernel/11_energy/09_checkpoints.py) checks the quantum state and maps compatible tensors.
-
-When an earlier file supplies only a subset of parameters, construction initializes the remaining layers. For a paired calculation, load the checkpoint once and evaluate both structures with that instance. The [interface examples](API.md) fix the seed and record the model configuration. The [SevenNet-compatible TorchScript wrapper](../kernel/12_mlx/11_torchscript.py#L286) exports the short-range potential. Use its native ground-state counterpart for a force comparison on the same shifted edges.
+The [model cards](../models/README.md) record which outputs were supervised in the distributed base potentials and which inference mode recovers the fitted energy. Paired perturbations use a single instance of the loaded model to keep its parameters fixed between evaluations. The resulting energy difference then measures the response to the imposed change of geometry, spin, or electric field.

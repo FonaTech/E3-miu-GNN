@@ -212,6 +212,22 @@ def _static_transition_map(source, target, ops):
     return T * xp.sqrt(ta/ts)
 
 
+def _check_closure_slack(slack):
+    """Check the three principal oscillator sums outside the differentiable trace."""
+    if slack is None:
+        return
+    tol = 128. * torch.finfo(slack.dtype).eps
+    data = slack.detach().cpu().double()
+    if not bool(torch.isfinite(data).all()):
+        raise ValueError("Nonfinite oscillator moment after static closure")
+    lo = torch.linalg.eigvalsh(data)[..., 0]
+    if bool((lo < -tol).any()):
+        index = int(torch.argmin(lo))
+        raise ValueError(f"Static closure exceeds the oscillator budget on graph {index} "
+                         f"(normalized excess {float(-lo[index]):.6g}). "
+                         "Use compatible field curvature and optical pole strengths.")
+
+
 def _close_static(out, field_alpha, alpha_factor, field_scale, measure, dim, grid, xp, delta=None, *, linear_eta=None):
     """Close the *bound-electron* DC limit after all optical branches are assembled.
 
@@ -238,7 +254,8 @@ def _close_static(out, field_alpha, alpha_factor, field_scale, measure, dim, gri
     answer["relaxed_polarizability_reduced"] = reduced + out["ionic_polarizability_reduced"]
     live=grid is not None and "rpa_interband_spectrum" in out and out["rpa_interband_spectrum"].shape[1]
     observed="linear_observable_dc" in out
-    if not live and not observed:
+    capacity = answer.pop("_closure_capacity", None)
+    if not live and not observed and capacity is None:
         return answer
     T = _static_transition_map(old,A,a)
     # Use the same frequency-independent congruence at real and complex
@@ -247,6 +264,23 @@ def _close_static(out, field_alpha, alpha_factor, field_scale, measure, dim, gri
     edge = out["optical_prior_egap"]
     one = xp.ones_like(edge)[:,None]
     denom = tr(old)
+    if capacity is not None:
+        # The same map acts on the coefficient of -1/z² as on the
+        # interband susceptibility. The free carriers bypass the map.
+        inter = answer.pop("_closure_interband")
+        carrier = answer.pop("_closure_carrier")
+        center = (edge+1.)[:,None]
+        coefficient = _interband_coefficients(center,.2*one,one,edge,out["optical_prior_metal"],xp)[-1]
+        average = xp.where(denom>1.e-12, tr(inter)/a.floor(denom,1.e-12),
+                           (coefficient * center * center)[:,0])
+        moment = a.sym(T@inter@a.T(T)) + residual*average[:,None,None] + carrier
+        slack = (capacity[:,None,None]*eye - moment)/a.floor(capacity,1.)[:,None,None]
+        if xp is torch:
+            _check_closure_slack(slack)
+        else:
+            answer["_closure_slack"] = mx.stop_gradient(slack)
+    if not live and not observed:
+        return answer
     K = T[:,None]
     def transport(inter,axis,width):
         shapes = _causal_interband_kernel((edge+1.)[:,None],.2*one,one,axis,

@@ -136,6 +136,56 @@ def polar(kernel):
 
 
 @torch.no_grad()
+
+def sheet(kernel):
+    """Equal-mass transverse pair, unit charges, q along x and y-separated sites."""
+    area, h, alpha, xi, mass = 12., .70, 4.3, .12, 1.
+    q = np.linspace(-.08, .08, 161)
+    row = SimpleNamespace(dimension=2, measure=area, ewald=xi, radius=1., metal_gate=False,
+                          masses=mass*np.ones(2), sheet_normal=np.array([0., 0., 1.]))
+    charges = constant(np.array([np.eye(3), -np.eye(3)]))
+    overlap = constant(np.stack((np.eye(2), np.zeros((2, 2))), -1)[None])
+    displacement = constant(np.zeros((1, 2, 3, 2)))
+    vx = np.array([1., 0., 0., -1., 0., 0.])/np.sqrt(2.)
+    vz = np.array([0., 0., 1., 0., 0., -1.])/np.sqrt(2.)
+    values = []
+    for height in (h, 0.):
+        sites = constant([[0., .9, height], [0., -.9, -height]])
+        samples = []
+        for qx in q:
+            fields = kernel._epc_polar_fields(
+                np.array([[qx, 0., 0.]]), sites, charges, constant(alpha*np.eye(3)),
+                constant(0.), row, torch, carriers=0.,
+            )
+            d = kernel._epc_nonanalytic(fields, row.masses, torch).numpy()
+            kernel_matrix, _ = kernel._epc_long_range(fields, displacement, overlap, overlap,
+                                                      torch, orthogonal=True)
+            v = kernel_matrix.numpy()
+            np.testing.assert_allclose(d[..., 1], 0., atol=1.e-14)
+            np.testing.assert_allclose(d[..., 0] @ np.tile(np.eye(3), (2, 1)), 0., atol=1.e-14)
+            np.testing.assert_allclose(v[:, :, 2, 1], 0., atol=1.e-14)
+            samples.append([vx @ d[..., 0] @ vx, vz @ d[..., 0] @ vz, v[0, 0, 2, 0],
+                            v[1, 0, 2, 0], v[0, 0, 0, 1]])
+        values.append(np.asarray(samples).T)
+    weight = 2*np.pi*kernel.COULOMB_EV_ANGSTROM*np.exp(-q*q/(4*xi))/area
+    longitudinal = weight/(1.+2.*np.pi*alpha*np.abs(q))
+    return dict(
+        source="Analytical electrostatic contribution at G = 0 and explicit contractions",
+        implementation=["_epc_polar_fields", "_epc_nonanalytic", "_epc_long_range"],
+        area_a2=area, charge_e=[1., -1.], half_height_a=h, y_a=[.9, -.9],
+        mass_u=mass, in_plane_response_a=alpha, ewald_per_a2=xi,
+        coulomb_ev_a=kernel.COULOMB_EV_ANGSTROM, qx_inverse_a=q.tolist(),
+        longitudinal_ev_per_u_a2=compare(2.*np.abs(q)*longitudinal/mass, values[0][0]),
+        normal_ev_per_u_a2=compare(-2.*np.abs(q)*weight/mass, values[0][1]),
+        upper_ev_per_a=compare(weight*h*np.abs(q), values[0][2]),
+        lower_ev_per_a=compare(-weight*h*np.abs(q), values[0][3]),
+        coplanar_ev_per_a=compare(np.zeros_like(q), values[1][2]),
+        in_plane_imag_ev_per_a=compare(np.sign(q)*longitudinal, values[0][4]),
+        coplanar_normal_ev_per_u_a2=compare(-2.*np.abs(q)*weight/mass, values[1][1]),
+    )
+
+
+
 def calculate(kernel):
     return dict(
         evidence="Analytical model and numerical simulation in double precision on a CPU",
@@ -143,7 +193,7 @@ def calculate(kernel):
         kernel_sha256=hashlib.sha256(Path(kernel.__file__).read_bytes()).hexdigest(),
         script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         numpy_version=np.__version__, torch_version=str(torch.__version__), chain=chain(kernel),
-        polar=polar(kernel),
+        polar=polar(kernel), sheet=sheet(kernel),
     )
 
 
@@ -244,6 +294,85 @@ def plot(data, filename):
     plt.close(fig)
 
 
+
+def plot_sheet(data, filename):
+    """Plot the signed electrostatic stiffness and the potential at two heights."""
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Circle, FancyArrowPatch
+    navy, teal, cyan, coral, purple = "#153B50", "#18757E", "#2C78A0", "#D98262", "#7B6A9B"
+    pale, grey = "#E1E7EB", "#96A5B0"
+    fig = plt.figure(figsize=(180/25.4, 78/25.4))
+    g = fig.add_axes([.035, .187, .208, .628], frameon=False, xticks=[], yticks=[])
+    a = fig.add_axes([.335, .236, .265, .574])
+    b = fig.add_axes([.707, .236, .265, .574])
+    for x, letter, label in [(.021, "a", "Two charge centers"), (.287, "b", "Dynamical correction"),
+                             (.662, "c", "Local potential")]:
+        fig.text(x, .917, letter, color=teal, size=9.5, weight="bold", va="center")
+        fig.text(x+.030, .917, label, size=8.2, weight="bold", va="center")
+    g.set_xlim(-1., 1.)
+    g.set_ylim(-1.25, 1.25)
+    g.set_aspect("equal")
+    g.plot([-.96,.96],[0.,0.], color=grey, lw=.7, ls=(0, (3., 2.)))
+    g.plot([-.56,.56],[-.58,.58], color=grey, lw=1.2)
+    for sign, label, color, dy in [(1., "+", coral, 1.), (-1., "−", cyan, -1.)]:
+        x, y = sign*.56, sign*.58
+        g.add_patch(Circle((x, y), .176, facecolor="white", edgecolor=navy, lw=.6, zorder=4))
+        g.add_patch(Circle((x, y), .14, facecolor=color, edgecolor="none", zorder=5))
+        g.text(x, y-.007, label, color="white", size=8.5, weight="bold", ha="center", va="center", zorder=6)
+        g.plot([x,-x],[y,y], color=pale, zorder=1, lw=.7)
+        u = -.46*sign
+        g.annotate("", xy=(u,y), xytext=(u,0.), arrowprops=dict(arrowstyle="<->", lw=.65,
+                   mutation_scale=6., color=navy, shrinkA=.2, shrinkB=.2))
+        g.text(u-.101*sign, y*.54, "$h$", va="center", ha="center", fontsize=7.)
+        g.text(-.02, y+dy*.15, r"$z=+h$" if sign>0 else r"$z=-h$", ha="center", va="center", fontsize=7.)
+    g.add_patch(FancyArrowPatch((.56,.78), (.56,1.18), arrowstyle="-|>", lw=1.3,
+                                mutation_scale=8., color=purple))
+    g.text(.40, .99, "$u_z$", ha="right", va="center", color=purple)
+    g.text(-.99, 1.12, "Normal", ha="left", va="center", size=6.5)
+    g.annotate("", xy=(-.80, .985), xytext=(-.80, .68), arrowprops=dict(arrowstyle="->", lw=.8, color=navy))
+    g.text(.95, -.068, "$z=0$", ha="right", va="top", color=navy)
+    g.text(.95, -1.03, r"View along $x$", ha="right", va="center", size=6.5)
+
+    s = data["sheet"]
+    x = np.asarray(s["qx_inverse_a"])
+    for ax in (a, b):
+        ax.set_xlim(-.084, .084)
+        ax.set_xticks([-.08,-.04,0.,.04,.08], ["−0.08","−0.04","0","0.04","0.08"])
+        ax.set_xlabel(r"In-plane $q_x$  (Å$^{-1}$)")
+        ax.axhline(0., color=grey, lw=.7, zorder=1)
+        ax.axvline(0., color=pale, lw=.7, zorder=1)
+    a.set_ylim(-1.4, .64)
+    a.set_yticks([-1.2,-.8,-.4,0.,.4])
+    a.set_ylabel(r"$\Delta D$  (eV u$^{-1}$ Å$^{-2}$)")
+    b.set_ylim(-.55,.55)
+    b.set_yticks([-.4,-.2,0.,.2,.4])
+    b.set_ylabel(r"$\partial V/\partial u_z$  (eV Å$^{-1}$)")
+    for ax, name, color, marker, stride in [
+        (a, "longitudinal_ev_per_u_a2", teal, "o", 11),
+        (a, "normal_ev_per_u_a2", purple, "s", 11),
+        (b, "upper_ev_per_a", coral, "o", 12),
+        (b, "lower_ev_per_a", cyan, "s", 12),
+        (b, "coplanar_ev_per_a", navy, "^", 18),
+    ]:
+        ax.plot(x, s[name]["model"], c=color, lw=1.35)
+        take = np.arange(stride//2, len(x)-1, stride)
+        ax.plot(x[take], np.asarray(s[name]["kernel"])[take], lw=0, marker=marker, mec=color, mfc="white",
+                ms=3.6, mew=.8, zorder=4)
+    a.text(0., .46, "Longitudinal", ha="center", va="center", color=teal, size=6.8)
+    a.text(0., -1.14, "Normal", ha="center", va="center", color=purple, size=6.8)
+    b.text(0., .383, "Upper site", color=coral, size=6.8, ha="center")
+    b.text(0., -.435, "Lower site", color=cyan, size=6.8, ha="center")
+    b.text(.075,.037, "Coplanar", color=navy, size=6.5, ha="right")
+    fig.legend([Line2D([], [], color=navy, lw=1.35),
+                Line2D([], [], color=navy, marker="o", mfc="white", ls="none", ms=4, mew=.85)],
+               ["Analytical model", "Kernel evaluation"], loc="center", ncol=2,
+               columnspacing=3., fontsize=7., bbox_to_anchor=(.64, .050))
+    fig.savefig(filename, dpi=400)
+    plt.close(fig)
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", type=Path, default=Path("build/quantum"))
@@ -258,7 +387,9 @@ def main():
     stem = args.out_dir / "quantum-chain-and-screening"
     raw = stem.with_suffix(".json")
     raw.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    plot(json.loads(raw.read_text(encoding="utf-8")), stem.with_suffix(".png"))
+    data = json.loads(raw.read_text(encoding="utf-8"))
+    plot(data, stem.with_suffix(".png"))
+    plot_sheet(data, stem.with_name("quantum-sheet-dipoles.png"))
     print("Band energy, maximum difference (eV)", result["chain"]["band_ev"]["max_abs"])
     print("Scaled acoustic frequency, maximum difference", result["chain"]["acoustic_scaled"]["max_abs"])
     for name, row in result["polar"]["dipole"].items():

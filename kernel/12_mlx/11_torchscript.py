@@ -317,7 +317,7 @@ class E3MUAsSevenNetTorchScriptModelO3(torch.nn.Module):
         }
 
 
-def export_sevennet_torchscript(ckpt_path: str, log: Callable) -> None:
+def export_sevennet_torchscript(ckpt_path: str, log: Callable, *, output: Optional[str] = None) -> None:
     """Export the ground-state short-range potential of a checkpoint to a SevenNet-compatible TorchScript file."""
     def _remap_rbf_state_dict(sd: Dict[str, Any], rbf_type: str) -> Dict[str, Any]:
         target = (
@@ -376,6 +376,8 @@ def export_sevennet_torchscript(ckpt_path: str, log: Callable) -> None:
     cfg_values.setdefault("cutoff_c2", False)
     cfg_values.setdefault("dmi_exchange_odd", False)
     cfg_values.setdefault("scp_tensor", False)
+    cfg_values.setdefault("deq_permanent_interactions", False)
+    cfg_values.setdefault("epc_sheet_dipoles", False)
     cfg = ModelConfig(**cfg_values)
     zs: List[int] = list(ckpt["z_table_zs"])
     ae = np.asarray(ckpt["atomic_energies"], dtype=float).reshape(-1)
@@ -383,7 +385,13 @@ def export_sevennet_torchscript(ckpt_path: str, log: Callable) -> None:
 
     use_o3 = bool(getattr(cfg, "e3mu_use_parity", False) or getattr(cfg, "e3mu_use_l3", False))
 
-    out_path = str(Path(ckpt_path).with_name(f"{Path(ckpt_path).stem}_compat_sevennet.pt"))
+    source = Path(ckpt_path).expanduser().resolve()
+    target = (source.with_name(f"{source.stem}_compat_sevennet.pt") if output is None
+              else Path(output).expanduser().resolve())
+    if target == source or (target.exists() and target.samefile(source)):
+        raise ValueError("A SevenNet export requires a path distinct from its source checkpoint.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    out_path = str(target)
     extra = {
         "chemical_symbols_to_index": " ".join(symbols).encode("utf-8"),
         "cutoff": str(max(float(cfg.r_max), float(cfg.pes_moment_cutoff or 0.))).encode("utf-8"),

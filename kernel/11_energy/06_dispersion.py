@@ -157,6 +157,31 @@ def _periodic_d4_energy(layout, pos, cells, charges, c6_scale, params, xp):
     return out
 
 
+def _molecular_d4_values(numbers, positions_bohr, charges, params, graph_index):
+    """One charge distribution and coordination for the D4 pair energy and its atomic coefficients."""
+    from tad_mctc.ncoord import cn_d4, erf_count
+
+    model = tad_dftd4.D4Model(numbers, device=positions_bohr.device, dtype=positions_bohr.dtype)
+    coordination = cn_d4(numbers, positions_bohr, counting_function=erf_count)
+    e_atom = tad_dftd4.dftd4(
+        numbers, positions_bohr, charges.sum(), params, q=charges,
+        model=model, cn_function=lambda *_args, **_kwargs: coordination,
+    )
+    try:
+        weights = model.weight_references(coordination, charges)
+        c6 = torch.diagonal(model.get_atomic_c6(weights), dim1=-2, dim2=-1)
+        alpha = model.get_polarizabilities(weights)
+        if c6.shape != charges.shape or alpha.shape != charges.shape:
+            raise ValueError("Expected one atomic C6 and polarizability per site.")
+        if not bool((torch.isfinite(c6) & torch.isfinite(alpha)).all()):
+            raise ValueError("Nonfinite molecular dispersion coefficient.")
+    except Exception as exc:
+        raise RuntimeError(
+            f"Molecular D4 could not determine atomic C6 and polarizability for graph {graph_index}."
+        ) from exc
+    return e_atom.sum(), c6, alpha
+
+
 class D4DispersionLayer(torch.nn.Module):
     """Molecular D4 with ATM and periodic D4(BJ) pair sums with learned charges."""
     _version = 2
@@ -204,52 +229,20 @@ class D4DispersionLayer(torch.nn.Module):
             _require_molecular_d4()
             numbers = numbers_all[mask]
             positions_bohr = batch.positions[mask] / self.BOHR_TO_ANGSTROM
-            total_charge = torch.sum(charges[mask])
+            # tad-dftd4 uses double-precision tables. MPS transfers preserve the graph.
             output_device = positions_bohr.device
-            # tad-dftd4 0.8 loads float64 reference tables on the calculation
-            # device.  Apple MPS cannot represent float64, so run this small
-            # physics sublayer on CPU while preserving autograd through the
-            # explicit device transfers.
-            if output_device.type == "mps":
-                numbers_work = numbers.to("cpu")
-                positions_work = positions_bohr.to("cpu")
-                charge_work = total_charge.to("cpu")
-                q_work = charges[mask].to("cpu")
-            else:
-                numbers_work = numbers
-                positions_work = positions_bohr
-                charge_work = total_charge
-                q_work = charges[mask]
-            e_atom = tad_dftd4.dftd4(
-                numbers_work,
-                positions_work,
-                charge_work,
-                self.params,
-                q=q_work,
+            device = "cpu" if output_device.type == "mps" else output_device
+            energy, c6, alpha = _molecular_d4_values(
+                numbers.to(device), positions_bohr.to(device), charges[mask].to(device),
+                self.params, graph_index,
             )
-            energies.append(
-                (torch.sum(e_atom) * self.HARTREE_TO_EV).to(
-                    device=output_device, dtype=charges.dtype
-                )
-            )
-            try:
-                _cn, _q_ref, c6, alpha = tad_dftd4.get_properties(
-                    numbers_work, positions_work, charge_work
-                )
-                converted_c6 = torch.diagonal(c6, dim1=-2, dim2=-1)
-                converted_c6 = converted_c6 * self.HARTREE_TO_EV * self.BOHR_TO_ANGSTROM**6
-                converted_c6 = converted_c6.to(
-                    device=output_device, dtype=c6_diag.dtype
-                )
-                # The learned scale applies only to the atomic C6 diagnostic. dftd4 supplies the physical energy.
-                if c6_scale is not None:
-                    converted_c6 = converted_c6 * c6_scale[mask]
-                c6_diag[mask] = converted_c6
-                d4_alpha[mask] = alpha.to(
-                    device=output_device, dtype=d4_alpha.dtype
-                ) * self.BOHR_TO_ANGSTROM**3
-            except Exception:
-                pass
+            energies.append((energy * self.HARTREE_TO_EV).to(charges))
+            converted_c6 = (c6 * self.HARTREE_TO_EV * self.BOHR_TO_ANGSTROM**6).to(charges)
+            # Rescaling is local to the C6 observable. The energy uses the original D4 weights.
+            if c6_scale is not None:
+                converted_c6 = converted_c6 * c6_scale[mask]
+            c6_diag[mask] = converted_c6
+            d4_alpha[mask] = alpha.to(charges) * self.BOHR_TO_ANGSTROM**3
         result = dict(energy=torch.stack(energies), atomic_c6=c6_diag, atomic_polarizability=d4_alpha)
         if self.periodic:
             geo = PeriodicGeometry.from_batch(batch)

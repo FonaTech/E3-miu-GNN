@@ -313,7 +313,8 @@ def _strain_probe(model, graph, *, use_response_terms, step=None, solver_cfg=Non
             report["cg_iterations"], report["cg_residual"] = [], []
             for column in rhs.T:
                 solution, status, iters, residual = _elastic_cg(
-                    action, column, max_iter=limits.elastic_cg_max_iter, rtol=limits.elastic_cg_rtol)
+                    action, column, max_iter=limits.elastic_cg_max_iter, rtol=limits.elastic_cg_rtol,
+                    rotation=_wire_rotation(pos, periodic))
                 report["cg_iterations"].append(iters)
                 report["cg_residual"].append(residual)
                 if solution is None:
@@ -336,7 +337,7 @@ def _strain_probe(model, graph, *, use_response_terms, step=None, solver_cfg=Non
                 moved = evaluate(displacements, stress=False)
                 hessian = np.stack([((b[1]-a[1]) / (2.*h)).ravel()
                                     for a, b in zip(moved[::2], moved[1::2])], axis=1)
-            relaxed = _relaxed_stiffness(clamped, hessian, coupling, measure)
+            relaxed = _relaxed_stiffness(clamped, hessian, coupling, measure, pos, periodic)
         report["relaxation"] = "unstable_or_soft" if relaxed is None else "harmonic"
         if relaxed is not None:
             report["head_vs_relaxed_max_abs"] = error(head, relaxed)
@@ -612,13 +613,17 @@ def _gap_validation_report(records, threshold=0.5, *, calibrate=False):
     near_zero = positive & (target < 0.25)
     both_classes = zero.any() and positive.any()
     if calibrate and both_classes:
-        def rank(candidate):
-            predicted_zero = probability >= candidate
-            balanced_accuracy = .5 * (predicted_zero[zero].mean() +
-                                       (~predicted_zero[positive]).mean())
-            near_fpr = predicted_zero[near_zero].mean() if near_zero.any() else 0.
-            return balanced_accuracy, -near_fpr, -abs(candidate - 0.5), candidate
-        threshold = float(max(np.linspace(.15, .85, 71), key=rank))
+        # Compare integer numerators of balanced accuracy and the near-gap
+        # false-positive rate. Exact ties prefer the grid point nearest .50,
+        # then the higher threshold, independently of floating-point roundoff.
+        nz, np_ = int(zero.sum()), int(positive.sum())
+        def rank(index):
+            predicted = probability >= index / 100.
+            tp = int(np.count_nonzero(predicted & zero))
+            tn = int(np.count_nonzero(~predicted & positive))
+            fp_near = int(np.count_nonzero(predicted & near_zero))
+            return tp * np_ + tn * nz, -fp_near, -abs(index - 50), index
+        threshold = max(range(15, 86), key=rank) / 100.
     predicted_zero = probability >= threshold
     point = np.where(predicted_zero, 0., fundamental)
     result = {"gap_threshold": threshold, "gap_brier": float(np.mean((probability - zero) ** 2))}

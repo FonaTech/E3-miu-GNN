@@ -1,0 +1,3559 @@
+{
+  "element_coverage": {
+    "train": {
+      "1": {
+        "geometries": 3320,
+        "molecules": 166
+      },
+      "6": {
+        "geometries": 3320,
+        "molecules": 166
+      },
+      "7": {
+        "geometries": 2480,
+        "molecules": 124
+      },
+      "8": {
+        "geometries": 1880,
+        "molecules": 94
+      },
+      "16": {
+        "geometries": 3160,
+        "molecules": 158
+      },
+      "17": {
+        "geometries": 220,
+        "molecules": 11
+      }
+    },
+    "val": {
+      "1": {
+        "geometries": 320,
+        "molecules": 16
+      },
+      "6": {
+        "geometries": 320,
+        "molecules": 16
+      },
+      "7": {
+        "geometries": 220,
+        "molecules": 11
+      },
+      "8": {
+        "geometries": 200,
+        "molecules": 10
+      },
+      "16": {
+        "geometries": 320,
+        "molecules": 16
+      },
+      "17": {
+        "geometries": 0,
+        "molecules": 0
+      }
+    },
+    "test": {
+      "1": {
+        "geometries": 420,
+        "molecules": 21
+      },
+      "6": {
+        "geometries": 420,
+        "molecules": 21
+      },
+      "7": {
+        "geometries": 260,
+        "molecules": 13
+      },
+      "8": {
+        "geometries": 280,
+        "molecules": 14
+      },
+      "16": {
+        "geometries": 360,
+        "molecules": 18
+      },
+      "17": {
+        "geometries": 60,
+        "molecules": 3
+      }
+    }
+  },
+  "test_molecules": {
+    "QM7-X:7009": {
+      "atomic_numbers": [
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        7,
+        7,
+        16
+      ],
+      "training_geometries_with_same_formula": 180
+    },
+    "QM7-X:7013": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        6,
+        7,
+        16
+      ],
+      "training_geometries_with_same_formula": 100
+    },
+    "QM7-X:7030": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        7,
+        7,
+        16
+      ],
+      "training_geometries_with_same_formula": 180
+    },
+    "QM7-X:7061": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        8,
+        8,
+        8,
+        16
+      ],
+      "training_geometries_with_same_formula": 80
+    },
+    "QM7-X:7065": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        8,
+        8,
+        8,
+        16
+      ],
+      "training_geometries_with_same_formula": 120
+    },
+    "QM7-X:7081": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        6,
+        7,
+        16
+      ],
+      "training_geometries_with_same_formula": 100
+    },
+    "QM7-X:7086": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        7,
+        7,
+        16
+      ],
+      "training_geometries_with_same_formula": 520
+    },
+    "QM7-X:7098": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        6,
+        8,
+        16
+      ],
+      "training_geometries_with_same_formula": 60
+    },
+    "QM7-X:7099": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        7,
+        8,
+        16
+      ],
+      "training_geometries_with_same_formula": 320
+    },
+    "QM7-X:7102": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        7,
+        8,
+        16
+      ],
+      "training_geometries_with_same_formula": 320
+    },
+    "QM7-X:7106": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        8,
+        8,
+        8,
+        16
+      ],
+      "training_geometries_with_same_formula": 120
+    },
+    "QM7-X:7109": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        8,
+        8,
+        16
+      ],
+      "training_geometries_with_same_formula": 100
+    },
+    "QM7-X:7121": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        7,
+        7,
+        17
+      ],
+      "training_geometries_with_same_formula": 40
+    },
+    "QM7-X:7152": {
+      "atomic_numbers": [
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        7,
+        7,
+        16
+      ],
+      "training_geometries_with_same_formula": 180
+    },
+    "QM7-X:7164": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        7,
+        8,
+        17
+      ],
+      "training_geometries_with_same_formula": 100
+    },
+    "QM7-X:7165": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        8,
+        8,
+        8,
+        16
+      ],
+      "training_geometries_with_same_formula": 220
+    },
+    "QM7-X:7176": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        7,
+        8,
+        16
+      ],
+      "training_geometries_with_same_formula": 320
+    },
+    "QM7-X:7184": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        7,
+        8,
+        16
+      ],
+      "training_geometries_with_same_formula": 320
+    },
+    "QM7-X:7188": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        7,
+        8,
+        17
+      ],
+      "training_geometries_with_same_formula": 100
+    },
+    "QM7-X:7191": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        6,
+        8,
+        8,
+        16
+      ],
+      "training_geometries_with_same_formula": 100
+    },
+    "QM7-X:7200": {
+      "atomic_numbers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        6,
+        6,
+        6,
+        8,
+        8,
+        8,
+        16
+      ],
+      "training_geometries_with_same_formula": 220
+    }
+  },
+  "metric": "Fraction of the total squared component error per molecular identity",
+  "test_geometries": 420,
+  "runs": [
+    {
+      "model": "e3",
+      "seed": 7,
+      "epoch": 133,
+      "errors": {
+        "charge_e": [
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 17.110227642721057,
+            "squared_sum": 4.267713803481699,
+            "squared_fraction": 0.9036371041948693
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 2.5419170340812967,
+            "squared_sum": 0.05125963102985155,
+            "squared_fraction": 0.010853610780583159
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 2.3812794422444847,
+            "squared_sum": 0.04733521425243907,
+            "squared_fraction": 0.010022662695568259
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.4852262527864415,
+            "squared_sum": 0.0423181533427163,
+            "squared_fraction": 0.008960360348036767
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.1613332565068974,
+            "squared_sum": 0.04089131552803544,
+            "squared_fraction": 0.00865824458995522
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.5838508622483556,
+            "squared_sum": 0.032171875735001194,
+            "squared_fraction": 0.006812008012809178
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.9328685971818627,
+            "squared_sum": 0.02820280455244503,
+            "squared_fraction": 0.005971604894206817
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 280,
+            "absolute_sum": 2.072816914523689,
+            "squared_sum": 0.02577040904483295,
+            "squared_fraction": 0.005456574380454464
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.5091767837572012,
+            "squared_sum": 0.022924771157111383,
+            "squared_fraction": 0.004854044759477984
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.834574590038092,
+            "squared_sum": 0.02222000197344753,
+            "squared_fraction": 0.0047048183554646164
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.7660553913868444,
+            "squared_sum": 0.01999729960020448,
+            "squared_fraction": 0.004234187842611149
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.6828537249431461,
+            "squared_sum": 0.01808902365862214,
+            "squared_fraction": 0.0038301333475675944
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.5908496763195936,
+            "squared_sum": 0.01658208074406041,
+            "squared_fraction": 0.003511056297370225
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.5812238585006906,
+            "squared_sum": 0.015435297789024291,
+            "squared_fraction": 0.0032682387898364594
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.419336907316405,
+            "squared_sum": 0.014163819524643413,
+            "squared_fraction": 0.002999018549263038
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 1.149461396439542,
+            "squared_sum": 0.012132352480062267,
+            "squared_fraction": 0.002568879818794513
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.332872733988331,
+            "squared_sum": 0.010980672354215298,
+            "squared_fraction": 0.0023250253942006917
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.4075837950843226,
+            "squared_sum": 0.010425662495995101,
+            "squared_fraction": 0.002207508727391276
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 1.1067529383640928,
+            "squared_sum": 0.009600013059520893,
+            "squared_fraction": 0.002032687382706212
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 0.8513331599069844,
+            "squared_sum": 0.007776846041232497,
+            "squared_fraction": 0.0016466536792452003
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 280,
+            "absolute_sum": 1.0994332787635819,
+            "squared_sum": 0.0068271981853471695,
+            "squared_fraction": 0.001445577159588002
+          }
+        ],
+        "dipole_eA": [
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 33.88256227558072,
+            "squared_sum": 43.31244521895697,
+            "squared_fraction": 0.9392500423608434
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 4.262906891394903,
+            "squared_sum": 0.5002638553810791,
+            "squared_fraction": 0.01084844886920916
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 4.002559527618175,
+            "squared_sum": 0.4792346989487064,
+            "squared_fraction": 0.010392422062824331
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.8642192014240884,
+            "squared_sum": 0.25308427064323985,
+            "squared_fraction": 0.005488247332165991
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.8101177196659224,
+            "squared_sum": 0.2314129124382464,
+            "squared_fraction": 0.005018294088723891
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.054669091897982,
+            "squared_sum": 0.2214415251610099,
+            "squared_fraction": 0.004802060027700672
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.6205286798463474,
+            "squared_sum": 0.17917855094784874,
+            "squared_fraction": 0.003885568240655757
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.4736563344725093,
+            "squared_sum": 0.1412101803132464,
+            "squared_fraction": 0.0030622068823523466
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.6471408002388446,
+            "squared_sum": 0.13196953639550468,
+            "squared_fraction": 0.0028618193229036915
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.853527027198393,
+            "squared_sum": 0.1057731392794666,
+            "squared_fraction": 0.002293738555896541
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.9344643359962168,
+            "squared_sum": 0.09530037083311209,
+            "squared_fraction": 0.002066631816548366
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.8841779104052976,
+            "squared_sum": 0.08660211787350833,
+            "squared_fraction": 0.0018780062513217368
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.686889185483874,
+            "squared_sum": 0.08204706854633922,
+            "squared_fraction": 0.0017792279382555704
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.3354975072181592,
+            "squared_sum": 0.05132237017836962,
+            "squared_fraction": 0.0011129489023398388
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.3866538557946295,
+            "squared_sum": 0.04911034499159635,
+            "squared_fraction": 0.0010649801317041253
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.3095345805531853,
+            "squared_sum": 0.04904533535072135,
+            "squared_fraction": 0.0010635703681214639
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.3550733335646168,
+            "squared_sum": 0.04646643538363116,
+            "squared_fraction": 0.0010076457512800745
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.234754933224248,
+            "squared_sum": 0.039776437955868924,
+            "squared_fraction": 0.0008625701191920154
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.0816725386000057,
+            "squared_sum": 0.030037252717653624,
+            "squared_fraction": 0.0006513714648258072
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.7252436573126108,
+            "squared_sum": 0.01579611203904796,
+            "squared_fraction": 0.000342545862437681
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.6799281310606456,
+            "squared_sum": 0.012342543050990187,
+            "squared_fraction": 0.0002676536506973558
+          }
+        ],
+        "alpha_A3": [
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 48.590070644837525,
+            "squared_sum": 61.2818778074674,
+            "squared_fraction": 0.7133639216472356
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 21.990024348735517,
+            "squared_sum": 5.788005505453619,
+            "squared_fraction": 0.06737643253782698
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 14.12571382114453,
+            "squared_sum": 2.3414096042091574,
+            "squared_fraction": 0.02725564550565416
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 14.437887912067172,
+            "squared_sum": 1.9723549170969021,
+            "squared_fraction": 0.02295959081020533
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 13.685919255526626,
+            "squared_sum": 1.9561355252546693,
+            "squared_fraction": 0.022770785744413127
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 12.787550478821437,
+            "squared_sum": 1.5595775591507097,
+            "squared_fraction": 0.0181545736441713
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.468328432855031,
+            "squared_sum": 1.253345317855656,
+            "squared_fraction": 0.014589816159562325
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.428159499740794,
+            "squared_sum": 1.1933915484460282,
+            "squared_fraction": 0.01389191234861914
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.441254836860303,
+            "squared_sum": 1.0866367746042846,
+            "squared_fraction": 0.012649212110849498
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 8.593034229645024,
+            "squared_sum": 0.8718780009008156,
+            "squared_fraction": 0.010149269770659167
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.076342176981761,
+            "squared_sum": 0.7647426022705442,
+            "squared_fraction": 0.008902138794120825
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 8.561453464471885,
+            "squared_sum": 0.7318732480877661,
+            "squared_fraction": 0.008519516520771013
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 8.42347322792539,
+            "squared_sum": 0.6832287451935415,
+            "squared_fraction": 0.007953260482399813
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 8.828952183862894,
+            "squared_sum": 0.6639123069390999,
+            "squared_fraction": 0.007728403630122254
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.0142594841729355,
+            "squared_sum": 0.6279675986346888,
+            "squared_fraction": 0.007309982083722183
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 8.264770827374532,
+            "squared_sum": 0.624343973940206,
+            "squared_fraction": 0.007267800557712891
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 8.112585460640032,
+            "squared_sum": 0.59412956581073,
+            "squared_fraction": 0.00691608371344108
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.7981880453390655,
+            "squared_sum": 0.5342862929402368,
+            "squared_fraction": 0.0062194661595008725
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.096212569564024,
+            "squared_sum": 0.47072905180730845,
+            "squared_fraction": 0.005479615417229068
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 6.131486454952288,
+            "squared_sum": 0.46590277234997995,
+            "squared_fraction": 0.005423434148576335
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 6.585664941135726,
+            "squared_sum": 0.43976208067390843,
+            "squared_fraction": 0.005119138213206982
+          }
+        ]
+      }
+    },
+    {
+      "model": "e3",
+      "seed": 17,
+      "epoch": 147,
+      "errors": {
+        "charge_e": [
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 4.8300548754538735,
+            "squared_sum": 0.19342526260420345,
+            "squared_fraction": 0.3293337204513729
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 2.547040244988857,
+            "squared_sum": 0.0648110262620046,
+            "squared_fraction": 0.11034988975981755
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 1.9957211794062755,
+            "squared_sum": 0.032769437550061564,
+            "squared_fraction": 0.05579457739987149
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.0208517799525962,
+            "squared_sum": 0.032222329546024955,
+            "squared_fraction": 0.05486304905640584
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.0233316555039864,
+            "squared_sum": 0.030746697981907108,
+            "squared_fraction": 0.05235057872815903
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 2.0492183802958994,
+            "squared_sum": 0.026911282071890946,
+            "squared_fraction": 0.04582024357897691
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 280,
+            "absolute_sum": 1.935194691649798,
+            "squared_sum": 0.024839864028387962,
+            "squared_fraction": 0.042293362954945554
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.5041922005188373,
+            "squared_sum": 0.02429737905835995,
+            "squared_fraction": 0.04136970597724323
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.7237562912608344,
+            "squared_sum": 0.0185866540513025,
+            "squared_fraction": 0.03164639327378642
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.6484332235525023,
+            "squared_sum": 0.01854514550118965,
+            "squared_fraction": 0.031575719127839
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.5496282544578797,
+            "squared_sum": 0.014868757615596624,
+            "squared_fraction": 0.02531615156213677
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.2909281209796473,
+            "squared_sum": 0.013805988131661836,
+            "squared_fraction": 0.023506637006415945
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.3544536266399376,
+            "squared_sum": 0.01301683330074738,
+            "squared_fraction": 0.022162989889291215
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 1.0967533522198567,
+            "squared_sum": 0.012928186376197122,
+            "squared_fraction": 0.022012056029485902
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.4106286324121875,
+            "squared_sum": 0.01201234624221316,
+            "squared_fraction": 0.02045270936192673
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.2559483977756316,
+            "squared_sum": 0.01022507843761378,
+            "squared_fraction": 0.01740963449359317
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 1.0451336429247675,
+            "squared_sum": 0.009920647554702284,
+            "squared_fraction": 0.016891298088411725
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.364171596989301,
+            "squared_sum": 0.009780938152742873,
+            "squared_fraction": 0.01665342317740034
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 1.0745343276056716,
+            "squared_sum": 0.009293801897598736,
+            "squared_fraction": 0.0158240051731883
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 280,
+            "absolute_sum": 1.0772166795677096,
+            "squared_sum": 0.007613851040247806,
+            "squared_fraction": 0.012963652504783383
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.044051047965906,
+            "squared_sum": 0.0067014740960004105,
+            "squared_fraction": 0.0114102024049487
+          }
+        ],
+        "dipole_eA": [
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 9.738382472539616,
+            "squared_sum": 2.8423294612204706,
+            "squared_fraction": 0.4788384683247065
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 4.7701520979344645,
+            "squared_sum": 0.6421293315032484,
+            "squared_fraction": 0.10817754583290132
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 3.866755409568649,
+            "squared_sum": 0.4996988684957351,
+            "squared_fraction": 0.08418272549985961
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 4.165646452083011,
+            "squared_sum": 0.44019644742455744,
+            "squared_fraction": 0.07415853634231549
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 3.036630609836145,
+            "squared_sum": 0.2424282110490032,
+            "squared_fraction": 0.04084113219146593
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.3939008132749047,
+            "squared_sum": 0.21171833029413012,
+            "squared_fraction": 0.03566753340085157
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.9979153307419364,
+            "squared_sum": 0.20241051111317127,
+            "squared_fraction": 0.03409947384235834
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.929100580186536,
+            "squared_sum": 0.17430366363691693,
+            "squared_fraction": 0.029364400031039243
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.207851646206578,
+            "squared_sum": 0.12242723306357306,
+            "squared_fraction": 0.02062493794657466
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.114489377185455,
+            "squared_sum": 0.10664456857655234,
+            "squared_fraction": 0.017966081191171403
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.460373839275618,
+            "squared_sum": 0.07810606913249632,
+            "squared_fraction": 0.01315828830561003
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.4442430988799217,
+            "squared_sum": 0.06811507572431157,
+            "squared_fraction": 0.01147513649443217
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.6879792053873777,
+            "squared_sum": 0.06619981397225363,
+            "squared_fraction": 0.011152478260645816
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.3453927110012638,
+            "squared_sum": 0.05642452473051915,
+            "squared_fraction": 0.009505665464379321
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.3036067000728584,
+            "squared_sum": 0.03498419715397611,
+            "squared_fraction": 0.00589367967694583
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.0644228024656563,
+            "squared_sum": 0.03263235380197434,
+            "squared_fraction": 0.005497471889010995
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.0081892464334088,
+            "squared_sum": 0.03067081854124338,
+            "squared_fraction": 0.005167018100093082
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.9456273744199547,
+            "squared_sum": 0.024181833120826224,
+            "squared_fraction": 0.004073838761776788
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.8754009121001833,
+            "squared_sum": 0.02114336265894686,
+            "squared_fraction": 0.0035619570246781473
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.930451431749616,
+            "squared_sum": 0.021077117177225747,
+            "squared_fraction": 0.003550796852912855
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.7852832946342324,
+            "squared_sum": 0.018061912117443433,
+            "squared_fraction": 0.003042834566270998
+          }
+        ],
+        "alpha_A3": [
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 13.200003564753139,
+            "squared_sum": 3.1530238041598713,
+            "squared_fraction": 0.1613083347018769
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.781144751229489,
+            "squared_sum": 1.8643497449121507,
+            "squared_fraction": 0.09537991824130214
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.87471329267114,
+            "squared_sum": 1.5900326849251059,
+            "squared_fraction": 0.0813458890441723
+          },
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.764114125170167,
+            "squared_sum": 1.4749249786546668,
+            "squared_fraction": 0.07545699204779051
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 12.740868261260982,
+            "squared_sum": 1.4396968978278202,
+            "squared_fraction": 0.07365472748974165
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.549576245016695,
+            "squared_sum": 0.9990874252262261,
+            "squared_fraction": 0.05111319761436756
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.194609220413074,
+            "squared_sum": 0.9915017153115738,
+            "squared_fraction": 0.05072511356874453
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.616565688649676,
+            "squared_sum": 0.8736151211073071,
+            "squared_fraction": 0.044694048985699605
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.168429000168697,
+            "squared_sum": 0.8629606904038796,
+            "squared_fraction": 0.04414896953793299
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.514753399439181,
+            "squared_sum": 0.77923350689212,
+            "squared_fraction": 0.03986549647193784
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.459883693399728,
+            "squared_sum": 0.746327264605992,
+            "squared_fraction": 0.0381820169062369
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 8.280520271265065,
+            "squared_sum": 0.6831513434093253,
+            "squared_fraction": 0.03494994405348954
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.686391973691096,
+            "squared_sum": 0.6754897002068239,
+            "squared_fraction": 0.03455797526960504
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.7569399202389775,
+            "squared_sum": 0.5347777061933421,
+            "squared_fraction": 0.027359165861014747
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.693559704038336,
+            "squared_sum": 0.5328477299688037,
+            "squared_fraction": 0.02726042849963366
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 6.975597593017432,
+            "squared_sum": 0.5157144291106591,
+            "squared_fraction": 0.026383890800892772
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 6.937513620356254,
+            "squared_sum": 0.5065501203453047,
+            "squared_fraction": 0.025915045819867633
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.074775873228618,
+            "squared_sum": 0.387101254046109,
+            "squared_fraction": 0.01980405557636568
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 6.177563600802525,
+            "squared_sum": 0.3726401356161375,
+            "squared_fraction": 0.019064226422907424
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 5.726261141244841,
+            "squared_sum": 0.3197714769093619,
+            "squared_fraction": 0.01635947193210389
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 5.076503129755131,
+            "squared_sum": 0.243766990379515,
+            "squared_fraction": 0.01247109115431665
+          }
+        ]
+      }
+    },
+    {
+      "model": "e3",
+      "seed": 27,
+      "epoch": 91,
+      "errors": {
+        "charge_e": [
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 3.4855882975665833,
+            "squared_sum": 0.08858236868056765,
+            "squared_fraction": 0.1590504626049178
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 2.8243131618864723,
+            "squared_sum": 0.0767199701141647,
+            "squared_fraction": 0.13775141621800185
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 2.1653035781282304,
+            "squared_sum": 0.05727782723365352,
+            "squared_fraction": 0.10284286878090257
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.474557947815934,
+            "squared_sum": 0.04656607291867042,
+            "squared_fraction": 0.08360981479414425
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.4467718514701824,
+            "squared_sum": 0.03906414511909134,
+            "squared_fraction": 0.07014003401582222
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 2.074227879196856,
+            "squared_sum": 0.02648734113554708,
+            "squared_fraction": 0.04755826609214618
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.648889600215817,
+            "squared_sum": 0.02137832531840608,
+            "squared_fraction": 0.03838498091953624
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 280,
+            "absolute_sum": 1.8243011014612003,
+            "squared_sum": 0.0207451027583329,
+            "squared_fraction": 0.03724802395381442
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.7892098129353489,
+            "squared_sum": 0.020435195582133032,
+            "squared_fraction": 0.03669158275142438
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.7582626600847082,
+            "squared_sum": 0.018863160315484892,
+            "squared_fraction": 0.033868978884358435
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.6558177241970056,
+            "squared_sum": 0.018829660421500673,
+            "squared_fraction": 0.03380882951474043
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.2731928872851113,
+            "squared_sum": 0.0178950149528214,
+            "squared_fraction": 0.03213066492759681
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.6919926055013286,
+            "squared_sum": 0.017442687583166226,
+            "squared_fraction": 0.031318506950065744
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 1.2769640437461218,
+            "squared_sum": 0.01674117402584003,
+            "squared_fraction": 0.030058932866890098
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.4977851698721256,
+            "squared_sum": 0.014600431333979442,
+            "squared_fraction": 0.02621520955569334
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.3132913222614704,
+            "squared_sum": 0.013498041830884294,
+            "squared_fraction": 0.02423585900264641
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 1.0965218270627926,
+            "squared_sum": 0.009989879709629116,
+            "squared_fraction": 0.017936921453451146
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.2779279902221325,
+            "squared_sum": 0.008806641507801197,
+            "squared_fraction": 0.01581240631374902
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 280,
+            "absolute_sum": 1.1691061665618938,
+            "squared_sum": 0.008211848224037886,
+            "squared_fraction": 0.014744449469221722
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.1293946546366844,
+            "squared_sum": 0.007537328261755173,
+            "squared_fraction": 0.01353334263571421
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 0.9406854266263734,
+            "squared_sum": 0.007272838207026221,
+            "squared_fraction": 0.013058448295162802
+          }
+        ],
+        "dipole_eA": [
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 6.971889107566281,
+            "squared_sum": 1.2843322143883378,
+            "squared_fraction": 0.2709428194852375
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 4.248239678713311,
+            "squared_sum": 0.7205636977819694,
+            "squared_fraction": 0.1520101712847982
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 5.337306831451972,
+            "squared_sum": 0.5993877939006764,
+            "squared_fraction": 0.12644689358806477
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 4.06622533642117,
+            "squared_sum": 0.4955505032807411,
+            "squared_fraction": 0.10454137103471818
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 3.621909190576347,
+            "squared_sum": 0.4222175661348702,
+            "squared_fraction": 0.08907104915939361
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.7920413185713233,
+            "squared_sum": 0.21023851182267048,
+            "squared_fraction": 0.044351932093164216
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.299440798333079,
+            "squared_sum": 0.12952541698390235,
+            "squared_fraction": 0.027324691601956785
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.1125382584442156,
+            "squared_sum": 0.11691967961817099,
+            "squared_fraction": 0.024665384309576623
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.067737759055752,
+            "squared_sum": 0.10882970320056232,
+            "squared_fraction": 0.022958722282727228
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.7871680783937878,
+            "squared_sum": 0.09064369500861696,
+            "squared_fraction": 0.019122200641748258
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.8446392926166524,
+            "squared_sum": 0.07820464625815733,
+            "squared_fraction": 0.01649805799204532
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.74212968644743,
+            "squared_sum": 0.07562940904225113,
+            "squared_fraction": 0.01595478575741307
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.5428366009921617,
+            "squared_sum": 0.0635235098056175,
+            "squared_fraction": 0.013400924353928922
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.3367944721169571,
+            "squared_sum": 0.05988705396154123,
+            "squared_fraction": 0.012633777358556836
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.504247828000253,
+            "squared_sum": 0.05903911503449182,
+            "squared_fraction": 0.012454896099430693
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.5685265160754789,
+            "squared_sum": 0.056768641222515875,
+            "squared_fraction": 0.011975916775162063
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.346265028240849,
+            "squared_sum": 0.05465923590371506,
+            "squared_fraction": 0.011530916472195094
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.2219605351716243,
+            "squared_sum": 0.03868649795398607,
+            "squared_fraction": 0.008161306486153057
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.0129783360981424,
+            "squared_sum": 0.02944631179544615,
+            "squared_fraction": 0.0062119961267959245
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.9943933911310278,
+            "squared_sum": 0.0235131366423616,
+            "squared_fraction": 0.0049603330551489366
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.8079204800018651,
+            "squared_sum": 0.02266710445412503,
+            "squared_fraction": 0.004781854041784587
+          }
+        ],
+        "alpha_A3": [
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 18.874010025755656,
+            "squared_sum": 5.183809112620332,
+            "squared_fraction": 0.16606914002969922
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 15.573436207522548,
+            "squared_sum": 2.4773585121979123,
+            "squared_fraction": 0.07936495899595344
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 15.669814434575766,
+            "squared_sum": 2.3538436561718603,
+            "squared_fraction": 0.07540802202634152
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 14.051111319430564,
+            "squared_sum": 2.1761545433176117,
+            "squared_fraction": 0.06971555196749919
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 13.063406846333525,
+            "squared_sum": 2.0031460688867435,
+            "squared_fraction": 0.06417303141120864
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 12.393014499806355,
+            "squared_sum": 1.6268129817841954,
+            "squared_fraction": 0.0521167788019665
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.906635870618459,
+            "squared_sum": 1.595772623142385,
+            "squared_fraction": 0.05112236609234162
+          },
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.131320133092274,
+            "squared_sum": 1.5106820201009419,
+            "squared_fraction": 0.04839639317075038
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.45666692786578,
+            "squared_sum": 1.370770334463491,
+            "squared_fraction": 0.043914165370859
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.191791592846169,
+            "squared_sum": 1.3528074097977039,
+            "squared_fraction": 0.04333870292869403
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.916199977618483,
+            "squared_sum": 1.209749881008948,
+            "squared_fraction": 0.038755694514498465
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.167715107050242,
+            "squared_sum": 1.1903858854823162,
+            "squared_fraction": 0.03813534719560941
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.681418884041308,
+            "squared_sum": 1.120787618699123,
+            "squared_fraction": 0.035905688645084574
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.993748300069033,
+            "squared_sum": 1.0904229298363126,
+            "squared_fraction": 0.034932921774784575
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.596939068772745,
+            "squared_sum": 0.9505229283143772,
+            "squared_fraction": 0.030451068288640776
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.729426201347042,
+            "squared_sum": 0.9388145701252086,
+            "squared_fraction": 0.03007597789981817
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.18900817346472,
+            "squared_sum": 0.76920216509197,
+            "squared_fraction": 0.02464225423633227
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.375009545822099,
+            "squared_sum": 0.7328599639409479,
+            "squared_fraction": 0.023477991054410077
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 8.268991108755994,
+            "squared_sum": 0.662611958668413,
+            "squared_fraction": 0.021227517402513846
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.062435893032286,
+            "squared_sum": 0.49961492200263474,
+            "squared_fraction": 0.016005724485684717
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 5.787191975060454,
+            "squared_sum": 0.39863450994378535,
+            "squared_fraction": 0.012770703707309457
+          }
+        ]
+      }
+    },
+    {
+      "model": "mace",
+      "seed": 7,
+      "epoch": 111,
+      "errors": {
+        "charge_e": [
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 5.055678247313766,
+            "squared_sum": 0.237161727031376,
+            "squared_fraction": 0.3305632626263995
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 3.20735686518276,
+            "squared_sum": 0.07404449781511077,
+            "squared_fraction": 0.1032054838007574
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 2.1429642166797573,
+            "squared_sum": 0.05503018396595127,
+            "squared_fraction": 0.07670275209418256
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.7405590872772705,
+            "squared_sum": 0.049202676300409955,
+            "squared_fraction": 0.0685801938255508
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.401934668183733,
+            "squared_sum": 0.038283076982900704,
+            "squared_fraction": 0.05336012260178494
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.7238113460975044,
+            "squared_sum": 0.02924727869144775,
+            "squared_fraction": 0.040765750815727
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.8920380161481531,
+            "squared_sum": 0.02369329349811926,
+            "squared_fraction": 0.0330244365275135
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.7548255089654314,
+            "squared_sum": 0.023516253927048508,
+            "squared_fraction": 0.03277767336315443
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.7632295643975837,
+            "squared_sum": 0.023382900781651693,
+            "squared_fraction": 0.032591801673925114
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.8431576284957556,
+            "squared_sum": 0.023039181953682132,
+            "squared_fraction": 0.032112715867703485
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.753409138559319,
+            "squared_sum": 0.019728735775744747,
+            "squared_fraction": 0.027498514820064372
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.7580408685976647,
+            "squared_sum": 0.01960831947920955,
+            "squared_fraction": 0.027330674906119082
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.3608276319631216,
+            "squared_sum": 0.017761107257952383,
+            "squared_fraction": 0.024755974062667458
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 280,
+            "absolute_sum": 1.6695139019158385,
+            "squared_sum": 0.017207005969842752,
+            "squared_fraction": 0.023983650754367473
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.469805830270272,
+            "squared_sum": 0.01504518472678157,
+            "squared_fraction": 0.020970438242102287
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 1.1845836890081056,
+            "squared_sum": 0.01143587659189805,
+            "squared_fraction": 0.015939674265867388
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.2098012410823489,
+            "squared_sum": 0.009527910121437777,
+            "squared_fraction": 0.013280292293270757
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 0.9921524464351663,
+            "squared_sum": 0.009456230676955897,
+            "squared_fraction": 0.01318038329308017
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 0.9471286853745622,
+            "squared_sum": 0.008399202980916638,
+            "squared_fraction": 0.011707065788342245
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.2031319405562626,
+            "squared_sum": 0.007471107784630762,
+            "squared_fraction": 0.010413458341844102
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 280,
+            "absolute_sum": 0.9362454034913414,
+            "squared_sum": 0.005205568200024165,
+            "squared_fraction": 0.007255680035575755
+          }
+        ],
+        "dipole_eA": [
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 15.263684978036217,
+            "squared_sum": 9.339514495882195,
+            "squared_fraction": 0.7685252365230493
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 4.165686300864864,
+            "squared_sum": 0.5265978778982809,
+            "squared_fraction": 0.04333241935035773
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 4.677038456474221,
+            "squared_sum": 0.45064036460982476,
+            "squared_fraction": 0.03708206598440373
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 3.628280321415869,
+            "squared_sum": 0.3578671738816852,
+            "squared_fraction": 0.029447992673764616
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.9969832207624316,
+            "squared_sum": 0.18900129378369385,
+            "squared_fraction": 0.01555244269627908
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.8012202578773775,
+            "squared_sum": 0.16523757675053904,
+            "squared_fraction": 0.013596985990084737
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.740588519712845,
+            "squared_sum": 0.15512087680876085,
+            "squared_fraction": 0.012764508111388174
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.0781575541577206,
+            "squared_sum": 0.1469955281186808,
+            "squared_fraction": 0.012095893535477483
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.3601125858586274,
+            "squared_sum": 0.13123644659781938,
+            "squared_fraction": 0.010799118220385259
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.3287458362883915,
+            "squared_sum": 0.11960372043337747,
+            "squared_fraction": 0.009841890344045727
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.8454115813733956,
+            "squared_sum": 0.11115652930292971,
+            "squared_fraction": 0.009146792160479008
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.9680122995404685,
+            "squared_sum": 0.09585795042102108,
+            "squared_fraction": 0.007887910453205124
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.42253946094936,
+            "squared_sum": 0.05689153625543528,
+            "squared_fraction": 0.004681461908554815
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.5160563827658993,
+            "squared_sum": 0.05562410614302449,
+            "squared_fraction": 0.004577168261669167
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.172364157210157,
+            "squared_sum": 0.05439993692851034,
+            "squared_fraction": 0.004476434445629423
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.3530890687257686,
+            "squared_sum": 0.04533872840489438,
+            "squared_fraction": 0.003730810309935114
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.116220448741679,
+            "squared_sum": 0.04526895586534675,
+            "squared_fraction": 0.003725068902554431
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.2700820931571097,
+            "squared_sum": 0.03783493230301599,
+            "squared_fraction": 0.003113341738462856
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.0043405388255744,
+            "squared_sum": 0.03649682178344099,
+            "squared_fraction": 0.0030032319780461058
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.8621027020633778,
+            "squared_sum": 0.021969647451963628,
+            "squared_fraction": 0.0018078272175489029
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.5404197077610301,
+            "squared_sum": 0.009860540917223246,
+            "squared_fraction": 0.000811399194679272
+          }
+        ],
+        "alpha_A3": [
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 31.453553044750212,
+            "squared_sum": 15.754878837242476,
+            "squared_fraction": 0.2995345688426181
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 27.53552497894814,
+            "squared_sum": 7.973417396416166,
+            "squared_fraction": 0.15159203486808695
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 20.59888211744251,
+            "squared_sum": 6.521300026331678,
+            "squared_fraction": 0.12398412021190144
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 14.747121046448035,
+            "squared_sum": 2.4550421153785855,
+            "squared_fraction": 0.04667569894489287
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.737849257793826,
+            "squared_sum": 2.3460697225258738,
+            "squared_fraction": 0.04460389635941526
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 13.336315827899787,
+            "squared_sum": 1.8401669182385576,
+            "squared_fraction": 0.03498558193605944
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.829138844919,
+            "squared_sum": 1.535236253599002,
+            "squared_fraction": 0.029188185707039082
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.88135613854581,
+            "squared_sum": 1.5168013706696195,
+            "squared_fraction": 0.028837698421991624
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.684360554763401,
+            "squared_sum": 1.4946924334887224,
+            "squared_fraction": 0.02841735936166232
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.699638967490692,
+            "squared_sum": 1.41633180107255,
+            "squared_fraction": 0.026927553030081465
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.033515995280279,
+            "squared_sum": 1.2822946939374142,
+            "squared_fraction": 0.024379215622387266
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.348534230105885,
+            "squared_sum": 1.1621410611292036,
+            "squared_fraction": 0.02209483330692283
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.576064865939568,
+            "squared_sum": 1.1172925031113519,
+            "squared_fraction": 0.021242164516012494
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.605940256140766,
+            "squared_sum": 1.0337232692027145,
+            "squared_fraction": 0.01965333132307422
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.163964296241101,
+            "squared_sum": 1.0289907581495314,
+            "squared_fraction": 0.019563355978134897
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.256344345679508,
+            "squared_sum": 0.9990437658325453,
+            "squared_fraction": 0.01899399841439424
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.26258217780347,
+            "squared_sum": 0.8826167405743589,
+            "squared_fraction": 0.016780467026904156
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.359917922523524,
+            "squared_sum": 0.7555078681706688,
+            "squared_fraction": 0.014363850454677028
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.879498176936757,
+            "squared_sum": 0.5921859256141271,
+            "squared_fraction": 0.01125874452834196
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 6.971085761607895,
+            "squared_sum": 0.46158842684346624,
+            "squared_fraction": 0.008775801568874489
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 6.929037906747254,
+            "squared_sum": 0.4285431873383648,
+            "squared_fraction": 0.00814753957652812
+          }
+        ]
+      }
+    },
+    {
+      "model": "mace",
+      "seed": 17,
+      "epoch": 96,
+      "errors": {
+        "charge_e": [
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 3.9364377018654064,
+            "squared_sum": 0.10749550457119415,
+            "squared_fraction": 0.1839414991518472
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 2.7977865132021273,
+            "squared_sum": 0.06599600596961583,
+            "squared_fraction": 0.11292941341603248
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 2.2207563428365935,
+            "squared_sum": 0.04702259979551886,
+            "squared_fraction": 0.08046296945075122
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.369094106239612,
+            "squared_sum": 0.043334535700762705,
+            "squared_fraction": 0.07415211913879002
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.2006860806100668,
+            "squared_sum": 0.035535067656940755,
+            "squared_fraction": 0.06080601829215071
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.8001211918859705,
+            "squared_sum": 0.03287338241614417,
+            "squared_fraction": 0.05625146156519277
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.9424445011725038,
+            "squared_sum": 0.025944336701126836,
+            "squared_fraction": 0.04439478847364181
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.0024435017942004,
+            "squared_sum": 0.02456563459057529,
+            "squared_fraction": 0.04203561509136602
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.6767133579378188,
+            "squared_sum": 0.023215266920620557,
+            "squared_fraction": 0.0397249263364409
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.856096642779644,
+            "squared_sum": 0.023207493189244845,
+            "squared_fraction": 0.03971162427502952
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.714726401455644,
+            "squared_sum": 0.022331720850037443,
+            "squared_fraction": 0.03821304182144571
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.7284344108454146,
+            "squared_sum": 0.0201663373582424,
+            "squared_fraction": 0.03450773444781833
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.6769306786851002,
+            "squared_sum": 0.020018662856649636,
+            "squared_fraction": 0.03425504044616839
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 280,
+            "absolute_sum": 1.6904201560075265,
+            "squared_sum": 0.01691096016225164,
+            "squared_fraction": 0.028937278602953736
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.6270905884015847,
+            "squared_sum": 0.016863288411720658,
+            "squared_fraction": 0.028855704835800952
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 1.2002745715775718,
+            "squared_sum": 0.01220569687513249,
+            "squared_fraction": 0.02088584253230736
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 1.1194827194867347,
+            "squared_sum": 0.011250762724093491,
+            "squared_fraction": 0.01925180192722256
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.2708178113850566,
+            "squared_sum": 0.010345033218442618,
+            "squared_fraction": 0.017701958110403756
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 0.9357815888444454,
+            "squared_sum": 0.009495554410905514,
+            "squared_fraction": 0.016248367972105354
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.260566407701488,
+            "squared_sum": 0.00893918572925272,
+            "squared_fraction": 0.015296334770413905
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 280,
+            "absolute_sum": 1.031544309683047,
+            "squared_sum": 0.0066834725886080575,
+            "squared_fraction": 0.011436459342117272
+          }
+        ],
+        "dipole_eA": [
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 7.865410181116956,
+            "squared_sum": 2.2808345140017368,
+            "squared_fraction": 0.4810603523328821
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.9084200108990106,
+            "squared_sum": 0.3490031985843014,
+            "squared_fraction": 0.0736097251447235
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 3.0631084355028655,
+            "squared_sum": 0.25126334174321563,
+            "squared_fraction": 0.0529950029102535
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.1681469569039167,
+            "squared_sum": 0.23303520513134263,
+            "squared_fraction": 0.049150430335150465
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 3.3343542039618,
+            "squared_sum": 0.23160993477364744,
+            "squared_fraction": 0.04884982059944479
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.73500573039992,
+            "squared_sum": 0.18567928868709738,
+            "squared_fraction": 0.039162395819772294
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.116179066542083,
+            "squared_sum": 0.1629070632707055,
+            "squared_fraction": 0.0343594104585095
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.5063796060704884,
+            "squared_sum": 0.14222682208097548,
+            "squared_fraction": 0.02999765424516375
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.4291081867075963,
+            "squared_sum": 0.1340589085039532,
+            "squared_fraction": 0.02827492541101744
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.0267089699915615,
+            "squared_sum": 0.12042995060123943,
+            "squared_fraction": 0.02540038486440569
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.1652242995374475,
+            "squared_sum": 0.11646408076967396,
+            "squared_fraction": 0.024563926661599934
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.9117556897484271,
+            "squared_sum": 0.10344932905200159,
+            "squared_fraction": 0.021818930911845297
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.6746035784196127,
+            "squared_sum": 0.09303134541493341,
+            "squared_fraction": 0.019621630385095023
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.460802816653185,
+            "squared_sum": 0.0759026136181389,
+            "squared_fraction": 0.016008937880401045
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.5359632437755373,
+            "squared_sum": 0.05846004898179074,
+            "squared_fraction": 0.012330053578168706
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.385877272649699,
+            "squared_sum": 0.056977319938074145,
+            "squared_fraction": 0.0120173249905374
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.158311360259551,
+            "squared_sum": 0.03782525831204149,
+            "squared_fraction": 0.007977883524196398
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.1839512919417183,
+            "squared_sum": 0.03490992053167327,
+            "squared_fraction": 0.007362997432643581
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.1211214195060164,
+            "squared_sum": 0.030920120579635342,
+            "squared_fraction": 0.006521492027984652
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.9205118131925213,
+            "squared_sum": 0.022289294092123924,
+            "squared_fraction": 0.004701128294658995
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.7913480064946822,
+            "squared_sum": 0.01998723885850579,
+            "squared_fraction": 0.00421559219154597
+          }
+        ],
+        "alpha_A3": [
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 24.66148704105169,
+            "squared_sum": 9.80533120458742,
+            "squared_fraction": 0.18102529648544072
+          },
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 24.34074899552953,
+            "squared_sum": 9.10543754242784,
+            "squared_fraction": 0.16810391167373306
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 29.39773857888124,
+            "squared_sum": 8.826347426659286,
+            "squared_fraction": 0.16295137068363152
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 13.904597355006558,
+            "squared_sum": 2.9189343304355804,
+            "squared_fraction": 0.053889148827672456
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 12.937977795145224,
+            "squared_sum": 2.4376203322247894,
+            "squared_fraction": 0.0450031655385065
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 16.84314312188354,
+            "squared_sum": 2.3578026070305524,
+            "squared_fraction": 0.04352957662380261
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 13.80161340429304,
+            "squared_sum": 2.3319875288830527,
+            "squared_fraction": 0.04305298056825482
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 14.748700359282381,
+            "squared_sum": 1.8939641736067276,
+            "squared_fraction": 0.034966225913873855
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 12.695428982524675,
+            "squared_sum": 1.8786378728990236,
+            "squared_fraction": 0.03468327288844835
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.577451835210034,
+            "squared_sum": 1.807293951609402,
+            "squared_fraction": 0.0333661267121065
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.932797244911088,
+            "squared_sum": 1.6219835566686012,
+            "squared_fraction": 0.029944939963177698
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 12.532294706307972,
+            "squared_sum": 1.5132749445374607,
+            "squared_fraction": 0.027937969639487494
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.509601578704837,
+            "squared_sum": 1.5116506573218194,
+            "squared_fraction": 0.027907982169543447
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.928696251266686,
+            "squared_sum": 1.4519558851878358,
+            "squared_fraction": 0.026805901719764304
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.822248237435641,
+            "squared_sum": 1.0296793783418807,
+            "squared_fraction": 0.01900986421163183
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.397999080261066,
+            "squared_sum": 0.9418707774097894,
+            "squared_fraction": 0.017388748342514956
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.621901966919177,
+            "squared_sum": 0.7177168262907704,
+            "squared_fraction": 0.01325043474422271
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.912762227498355,
+            "squared_sum": 0.6235463577034157,
+            "squared_fraction": 0.011511866546931912
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.254171032676754,
+            "squared_sum": 0.5201830462857178,
+            "squared_fraction": 0.009603580768033224
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 6.973378534996304,
+            "squared_sum": 0.4637907787730047,
+            "squared_fraction": 0.008562470913304485
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 6.36590155330181,
+            "squared_sum": 0.4065212467271981,
+            "squared_fraction": 0.0075051650659176804
+          }
+        ]
+      }
+    },
+    {
+      "model": "mace",
+      "seed": 27,
+      "epoch": 74,
+      "errors": {
+        "charge_e": [
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 3.0604047284664,
+            "squared_sum": 0.07609780126892021,
+            "squared_fraction": 0.13333148988861204
+          },
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 2.7387293119363916,
+            "squared_sum": 0.058098586092010754,
+            "squared_fraction": 0.10179493907708148
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 2.406426070712537,
+            "squared_sum": 0.056144845717047816,
+            "squared_fraction": 0.09837177690017723
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.74809844916323,
+            "squared_sum": 0.05517857668100003,
+            "squared_fraction": 0.09667877016330449
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.75894208667976,
+            "squared_sum": 0.051862552208611135,
+            "squared_fraction": 0.09086874049045922
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 2.0338081372440917,
+            "squared_sum": 0.03495574454927453,
+            "squared_fraction": 0.06124620453158903
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 2.1688290189556643,
+            "squared_sum": 0.029740291018590458,
+            "squared_fraction": 0.05210817191966732
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.9306989103440813,
+            "squared_sum": 0.02238435514674588,
+            "squared_fraction": 0.039219785225652656
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.8230661866152236,
+            "squared_sum": 0.021964420761242956,
+            "squared_fraction": 0.03848401525147561
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 280,
+            "absolute_sum": 1.8326974782438419,
+            "squared_sum": 0.020863805629281203,
+            "squared_fraction": 0.036555619780234236
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.8238908408361245,
+            "squared_sum": 0.02068927302625128,
+            "squared_fraction": 0.03624981998565303
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.8421100963694765,
+            "squared_sum": 0.018501211080657602,
+            "squared_fraction": 0.03241610134582511
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.5532570227760893,
+            "squared_sum": 0.018307380389954574,
+            "squared_fraction": 0.032076489236846494
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.6070258408360558,
+            "squared_sum": 0.015688174027086565,
+            "squared_fraction": 0.027487359447763433
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 240,
+            "absolute_sum": 1.3707174245668392,
+            "squared_sum": 0.015126185755462462,
+            "squared_fraction": 0.026502695866081595
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 220,
+            "absolute_sum": 1.1732630402786222,
+            "squared_sum": 0.010515271066762852,
+            "squared_fraction": 0.01842387998780086
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 1.0097942351395144,
+            "squared_sum": 0.010365934821681695,
+            "squared_fraction": 0.01816222690822399
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 300,
+            "absolute_sum": 1.3232370570550667,
+            "squared_sum": 0.009366639294473785,
+            "squared_fraction": 0.01641135422517745
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 0.8968828449178975,
+            "squared_sum": 0.009233675966572277,
+            "squared_fraction": 0.016178388248315557
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 260,
+            "absolute_sum": 1.1437206965237288,
+            "squared_sum": 0.00841630511411843,
+            "squared_fraction": 0.014746267060423809
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 280,
+            "absolute_sum": 1.1122512992103766,
+            "squared_sum": 0.007240370877820028,
+            "squared_fraction": 0.012685904459635647
+          }
+        ],
+        "dipole_eA": [
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 4.900022607157176,
+            "squared_sum": 0.6097945486647831,
+            "squared_fraction": 0.1629426766785797
+          },
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 3.5377599983629526,
+            "squared_sum": 0.43525403034585164,
+            "squared_fraction": 0.11630385495407214
+          },
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 4.077356937168916,
+            "squared_sum": 0.40714354934921293,
+            "squared_fraction": 0.10879247751335218
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 3.4035315370800125,
+            "squared_sum": 0.2850470319085214,
+            "squared_fraction": 0.07616717214045071
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 3.1797277001535176,
+            "squared_sum": 0.2629977352422701,
+            "squared_fraction": 0.07027539854958169
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.464876322135484,
+            "squared_sum": 0.24919941614168603,
+            "squared_fraction": 0.06658836157485416
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.2531621384373,
+            "squared_sum": 0.21870067210621602,
+            "squared_fraction": 0.058438818422401
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.959377554170544,
+            "squared_sum": 0.19045473959989623,
+            "squared_fraction": 0.050891247100322286
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.6805699464785273,
+            "squared_sum": 0.1741367595634359,
+            "squared_fraction": 0.046530933694847544
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.194723073204084,
+            "squared_sum": 0.13031928522185837,
+            "squared_fraction": 0.03482250407679845
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.0139013740420455,
+            "squared_sum": 0.1254039151185538,
+            "squared_fraction": 0.0335090722607023
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.09375758693353,
+            "squared_sum": 0.11876606498126914,
+            "squared_fraction": 0.03173537803675637
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 2.1060522195363447,
+            "squared_sum": 0.10363823248804857,
+            "squared_fraction": 0.027693082932302108
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.8670001264328175,
+            "squared_sum": 0.10257245315459451,
+            "squared_fraction": 0.027408296953611466
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.612469396617163,
+            "squared_sum": 0.08922982384728056,
+            "squared_fraction": 0.023843024456465977
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.860995630905339,
+            "squared_sum": 0.07953108935107919,
+            "squared_fraction": 0.02125143395657341
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.2238473805342485,
+            "squared_sum": 0.0428285135764304,
+            "squared_fraction": 0.011444170262900693
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.125876839694354,
+            "squared_sum": 0.03489529864801191,
+            "squared_fraction": 0.009324342727653935
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 1.0947449307642159,
+            "squared_sum": 0.03476783183974541,
+            "squared_fraction": 0.009290282431490092
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.9271211653868461,
+            "squared_sum": 0.02394061016778904,
+            "squared_fraction": 0.006397149844319779
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 60,
+            "absolute_sum": 0.9792388500147793,
+            "squared_sum": 0.02376536012796347,
+            "squared_fraction": 0.006350321431963958
+          }
+        ],
+        "alpha_A3": [
+          {
+            "molecule": "QM7-X:7030",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 30.475541270452638,
+            "squared_sum": 12.464633586118604,
+            "squared_fraction": 0.27246771591260815
+          },
+          {
+            "molecule": "QM7-X:7188",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 21.437710432887023,
+            "squared_sum": 4.990632275004666,
+            "squared_fraction": 0.10909154830227884
+          },
+          {
+            "molecule": "QM7-X:7009",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 15.148453534508953,
+            "squared_sum": 3.729139567528728,
+            "squared_fraction": 0.08151624620682338
+          },
+          {
+            "molecule": "QM7-X:7165",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 13.176816723008741,
+            "squared_sum": 2.347336618379871,
+            "squared_fraction": 0.05131105077972433
+          },
+          {
+            "molecule": "QM7-X:7099",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 14.798795980672223,
+            "squared_sum": 2.1196198961251644,
+            "squared_fraction": 0.04633333083640057
+          },
+          {
+            "molecule": "QM7-X:7106",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 13.156551396479806,
+            "squared_sum": 1.9025681108867623,
+            "squared_fraction": 0.04158873856659467
+          },
+          {
+            "molecule": "QM7-X:7121",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 12.206625622052577,
+            "squared_sum": 1.8300544630667814,
+            "squared_fraction": 0.04000364359709594
+          },
+          {
+            "molecule": "QM7-X:7164",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 12.68959297488828,
+            "squared_sum": 1.8180784410584647,
+            "squared_fraction": 0.03974185657064382
+          },
+          {
+            "molecule": "QM7-X:7109",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 13.164552364299986,
+            "squared_sum": 1.6049457770746107,
+            "squared_fraction": 0.035082933406891746
+          },
+          {
+            "molecule": "QM7-X:7191",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.192978786049586,
+            "squared_sum": 1.5052836898682886,
+            "squared_fraction": 0.03290439353433336
+          },
+          {
+            "molecule": "QM7-X:7098",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 12.976881177224788,
+            "squared_sum": 1.4897496206825953,
+            "squared_fraction": 0.0325648302153949
+          },
+          {
+            "molecule": "QM7-X:7061",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.104720289321861,
+            "squared_sum": 1.311515955170685,
+            "squared_fraction": 0.02866877347170973
+          },
+          {
+            "molecule": "QM7-X:7176",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.710619647512935,
+            "squared_sum": 1.2549778050940519,
+            "squared_fraction": 0.02743289112451741
+          },
+          {
+            "molecule": "QM7-X:7102",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.587078356193164,
+            "squared_sum": 1.2081324966086378,
+            "squared_fraction": 0.026408887160336954
+          },
+          {
+            "molecule": "QM7-X:7065",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 10.57362676043932,
+            "squared_sum": 1.1646813594183878,
+            "squared_fraction": 0.0254590772824744
+          },
+          {
+            "molecule": "QM7-X:7086",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 11.119412983075737,
+            "squared_sum": 1.1622684235951581,
+            "squared_fraction": 0.025406332281359304
+          },
+          {
+            "molecule": "QM7-X:7081",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.589205563370236,
+            "squared_sum": 0.9249413075443265,
+            "squared_fraction": 0.020218536203140812
+          },
+          {
+            "molecule": "QM7-X:7013",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 8.730914689537368,
+            "squared_sum": 0.7479301035433297,
+            "squared_fraction": 0.016349201568322178
+          },
+          {
+            "molecule": "QM7-X:7200",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 9.314774579666302,
+            "squared_sum": 0.7448097776208642,
+            "squared_fraction": 0.01628099354029447
+          },
+          {
+            "molecule": "QM7-X:7152",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 7.64280529934032,
+            "squared_sum": 0.726490993638929,
+            "squared_fraction": 0.015880558405529422
+          },
+          {
+            "molecule": "QM7-X:7184",
+            "geometries": 20,
+            "components": 180,
+            "absolute_sum": 8.253718486373195,
+            "squared_sum": 0.6994042000178569,
+            "squared_fraction": 0.015288461033525734
+          }
+        ]
+      }
+    }
+  ]
+}

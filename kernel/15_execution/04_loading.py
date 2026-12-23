@@ -212,6 +212,27 @@ def _quantum_auto_flags(name, info):
     return bool(info.get("auto_enabled", legacy)), bool(info.get("auto_weight", legacy)), legacy
 
 
+_MODEL_RESPONSE_FLAGS = ("epc_sheet_dipoles", "deq_permanent_interactions")
+
+
+def _model_response_flags(values: Dict[str, Any]) -> Dict[str, Any]:
+    """Collect flat and nested field conventions before applying GUI overrides."""
+    result = copy.deepcopy(values)
+    for key in _MODEL_RESPONSE_FLAGS:
+        candidates = [result.pop(key, None)]
+        for name in ("model", "model_config"):
+            group = result.get(name)
+            if isinstance(group, dict) and key in group:
+                candidates.append(group.pop(key))
+        flags = {_coerce_config_bool(v) for v in candidates if v is not None}
+        if len(flags) > 1:
+            raise ValueError(f"Conflicting {key} values in the training configuration")
+        if flags:
+            target = "model_config" if "model_config" in result and "model" not in result else "model"
+            result.setdefault(target, {})[key] = flags.pop()
+    return result
+
+
 def _extract_train_config_payload(values: Dict[str, Any]) -> Dict[str, Any]:
     """Accept canonical, modern GUI, and legacy Tk JSON configuration shapes."""
     if not isinstance(values, dict):
@@ -219,7 +240,7 @@ def _extract_train_config_payload(values: Dict[str, Any]) -> Dict[str, Any]:
     if (isinstance(values.get("workflow"), dict) and values["workflow"].get("train_config_basis") == "resolved"
             and isinstance(values.get("train_config"), dict)):
         # v6 desktop snapshot contains the loss router's effective weights.
-        return copy.deepcopy(values["train_config"])
+        return _model_response_flags(values["train_config"])
     if isinstance(values.get("sockets"), dict):
         values = copy.deepcopy(values)
         visible = values.setdefault("values", {})
@@ -230,7 +251,8 @@ def _extract_train_config_payload(values: Dict[str, Any]) -> Dict[str, Any]:
             for key, value in info.get("controls", {}).items():
                 if key == "strain_tangent_weight":
                     key = "w_elastic_consistency"
-                if key in (*_QUANTUM_MODEL_FIELDS, *_QUANTUM_TRAIN_FIELDS, "shg_energy_reference", "w_elastic_consistency",
+                if key in (*_QUANTUM_MODEL_FIELDS, *_QUANTUM_TRAIN_FIELDS, "shg_energy_reference",
+                            "deq_permanent_interactions", "w_elastic_consistency",
                             "optical_delta_mode", "optical_position_fit", "validation_task_scope", "w_optical_ipa_pretrain", "shg_resolution",
                             "stratify_force_weights", "learn_ipa_response"):
                     visible.setdefault(key, value)
@@ -248,7 +270,9 @@ def _extract_train_config_payload(values: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(values.get("gui"), dict) and values["gui"].get("active_sockets"):
             visible.setdefault("active_sockets", values["gui"]["active_sockets"])
     if isinstance(values.get("train_config"), dict):
-        canonical = copy.deepcopy(dict(values["train_config"]))
+        canonical = _model_response_flags(values["train_config"])
+        if "model_config" in canonical and "model" not in canonical:
+            canonical["model"] = canonical.pop("model_config")
         if isinstance(values.get("values"), dict):
             # GUI values are the most recently visible/edited state. Overlay
             # them onto hidden TrainConfig fields while retaining the latter.
@@ -268,7 +292,7 @@ def _extract_train_config_payload(values: Dict[str, Any]) -> Dict[str, Any]:
             _legacy_vars_to_gui_values(raw_vars),
             str(values.get("training_mode", "joint")),
         )
-    return copy.deepcopy(values)
+    return _model_response_flags(values)
 
 
 def _extract_gui_values_from_config(values: Dict[str, Any]) -> Dict[str, Any]:
@@ -314,6 +338,9 @@ def _extract_gui_values_from_config(values: Dict[str, Any]) -> Dict[str, Any]:
     for final, initial in (("w_dipole_final", "w_dipole"), ("w_alpha_final", "w_polarizability")):
         if final in flattened and flattened[final] is None:
             flattened[final] = payload.get(initial, 0.)
+    for key in _MODEL_RESPONSE_FLAGS:
+        if key in flattened and flattened[key] is not None:
+            flattened[key] = _coerce_config_bool(flattened[key])
     if "gap_threshold_mode" in flattened:
         flattened["gap_threshold_mode"] = _gap_threshold_mode(flattened["gap_threshold_mode"])
     for tri_key in ("condition_charge", "stratify_force_weights"):
@@ -393,6 +420,69 @@ def _checkpoint_device(model, device_name, inference_dtype="checkpoint"):
         if selected == "auto" and _default_device_name() == "mps":
             device_name = "cpu"
     return resolve_device(device_name, dtype=str(dtype))
+
+
+def checkpoint_model_mode(model: torch.nn.Module) -> Tuple[str, str]:
+    """Infer the physically trained inference surface recorded by a checkpoint."""
+    from collections.abc import Mapping
+
+    metadata = getattr(model, "checkpoint_metadata", {})
+    if not isinstance(metadata, Mapping):
+        metadata = {}
+
+    explicit = str(metadata.get("recommended_inference_mode", "")).strip().lower()
+    if explicit in ("full_coupled", "ground_only"):
+        return explicit, "checkpoint recommended_inference_mode"
+
+    training_mode = str(metadata.get("training_mode", "")).strip().lower()
+    if training_mode == "base":
+        return "ground_only", "checkpoint training_mode=base"
+    if training_mode in ("response", "joint"):
+        return "full_coupled", f"checkpoint training_mode={training_mode}"
+
+    loss_weights = metadata.get("loss_weights")
+    if isinstance(loss_weights, Mapping):
+        found_response_weight = False
+        active_response_weight = False
+        for name in (
+            "w_piezoelectric",
+            "w_magnetoelastic",
+            "w_dipole",
+            "w_polarizability",
+            "w_charges",
+            "w_atomic_dipoles",
+            "w_atomic_polarizability",
+            "w_c6",
+            "w_bec",
+            "w_magnetic_moments",
+            "w_effective_field",
+            "w_j",
+            "w_di",
+            "w_dmi",
+            "w_ipa", "w_rpa", "w_bse", "w_shg", "w_alpha_static",
+            "w_ionic_dielectric", "w_relaxed_dielectric", "w_exciton_binding",
+            "w_band_hamiltonian", "w_epc", "w_epc_gamma",
+        ):
+            if name not in loss_weights:
+                continue
+            try:
+                value = float(loss_weights[name])
+                if math.isfinite(value):
+                    found_response_weight = True
+                    active_response_weight |= value > 0.
+            except (TypeError, ValueError):
+                continue
+        if active_response_weight:
+            return "full_coupled", "checkpoint has response supervision"
+        if found_response_weight:
+            return "ground_only", "legacy checkpoint has no response supervision"
+
+    checkpoint_path = str(getattr(model, "checkpoint_path", "") or "")
+    stem = Path(checkpoint_path).stem.lower() if checkpoint_path else ""
+    if re.search(r"(?:^|[\s_.-])base(?:$|[\s_.-])", stem):
+        return "ground_only", "legacy base-checkpoint filename"
+
+    return "full_coupled", "no stage metadata; preserving complete-model behavior"
 
 
 def _inference_model(path, device_name, precision, threads, *, single=False):

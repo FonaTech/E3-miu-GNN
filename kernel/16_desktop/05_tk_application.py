@@ -493,7 +493,7 @@ class App(tk.Tk):
     def _artifact_dir_for_checkpoint(checkpoint_value: str) -> Path:
         checkpoint = Path(checkpoint_value or "model.pt").expanduser()
         if not checkpoint.is_absolute():
-            checkpoint = Path(__file__).resolve().parent / checkpoint
+            checkpoint = checkpoint.absolute()
         return checkpoint.parent / "train" / checkpoint.stem
 
     def _make_scrollable(self, parent: Any) -> ttk.Frame:
@@ -861,7 +861,7 @@ class App(tk.Tk):
         self._model_size_text_var.set(
             f"Exact parameters: {total:,} ({self._human_parameter_count(total)}) total / "
             f"{trainable:,} trainable  |  L1 {ground:,}  |  L2 {response:,}  |  "
-            f"L3/physics {physics:,}  |  {elements} element types"
+            f"L3/physics {physics:,}  |  {elements} element type{'s' if elements != 1 else ''}"
         )
 
     def _schedule_dataset_capability_scan(self) -> None:
@@ -960,7 +960,7 @@ class App(tk.Tk):
             "e3mu_use_l3": "L=3",
             "enable_continuous_chem": "Chem",
             "enable_qeq": "QEq",
-            "enable_pme": "PME",
+            "enable_pme": "Ewald",
             "enable_deq": "DEQ",
             "enable_d4": "D4",
             "enable_spin": "Spin",
@@ -1563,7 +1563,7 @@ class App(tk.Tk):
                     self.var_enable_continuous_chem,
                 ),
                 ("enable_qeq", "QEq", self.var_enable_qeq),
-                ("enable_pme", "PME / Ewald", self.var_enable_pme),
+                ("enable_pme", "Ewald", self.var_enable_pme),
                 ("enable_deq", "DEQ polarization", self.var_enable_deq),
                 ("enable_d4", "D4 dispersion", self.var_enable_d4),
                 ("enable_spin", "Spin J / Di / DMI", self.var_enable_spin),
@@ -1605,18 +1605,15 @@ class App(tk.Tk):
             [
                 ("QEq smearing", self.var_qeq_smearing, "entry", None),
                 ("Hardness minimum", self.var_qeq_hardness_min, "entry", None),
-                ("PME smearing", self.var_qeq_pme_smearing, "entry", None),
-                ("PME wavelength", self.var_qeq_pme_lr_wavelength, "entry", None),
+                ("Ewald smearing", self.var_qeq_pme_smearing, "entry", None),
+                ("Ewald wavelength", self.var_qeq_pme_lr_wavelength, "entry", None),
                 ("QEq stability floor", self.var_qeq_stability_floor, "entry", None),
-                ("DEQ max iterations", self.var_deq_max_iter, "entry", None),
-                ("DEQ tolerance", self.var_deq_tol, "entry", None),
                 ("DEQ damping", self.var_deq_damping, "entry", None),
                 ("DEQ alpha max", self.var_deq_alpha_max, "entry", None),
                 ("D4 functional", self.var_d4_functional, "entry", None),
                 ("Spin cutoff", self.var_spin_cutoff, "entry", None),
                 ("Aligned orbital dimension", self.var_waloss_dim, "entry", None),
                 ("Coupling iterations", self.var_coupling_iterations, "entry", None),
-                ("Coupling tolerance", self.var_coupling_tol, "entry", None),
             ],
         )
         search_root = self._make_page_scroll(self._settings_pages["Search"], palette["bg"])

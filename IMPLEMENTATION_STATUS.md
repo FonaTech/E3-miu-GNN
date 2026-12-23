@@ -1,110 +1,89 @@
 # Numerical tests of E3-miu-GNN
 
-**Yufeng Zhan and Guohua Hu**
+The response to a rigid rotation or reflection depends on the tensor character of each physical observable. An independent displacement or field perturbation tests whether the reported force or dipole agrees with a derivative of the energy. The simulations below use prescribed structures and parameters, with analytical solutions available for the harmonic sheet and the atomic chain.
 
-The [E(3) construction](docs/WHY_E3_MIU_GNN.md) fixes how a force, a spin and a response tensor transform when the reference frame changes. The calculations below test these laws in the [Socket-v6 implementation](kernel/README.md). A second set of tests probes the common energy by varying a spin or an atomic position independently.
-
-[Reproduction commands](docs/REPRODUCIBILITY.md) · [Physical modules](docs/ARCHITECTURE.md#execution-by-physical-dependency) · [Numerical record](docs/assets/generated/figure_provenance.json)
-
-## From the model to the numerical tests
-
-An energy residual measures the difference between two scalar values. A symmetry residual measures how an observable changes when its arguments transform in a prescribed way. A mixed derivative probes the physical dependence of one observable on a different variable. The examples below hold the parameters fixed during each comparison.
-
-| Calculation | Variable changed | Relation tested | Method |
-| --- | --- | --- | --- |
-| Atomic features | Bond angle at fixed distances | Polar norm and rank-two contraction | [Angular sweep](docs/REPRODUCIBILITY.md#bond-angle-at-fixed-edge-lengths) |
-| Electrostatics | Potential, displacement or net charge | Charge conservation and stationary energy | [Constrained solve](docs/PHYSICS.md#exact-constrained-solve) |
-| Magnetic order | Spin, displacement and electric field | Reciprocity and torque balance | [Four-site model](docs/REPRODUCIBILITY.md#full-matrices-and-perturbation-size) |
-| Mechanical response | Strain and internal motion | Curvature, mode charge and Schur complement | [Harmonic sheet](docs/REPRODUCIBILITY.md#internal-relaxation-of-a-harmonic-sheet) |
-| Optical response | Frequency, observation width and inversion | Absorption edge, static limit and dipole selection | [Optical experiments](docs/OPTICAL_RESPONSE.md) |
-| Lattice dynamics | Reciprocal coordinate and orbital overlap | Bloch phases, acoustic sum and scattering kernel | [Chain calculation](docs/REPRODUCIBILITY.md#electronic-and-acoustic-dispersion-in-a-chain) |
-| Training gradients | Weight in an interaction matrix | Force loss differentiated by two numerical backends and by perturbation | [Copper calculation](docs/MLX_BACKEND_AND_PARITY.md#independent-perturbation-of-one-weight) |
+[Reproduction commands](docs/REPRODUCIBILITY.md) · [Regression results](docs/assets/experiments/regression.json) · [Figure data](docs/assets/generated/figure_provenance.json) · [Fitted models](docs/BENCHMARKS.md)
 
 ## Spatial symmetry and time reversal
 
-The [two-site calculation](kernel/15_execution/06_self_tests.py) uses a neutral iron pair with non-collinear spins in a uniform electric field. Each spatial transformation acts on the positions, field and spins. The error is the largest absolute component of the difference between the recomputed observable and its transformed value.
+The [symmetry calculation](docs/REPRODUCIBILITY.md#symmetry-and-derivatives) rotates three iron sites, their noncollinear spins, and the electric field together by 0.71 radians about the third Cartesian axis. A separate calculation reflects the entire system across the plane normal to the first axis (Table 1). Under this reflection the force follows the displacement, while the spin and the antisymmetric exchange vector acquire an additional minus sign.
 
-| Observable | Unit | Rotation about the third axis by 0.71 rad | Reflection |
-| --- | --- | ---: | ---: |
-| Energy | eV | 0 | 0 |
-| Force | eV Å⁻¹ | 8.67 × 10⁻¹⁹ | 0 |
-| Dipole | e Å | 2.17 × 10⁻¹⁹ | 0 |
-| Polarizability | Å³ | 4.44 × 10⁻¹⁶ | 0 |
+**Table 1. Largest absolute component residuals under a change of frame.** Each entry compares the transformed prediction with the corresponding transformation of the original observable. The [double-precision calculation](docs/assets/experiments/regression.json) uses seed 7.
 
-These values were measured in double precision on the CPU with seed 7. Reversing both spins at fixed geometry preserved the energy and reversed the nonzero effective field. Both residuals were zero in this calculation.
+| Quantity | Rotation | Reflection | Unit |
+| --- | ---: | ---: | --- |
+| Energy | 0 | 0 | eV |
+| Atomic force | 8.67 × 10⁻¹⁹ | 0 | eV/Å |
+| Dipole | 6.94 × 10⁻¹⁸ | 0 | e Å |
+| Polarizability | 5.33 × 10⁻¹⁵ | 0 | Å³ |
+| Dzyaloshinskii–Moriya vector | 2.17 × 10⁻¹⁹ | 0 | eV |
 
-A [periodic four-site test](tests/test_euclidean_symmetry.py) follows a bond through a cell boundary. It transforms the lattice and compares scalar, polar, axial and symmetric traceless features after three interactions. The test covers translation, rotation, reflection, inversion and a translated improper rotation. It repeats the calculation with and without feedback, at maximum angular orders two and three.
+For these sites the largest Cartesian component of the [antisymmetric exchange vector](docs/PHYSICS.md#dzyaloshinskiimoriya-interaction) has magnitude 1.619 × 10⁻³ eV. Reversing all spins at fixed electric field preserves this vector and the energy while reversing the effective magnetic field. All three residuals vanish at the recorded precision. With [equivalent magnetic sites](tests/test_coupled_limits.py), reversing either the bond direction or the polar axis reverses the antisymmetric exchange vector.
 
-The angular sweep changes the included angle of two equal bonds from 90° to 180°. With the outer pair outside the cutoff, the first central scalar is independent of angle. The largest change in a second-layer scalar is 1.85 × 10⁻⁵ for seed 37. Holding both directional norm inputs at their straight-chain values reduces this change to 2.22 × 10⁻¹⁶. The [measured angular laws](docs/ARCHITECTURE.md#a-bend-at-fixed-bond-lengths) identify the source of the angular dependence.
+## Conservation and mechanical derivatives
+
+During charge equilibration, the site charges can redistribute until the electrochemical potential is uniform throughout the cluster. The neutral cluster has zero net charge to the recorded precision, with a maximum [stationarity residual](docs/PHYSICS.md#exact-constrained-solve) of 1.03 × 10⁻¹² eV/e. The force calculation varies a nuclear coordinate and repeats the charge solve at both endpoints (Table 2).
+
+**Table 2. Energy derivatives and replication at fixed charge per atom.** The [molecular and bulk tests](kernel/15_execution/06_self_tests.py) and [sheet calculations](docs/assets/scripts/generate_kernel_figures.py) use central differences for force and stress. Replication preserves the charge per atom, and the energy comparison uses a common primitive cell.
+
+| Calculation | Independent comparison | Absolute residual |
+| --- | --- | ---: |
+| First force component on the first iron site | Negative energy slope for displacements of ±10⁻⁵ Å | 6.83 × 10⁻¹² eV/Å |
+| Bulk longitudinal stress | Cell energy slope per volume for strains of ±2 × 10⁻⁵ | 6.43 × 10⁻¹⁴ eV/Å³ |
+| Sheet longitudinal stress | Cell energy slope per area for strains of ±10⁻⁵ | 6.13 × 10⁻¹² N/m |
+| Charge-conditioned local energy | A two-site cell at +0.5 e and its 2 × 2 replica at +2 e | 0 eV |
+
+The strain calculations transform the atomic coordinates and the lattice together, so internal fractional coordinates remain fixed. For a sheet the area spanned by the two periodic vectors replaces the bulk cell volume in the stress derivative. The [vacuum-spacing test](docs/PHYSICS.md#mechanical-normalization) changes the length of the third lattice vector while holding that area fixed.
 
 ## Mixed magnetic and mechanical response
 
-A displacement changes the magnetic environment of a neighboring atom. The same interaction changes the force when that neighbor's spin varies. For a twice continuously differentiable energy the two responses are equal.
+In the [four-site calculation](docs/REPRODUCIBILITY.md#spin-and-displacement-reciprocity), independent changes in spin, position, and applied electric field probe three reciprocal derivative pairs (Table 3). Charges and electrostatic potentials feed back into the local interactions in both simulations. The alignment term adds a dependence on the relative orientation of neighboring spins to the local features.
 
-| Perturbation in a neutral four-site iron cluster | Response in eV Å⁻¹ per unit spin |
-| --- | ---: |
-| Vary the second spin along $`y`$ and measure the first force along $`x`$ | 3.0839087978 × 10⁻⁵ |
-| Displace the first atom along $`x`$ and measure the second effective field along $`y`$ | 3.0839088054 × 10⁻⁵ |
+**Table 3. Maximum absolute discrepancies between reciprocal derivatives.** The [paired matrices](docs/assets/generated/coupled-reciprocity.json) use seed 37 and double precision. Steps are 10⁻⁵ Å, 10⁻⁵ in dimensionless Cartesian spin coordinates, and 10⁻⁵ V/Å.
 
-The absolute difference is 7.59 × 10⁻¹⁴ eV Å⁻¹ per unit spin for charge and potential feedback. With additional [spin-alignment feedback](docs/COUPLING.md#isolating-the-effect-of-spin-alignment), the response becomes −3.72118 × 10⁻⁴ in the same units. The two estimates then differ by 2.98 × 10⁻¹⁴. The [calculation](docs/REPRODUCIBILITY.md#spin-and-displacement-reciprocity) specifies the model parameters, geometry and independent perturbations.
+| Reciprocal measurements | Components | Charge and potential | With spin alignment | Unit |
+| --- | ---: | ---: | ---: | --- |
+| Force under spin change and effective field under displacement | 144 | 3.90 × 10⁻¹³ | 6.61 × 10⁻¹³ | eV/Å per unit spin |
+| Force under electric field and dipole under displacement | 36 | 4.02 × 10⁻¹² | 3.28 × 10⁻¹² | e |
+| Effective field under electric field and dipole under spin change | 36 | 0 | 2.99 × 10⁻¹² | e Å per unit spin |
 
-The [full perturbation calculation](docs/assets/scripts/measure_reciprocity.py) repeats the comparison for each Cartesian direction at every site. Twelve position components, twelve spin components and three field components give 216 mixed pairs per setting. The calculations use seed 37 in double precision with steps of 10⁻⁵ Å, 10⁻⁵ spin units and 10⁻⁵ V Å⁻¹.
+With feedback limited to charge and potential, the electric and magnetic sectors have zero mixed response. With [spin alignment active](docs/PHYSICS.md#mixed-magnetic-mechanical-and-electric-response), their largest direct component reaches 1.462 × 10⁻³ e Å per unit spin. The [step sweep](docs/REPRODUCIBILITY.md#full-matrices-and-perturbation-size) resolves how truncation and roundoff affect a single mixed derivative as the perturbations shrink.
 
-| Response pair | Matrix shape | Maximum absolute discrepancy with alignment active |
-| --- | ---: | ---: |
-| Force under spin change and magnetic field under displacement | 12 × 12 | 8.67 × 10⁻¹³ eV Å⁻¹ per unit spin |
-| Force under electric field and dipole under displacement | 12 × 3 | 1.39 × 10⁻¹² e |
-| Effective magnetic field under electric field and dipole under spin change | 12 × 3 | 1.06 × 10⁻¹² e Å per unit spin |
+## Optical response
 
-The [last pair](docs/COUPLING.md#mechanical-and-magnetic-response) has zero response at the initial alignment weights. Its maximum magnitude becomes 1.509 × 10⁻³ e Å per unit spin when the alignment term is active. Summing the positional, spin and electric torques then gives a largest residual component of 2.44 × 10⁻¹⁸ eV.
+Spatial inversion reverses the electric dipole and leaves the product of two electric fields unchanged. For a centrosymmetric sheet these transformation laws require cancellation of the [electric-dipole second harmonic](docs/OPTICAL_RESPONSE.md#directed-bonds-and-inversion) at each frequency (Table 4). A sheet without inversion symmetry allows a finite response whose indices become interchangeable in the static limit of the model.
 
-## Conservation, derivatives and optical response
+**Table 4. Electric response of model sheets in double precision.** The [optical calculation](docs/assets/generated/figure_provenance.json) uses seed 7. Each entry gives the maximum absolute tensor component of the residual in the [sheet convention](docs/OPTICAL_RESPONSE.md#dimensional-reduction).
 
-| Calculation | Measured absolute residual | Quantity compared |
-| --- | ---: | --- |
-| Charge equilibration | 0 e | Sum of site charges against the specified total |
-| Molecular force | 1.31 × 10⁻¹¹ eV Å⁻¹ | Energy derivative against a central displacement difference |
-| Periodic stress | 6.43 × 10⁻¹⁴ eV Å⁻³ | Normal stress against the energy change per volume under strain |
-| Sheet stress | 6.13 × 10⁻¹² N m⁻¹ | In-plane stress against the energy change per area under strain |
-| Centrosymmetric second-harmonic generation | 2.69 × 10⁻²⁴ | Maximum absolute response in the optical test |
-| Static index permutation | 8.47 × 10⁻²² | Second-order response at zero frequency under index permutation |
-| Static and optical response | 3.47 × 10⁻¹⁸ | Electronic polarizability against the zero-frequency optical result |
+| Condition | Quantity compared | Absolute residual |
+| --- | --- | ---: |
+| Inversion symmetry | Second harmonic over 17 pump energies between 0 and 4 eV | 2.84 × 10⁻²⁴ nm²/V |
+| Static index symmetry | Real second-order tensor under adjacent index exchanges | 8.47 × 10⁻²² nm²/V |
+| Fixed nuclei, interband response | Zero-frequency screened polarizability against the static electronic value | 3.47 × 10⁻¹⁸ Å |
 
-The [quick test](kernel/15_execution/06_self_tests.py) evaluates the pair and the bulk stress. The [figure calculations](docs/assets/scripts/generate_kernel_figures.py) supply the sheet and optical results in the kernel's response conventions. In a centrosymmetric structure, inversion reverses the induced electric dipole while leaving a product of two electric fields unchanged. The electric-dipole second-order response must therefore vanish.
-
-![Residuals for transformations, derivatives and optical response, with separate comparisons of forward tensors and parameter gradients.](docs/assets/generated/physics-self-tests.png)
-
-*Numerical residuals.* The left panel uses a logarithmic display floor of 10⁻¹⁹. The right panel compares PyTorch with Apple MLX. The [backend analysis](docs/MLX_BACKEND_AND_PARITY.md) defines the normalization and identifies the largest differences in single precision.
-
-The [nonlinear sheet calculation](docs/OPTICAL_RESPONSE.md#second-harmonic-generation) compares two local coordination environments at identical weights. Trigonal-prismatic coordination permits a finite second harmonic. Inversion cancels it for the octahedral sheet. Over 161 pump energies the peak tensor norms were 5.33 × 10⁻³ and 5.05 × 10⁻¹⁸ in model units. The table above reports the separate centrosymmetric test at seed 7.
+The static comparison holds the nuclear positions fixed and evaluates the interband spectrum with the free-carrier term disabled. Allowing the nuclei to relax adds the [ionic contribution](docs/OPTICAL_RESPONSE.md#motion-of-the-ions) through the effective charges and inverse mode curvatures.
 
 ## Internal displacements and lattice waves
 
-At fixed strain, an electric field displaces a polar mode. At zero field a strain can excite the same mode. The [two-mode calculation](docs/PHYSICS.md#how-two-polar-modes-cancel) varies one mode curvature while holding both couplings fixed. At 4 eV Å⁻² the two dipole derivatives cancel even though the cell polarizability increases by 5.40 Å³.
+Translating both sites of the model sheet by the same amount leaves its harmonic energy unchanged. The [sheet calculation](docs/REPRODUCIBILITY.md#internal-relaxation-of-a-harmonic-sheet) removes all three translations before solving for the internal displacements under strain (Table 5). In the [chain calculation](docs/REPRODUCIBILITY.md#electronic-and-acoustic-dispersion-in-a-chain), the same invariance fixes the frequency of the acoustic mode at the zone center.
 
-| Analytical comparison | Sample size | Maximum absolute discrepancy |
-| --- | ---: | ---: |
-| Cell softening by projected iteration | 131 curvatures | 8.88 × 10⁻¹⁶ eV |
-| Ionic response from the internal mode sum | 131 curvatures | 7.11 × 10⁻¹⁵ Å³ |
-| Change of dipole per strain | 131 curvatures | 4.44 × 10⁻¹⁶ e Å |
-| One-orbital band with overlap | 241 wave vectors | 8.88 × 10⁻¹⁶ eV |
-| Longitudinal frequency in units of the square root of stiffness over mass | 241 wave vectors | 2.22 × 10⁻¹⁶ |
+**Table 5. Maximum absolute differences from analytical solutions.** The [sheet](docs/assets/generated/internal-relaxation.json) and [chain](docs/assets/generated/quantum-chain-and-screening.json) calculations use double precision. The final row gives the frequency in units of the square root of spring stiffness divided by atomic mass.
 
-The [harmonic data](docs/assets/generated/internal-relaxation.json) contain separate projected and constrained solutions. The [chain data](docs/assets/generated/quantum-chain-and-screening.json) store the real-space and reciprocal-space comparisons. Both calculations remove uniform translation from the restoring forces.
-
-## Training and model selection
-
-The [training experiment](docs/TRAINING_AND_VALIDATION.md#a-complete-calculation-on-a-small-dataset) fits eight distorted argon tetrahedra, selects a checkpoint on two structures and evaluates it on two more. The test errors are 0.000728 eV per atom and 0.01352 eV Å⁻¹ per force component. The [sparse response fit](docs/TRAINING_AND_VALIDATION.md#sparse-response-labels-on-the-same-structures) evaluates a measured dipole on one test structure and measured charges on both.
-
-In the [classification example](docs/MULTISOURCE_AND_CALIBRATION.md#worked-calibration-experiment), a training sample of 1,200 synthetic scores selects a threshold of 0.47. A separate sample of 320 scores gives a balanced accuracy of 0.92292 at that threshold. The [memory experiment](docs/TRAINING_AND_VALIDATION.md#host-storage-and-topology-reuse) measures the cost of preparing the neighbor lists for a larger training population.
+| Quantity | Comparison | Sample | Maximum difference |
+| --- | --- | --- | ---: |
+| Elastic softening per cell | Projected iteration | 131 curvatures | 8.88 × 10⁻¹⁶ eV |
+| Ionic polarizability | Sum over modes | 131 curvatures | 7.11 × 10⁻¹⁵ Å³ |
+| Dipole change per unit strain | Constrained differences | 131 curvatures | 4.44 × 10⁻¹⁶ e Å |
+| Band energy with orbital overlap | Generalized eigenvalue problem | 241 wave vectors | 8.88 × 10⁻¹⁶ eV |
+| Band shift under a change of energy zero | Hamiltonian shifted by 3 eV times the overlap matrix | 241 wave vectors | 1.78 × 10⁻¹⁵ eV |
+| Scaled acoustic frequency | Mass-weighted force constants | 241 wave vectors | 2.22 × 10⁻¹⁶ |
 
 ## Regression coverage
 
-The December 2026 runs used an Apple M5 Max. The [regression program](tests/test_kernel_regression.py) records each residual, its acceptance bound and its result. Backend availability determines which calculations run.
+The [regression run](docs/assets/experiments/regression.json) with PyTorch and Apple MLX available satisfied all 5,291 numerical criteria and completed 17 data-processing groups. Three criteria impose lower bounds on the antisymmetric exchange amplitude, the smallest overlap eigenvalue, and the exchange splitting. Each remaining criterion sets an upper bound on a numerical residual or a discrete indicator of failure.
 
-| Environment | Numerical checks passed | Data pipeline groups completed |
-| --- | ---: | ---: |
-| PyTorch on CPU | 3,105 of 3,105 | 17 of 17 |
-| PyTorch with MLX available | 5,286 of 5,286 | 17 of 17 |
+All 265 cases in the [pytest suite](tests/) passed. The tests distinguish a common in-plane phase from the layer height in the polar vertex and compare relaxed wire stiffness with a constrained harmonic solution. They also cover archive conversion, model selection, calculator outputs, and checkpoint evaluation. Several tests evaluate multiple [numerical bounds](docs/REPRODUCIBILITY.md#regression-suite-and-data-flow), including separate checks on observables and parameter gradients in the [backend comparison](docs/MLX_BACKEND_AND_PARITY.md).
 
-The second run includes the shared CPU checks. The data tests compare equivalent structures across file formats and exercise splitting, target masks and training options. [Training and validation](docs/TRAINING_AND_VALIDATION.md) describes the separate evaluation of fitted models on held-out structures.
+## Training and model selection
+
+In the [argon experiment](docs/TRAINING_AND_VALIDATION.md#a-complete-calculation-on-a-small-dataset), the validation error selects a checkpoint for evaluating energies and forces on separate test geometries. A [schedule comparison](docs/REPRODUCIBILITY.md#validation-and-radial-forces-in-an-argon-cluster) holds the structure partition fixed across two file formats. For the distributed potentials, the [model cards](models/README.md#energies-and-forces-in-crystalline-environments) report both mean absolute and root mean square errors on the same crystalline configurations.

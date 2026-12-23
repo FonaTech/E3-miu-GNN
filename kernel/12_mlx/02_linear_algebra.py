@@ -622,7 +622,7 @@ class _MLXDenseLayout:
     reduced_mask: mx.array   # (B, nmax - 1) float
     pair_mask: mx.array      # (B, nmax, nmax) float, real off-diagonal pairs
     graph_any_pbc: np.ndarray
-    pol_floor: mx.array      # (B,) polarization floor max(5e-2, 32 * 3n * eps)
+    pol_floor: mx.array      # (B,) polarization floor in scaled coordinates
 
 
 def _mlx_helmert(n: int) -> np.ndarray:

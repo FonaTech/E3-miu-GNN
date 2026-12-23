@@ -1,5 +1,7 @@
 
 
+
+
 class _MLXEvaluation:
     """All MLX work for one frontend call, independent of the Torch model."""
 
@@ -65,12 +67,6 @@ class _MLXEvaluation:
                 names.append("born_frame")
             else:
                 names += ["dipole0", "dipole1", "dipole2"]
-        if self.spec.periodic_charge_flow and self.X.any_pbc and flags.use_response_terms:
-            if req.bec:
-                largest = int(np.max(self.X.counts_np[self.X.graph_any_pbc]))
-                names += [f"charge_bec_{start}" for start in range(0, largest, _MLX_CHARGE_BEC_BLOCK)]
-            if req.piezo:
-                names.append("charge_piezo")
         if req.components:
             names += ["stress_l1", "stress_l2"]
             if mixed_full:
@@ -174,83 +170,6 @@ class _MLXEvaluation:
             else:
                 raw["_out"] = main(*primals)
             return raw
-        if job.startswith("charge_bec_") or job == "charge_piezo":
-            counts = np.r_[0, np.cumsum(X.counts_np, dtype=int)].tolist()
-            local = X.extras.get("charge_flow_frames")
-            if local is None:
-                local = []
-                for graph, (start, end) in enumerate(zip(counts[:-1], counts[1:])):
-                    if not X.graph_any_pbc[graph]:
-                        local.append(mx.zeros((end - start, end - start, 3), dtype=dtype))
-                        continue
-                    positions = pos0[start:end]
-                    cell = X.cells[graph]
-                    delta = positions[None, :, :] - positions[:, None, :]
-                    fill = mx.array(_orthogonal_cell_fill(X.cells_np[graph], X.pbc_np[graph])[0],
-                                    dtype=dtype)
-                    frac = delta @ _mlx_inv3((cell + fill)[None])[0]
-                    image = mx.round(frac) * X.pbc[graph]
-                    local.append(mx.stop_gradient(delta - image @ cell))
-
-            def charges_at(p, strain):
-                return main(p, strain, spins0, X.field)["charges"]
-
-            if job.startswith("charge_bec_"):
-                begin = int(job.rsplit("_", 1)[-1])
-                largest = int(np.max(X.counts_np[X.graph_any_pbc]))
-                block = min(_MLX_CHARGE_BEC_BLOCK, largest-begin)
-                indices = mx.arange(begin, begin+block)
-                slots = mx.array(np.arange(N)-np.repeat(counts[:-1], X.counts_np))
-                active = indices[:, None] == slots[None, :]
-                cotangents = active.astype(dtype)
-                # Columns of the local displacement frame contract scalar
-                # charge cotangents. Zero padding handles unequal graph sizes.
-                columns = []
-                for vectors in local:
-                    size = int(vectors.shape[0])
-                    piece = vectors[:, mx.minimum(indices, size-1), :]
-                    columns.append(piece*(indices < size)[None, :, None])
-
-                def q_at_positions(p):
-                    return charges_at(p, strain0)
-
-                def response(cotangent):
-                    (charge,), (derivative,) = mx.vjp(q_at_positions, [pos0], [cotangent])
-                    return charge, derivative
-
-                # The advective and charge-transfer terms share a primal.
-                # Keep it on the same outer tape for mixed derivatives.
-                try:
-                    primal, jacobian = mx.vmap(response)(cotangents)
-                    charge = primal[0]
-                except (ValueError, RuntimeError):
-                    rows = [response(cotangent) for cotangent in cotangents]
-                    charge = rows[0][0]
-                    jacobian = mx.stack([pair[1] for pair in rows])
-                coeff = mx.concatenate(columns, axis=0)
-                flow = mx.swapaxes(coeff, 1, 2) @ mx.swapaxes(jacobian, 0, 1)
-                flow = flow - X.graph_seg.expand(X.graph_seg.mean(flow))
-                neutral = charge - X.graph_seg.expand(X.graph_seg.mean(charge))
-                atom_mask = mx.any(active, axis=0) & X.graph_seg.expand(X.gpbc)
-                advective = (neutral * atom_mask)[:, None, None] * mx.eye(3, dtype=dtype)
-                raw[f"~local_charge_bec_{begin}"] = self.spec.field_scale * (flow + advective)
-            else:
-                references = [mx.mean(x, axis=0) for x in local]
-
-                def charge_dipole(strain):
-                    q = charges_at(pos0, strain)
-                    symmetry = .5 * (strain + mx.swapaxes(strain, -1, -2))
-                    values = []
-                    for graph, (start, end) in enumerate(zip(counts[:-1], counts[1:])):
-                        weights = q[start:end] - mx.mean(q[start:end])
-                        ref = references[graph]
-                        values.append(mx.sum(weights[:, None] * (ref + ref @ symmetry[graph]), axis=0))
-                    return mx.sum(mx.stack(values), axis=0)
-
-                rows = [mx.grad(lambda strain, axis=axis: charge_dipole(strain)[axis])(strain0)
-                        for axis in range(3)]
-                raw["~local_charge_piezo"] = self.spec.field_scale * mx.stack(rows, axis=1)
-            return raw
         if job == "born_frame":
             # Differentiate in the three Cartesian field directions together.
             # Only one primal graph and one outer parameter VJP are needed.
@@ -333,9 +252,6 @@ class _MLXEvaluation:
                     linear_eta=X.linear_observation)
         if "~bec_row0" in combined:
             results["bec"] = mx.stack([combined["~bec_row%d" % c] for c in range(3)], axis=1)
-        for name, value in combined.items():
-            if name.startswith("~local_charge_bec_"):
-                results["bec"] = results["bec"] + value
         if "ionic_layout" in X.extras:
             out = results["_out"]
             blocks = {g:protected(combined[f"~ionic_{g}"]) for g in X.extras["ionic_layout"]}
@@ -345,8 +261,6 @@ class _MLXEvaluation:
                 distill=self.spec.ionic_closure=="distill")
         if "~piezo_row0" in combined:
             tensor = mx.stack([combined["~piezo_row%d" % c] for c in range(3)], axis=1)
-            if "~local_charge_piezo" in combined:
-                tensor = tensor + combined["~local_charge_piezo"]
             tensor = 0.5 * (tensor + mx.swapaxes(tensor, -1, -2))
             tensor = tensor / _mlx_clamp(X.volumes, lo=1e-10)[:, None, None, None]
             tensor = tensor * E_PER_ANGSTROM2_TO_C_PER_M2
@@ -355,6 +269,9 @@ class _MLXEvaluation:
             results["magnetoelastic_stress"] = combined["~me_main"] - combined["~me_ref"]
         if epc and "epc_layout" in X.extras and X.extras["epc_layout"][0].band.snapshot is None:
             if "bec" not in results:
+                if any(row.dimension and not row.short_only and row.born_input is None
+                       for row in X.extras["epc_layout"]):
+                    raise RuntimeError("Polar EPC needs a dipole-position Jacobian or explicit Born tensors")
                 # Short-range and externally conditioned training rows
                 # intentionally did not request a dipole-position Jacobian.
                 results["bec"] = mx.zeros((X.n_atoms, 3, 3), dtype=X.dtype)
@@ -373,9 +290,9 @@ class _MLXEvaluation:
                 names += [k for k, v in value.items() if isinstance(v, mx.array)]
             elif key.startswith("~alpha"):
                 names.append("polarizability")
-            elif key.startswith(("~bec", "~local_charge_bec_")):
+            elif key.startswith("~bec"):
                 names.append("bec")
-            elif key.startswith("~piezo") or key == "~local_charge_piezo":
+            elif key.startswith("~piezo"):
                 names.append("piezoelectric")
             elif key.startswith("~me"):
                 names.append("magnetoelastic_stress")

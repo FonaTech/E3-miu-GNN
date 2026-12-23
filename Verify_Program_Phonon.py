@@ -15,6 +15,7 @@ import threading
 import time
 import traceback
 import urllib.request
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -214,6 +215,10 @@ def _run_generic_reciprocal_band_structure(
 
 def _recommended_native_model_mode(model: DualLayerFieldModel) -> Tuple[str, str]:
     """Infer the physically trained inference surface of a native checkpoint."""
+    selector = getattr(sys.modules.get(DualLayerFieldModel.__module__), "checkpoint_model_mode", None)
+    if selector is not None:
+        return selector(model)
+    # Compatibility with the earlier single-file module.
     metadata = getattr(model, "checkpoint_metadata", {})
     if not isinstance(metadata, Mapping):
         metadata = {}
@@ -230,7 +235,7 @@ def _recommended_native_model_mode(model: DualLayerFieldModel) -> Tuple[str, str
 
     checkpoint_path = str(getattr(model, "checkpoint_path", "") or "")
     stem = Path(checkpoint_path).stem.lower() if checkpoint_path else ""
-    if re.search(r"(?:^|[_\-.])base(?:$|[_\-.])", stem):
+    if re.search(r"(?:^|[\s_.-])base(?:$|[\s_.-])", stem):
         return "ground_only", "legacy base-checkpoint filename"
 
     loss_weights = metadata.get("loss_weights")
@@ -332,15 +337,9 @@ def _read_structure_with_metadata(
     return atoms
 
 
-def _map_unitcell_spins_to_supercell(
-    phonon: Any,
-    unitcell_spins: Optional[np.ndarray],
-) -> Optional[np.ndarray]:
-    if unitcell_spins is None:
-        return None
+def _supercell_parent_indices(phonon: Any, unit_count: int) -> np.ndarray:
     supercell = phonon.supercell
     s2u_map = np.asarray(getattr(supercell, "s2u_map", []), dtype=int).reshape(-1)
-    unit_count = int(unitcell_spins.shape[0])
     if s2u_map.size != len(supercell):
         raise RuntimeError("Phonopy did not expose a valid supercell-to-unit-cell map")
 
@@ -351,17 +350,51 @@ def _map_unitcell_spins_to_supercell(
         try:
             indices = np.asarray([int(u2u_map[int(value)]) for value in s2u_map], dtype=int)
         except (KeyError, TypeError, ValueError) as exc:
-            raise RuntimeError("Invalid Phonopy u2u_map for frozen spins") from exc
+            raise RuntimeError("Invalid Phonopy u2u_map") from exc
     else:
         u2s_map = np.asarray(getattr(supercell, "u2s_map", []), dtype=int).reshape(-1)
         representative_to_unit = {int(value): index for index, value in enumerate(u2s_map)}
         try:
             indices = np.asarray([representative_to_unit[int(value)] for value in s2u_map], dtype=int)
         except KeyError as exc:
-            raise RuntimeError("Could not map frozen spins onto the Phonopy supercell") from exc
+            raise RuntimeError("Could not map input sites onto the Phonopy supercell") from exc
     if indices.size == 0 or np.min(indices) < 0 or np.max(indices) >= unit_count:
-        raise RuntimeError("Phonopy spin mapping points outside the input unit cell")
+        raise RuntimeError("Phonopy site mapping points outside the input unit cell")
+    return indices
+
+
+def _map_unitcell_spins_to_supercell(
+    phonon: Any,
+    unitcell_spins: Optional[np.ndarray],
+) -> Optional[np.ndarray]:
+    if unitcell_spins is None:
+        return None
+    indices = _supercell_parent_indices(phonon, len(unitcell_spins))
     return np.asarray(unitcell_spins, dtype=float)[indices]
+
+
+def _attach_polarization_origins(
+    phonon: Any, unit: Atoms, target: Atoms, displacement=None,
+) -> None:
+    """Transport the chosen charge representatives through tiling and wrapping."""
+    if "polarization_origins" not in unit.arrays:
+        return
+    parent = _supercell_parent_indices(phonon, len(unit))
+    if not np.array_equal(unit.numbers[parent], target.numbers):
+        raise ValueError("Inconsistent Phonopy parent map for polarization_origins")
+    # Remove the prescribed displacement only when identifying lattice copies.
+    # The displaced atom must retain its actual change in charge coordinate.
+    shifts = target.positions - unit.positions[parent]
+    if displacement is not None:
+        site, *step = displacement
+        shifts[int(site)] -= np.asarray(step, dtype=float)
+    cell = unit.cell.array
+    copies = np.rint(np.linalg.solve(cell.T, shifts.T).T)
+    if not np.allclose(copies @ cell, shifts, rtol=1.e-10, atol=1.e-7):
+        raise ValueError("Cannot identify the parent image for polarization_origins")
+    origins = unit.arrays["polarization_origins"][parent]
+    offsets = (origins + copies) @ cell
+    target.set_array("polarization_origins", np.linalg.solve(target.cell.array.T, offsets.T).T)
 
 
 def _parse_float_sequence_spec(
@@ -469,6 +502,7 @@ class DualLayerPESCalculator(Calculator):
             self.model_mode != "full_coupled"
             or not self._is_mixed
             or not bool(getattr(model.cfg, "enable_spin", False))
+            or "spin_hamiltonian" not in (getattr(model, "active_sockets", ()) or ())
         ):
             raise ValueError(
                 "spin_policy='required' needs a full_coupled mixed-granularity "
@@ -606,6 +640,7 @@ class DualLayerPESCalculator(Calculator):
             self.model_mode == "full_coupled"
             and self._is_mixed
             and getattr(self._source_model.cfg, "enable_spin", False)
+            and "spin_hamiltonian" in (getattr(self._source_model, "active_sockets", ()) or ())
             and spins is not None
         )
         if (
@@ -625,6 +660,8 @@ class DualLayerPESCalculator(Calculator):
             "field": self.electric_field,
             "total_charge": self.total_charge,
         }
+        if "polarization_origins" in at.arrays:
+            model_properties["polarization_origins"] = at.arrays["polarization_origins"]
         if spins is not None:
             model_properties["spins"] = spins
         config = Configuration(
@@ -711,7 +748,11 @@ class SevenNetTSCalculator(Calculator):
 
     def __init__(self, model_path: str, *, device: str = "auto"):
         super().__init__()
-        self.device, _runtime_dtype = resolve_device(device, dtype="float32")
+        if str(device).strip().lower() == "mlx":
+            raise ValueError("MLX requires a native checkpoint. Choose cpu, mps or cuda for SevenNet TorchScript.")
+        runtime = getattr(sys.modules[Configuration.__module__], "_isolated_torch_runtime", nullcontext)
+        with runtime():
+            self.device, _runtime_dtype = resolve_device(device, dtype="float32")
         self.calculation_count = 0
         self._model_path = str(Path(model_path).expanduser().resolve())
         self._input_signature: Optional[Tuple[int, int]] = None
@@ -956,9 +997,11 @@ def compute_phonon_thermo_phonopy(
             "Install project requirements for a conventional high-symmetry path."
         )
 
-    P = np.asarray(supercell_matrix, dtype=int)
-    if P.shape != (3, 3):
-        raise ValueError("supercell_matrix must be 3x3")
+    P = np.asarray(supercell_matrix)
+    if (P.shape != (3, 3) or P.dtype.kind not in "iuf" or not np.isfinite(P).all()
+            or not np.array_equal(P, np.rint(P))):
+        raise ValueError("supercell_matrix must be a finite integer 3x3 matrix")
+    P = P.astype(int)
     determinant = int(round(float(np.linalg.det(P))))
     if determinant == 0:
         raise ValueError("supercell_matrix must be non-singular")
@@ -972,39 +1015,34 @@ def compute_phonon_thermo_phonopy(
     unitcell_charge = float(total_charge)
     if not np.isfinite(unitcell_charge):
         raise ValueError("total_charge must be finite")
-    resolved_device, _ = resolve_device(device, dtype="float32")
-
-    model = _load_model_for_phonon(
-        model_ckpt,
-        device=resolved_device.type,
-        log=log,
-        allow_unsafe_legacy_checkpoint=allow_unsafe_legacy_checkpoint,
-    )
+    # MLX stores Torch tensors on the host. Pass the execution request
+    # through to the calculator, which selects its own precision and engine.
+    runtime = getattr(sys.modules[Configuration.__module__], "_isolated_torch_runtime", nullcontext)
+    with runtime():
+        model = _load_model_for_phonon(
+            model_ckpt,
+            device=device,
+            log=log,
+            allow_unsafe_legacy_checkpoint=allow_unsafe_legacy_checkpoint,
+        )
     atoms = _read_structure_with_metadata(structure_path, log=log)
+    supplied = atoms.arrays.get("polarization_origins")
+    if supplied is not None:
+        validate = getattr(sys.modules[Configuration.__module__], "_validate_polarization_origins", None)
+        if validate is None:
+            raise ValueError("Polarization origins require a kernel supporting periodic charge representatives")
+        origins = validate(supplied, len(atoms), atoms.pbc)
+        offsets = origins @ atoms.cell.array
     _ensure_periodic_box(atoms)
+    if supplied is not None:
+        atoms.set_array("polarization_origins", None)
+        atoms.set_array("polarization_origins", np.linalg.solve(atoms.cell.array.T, offsets.T).T)
     unitcell_spins = _spin_vectors_from_atoms(atoms, policy=spin_policy)
 
-    unitcell = _ase_to_phonopy_atoms(atoms)
-    try:
-        phonon = Phonopy(unitcell, supercell_matrix=P, primitive_matrix="auto", log_level=1)
-    except Exception as e:
-        log(f"[{_now()}] WARN: primitive_matrix='auto' failed; falling back to primitive_matrix=None: {e}")
-        phonon = Phonopy(unitcell, supercell_matrix=P, primitive_matrix=None, log_level=1)
-
-    if stop_flag is not None and stop_flag():
-        raise RuntimeError("Stopped")
-    if progress is not None:
-        progress({"type": "prop", "task": "Phonon/Thermo", "overall_frac": 0.01, "current": 0, "total": 1, "stage": "generate_displacements"})
-
-    phonon.generate_displacements(distance=amp)
-    displaced = list(phonon.supercells_with_displacements or [])
-    if not displaced:
-        raise RuntimeError("phonopy generated zero displaced supercells.")
-    supercell_spins = _map_unitcell_spins_to_supercell(phonon, unitcell_spins)
     supercell_charge = unitcell_charge * float(supercell_multiplicity)
     calculator = _make_pes_calculator(
         model,
-        device=resolved_device.type,
+        device=device,
         e3mu_compile_infer=e3mu_compile_infer,
         model_mode=model_mode,
         total_charge=supercell_charge,
@@ -1017,7 +1055,35 @@ def compute_phonon_thermo_phonopy(
         and calculator.model_mode == "full_coupled"
         and calculator._is_mixed
         and getattr(calculator._source_model.cfg, "enable_spin", False)
+        and "spin_hamiltonian" in (getattr(calculator._source_model, "active_sockets", ()) or ())
     )
+    # A field or a frozen spin pattern can lower the point symmetry and
+    # enlarge the primitive cell. Retain the supplied translational period.
+    fixed_axes = bool(
+        (spin_supported and unitcell_spins is not None)
+        or (getattr(calculator, "model_mode", "ground_only") == "full_coupled" and np.any(field_values))
+    )
+    unitcell = _ase_to_phonopy_atoms(atoms)
+    if fixed_axes:
+        phonon = Phonopy(unitcell, supercell_matrix=P, primitive_matrix=np.eye(3),
+                         is_symmetry=False, log_level=1)
+    else:
+        try:
+            phonon = Phonopy(unitcell, supercell_matrix=P, primitive_matrix="auto", log_level=1)
+        except Exception as e:
+            log(f"[{_now()}] WARN: primitive_matrix='auto' failed; falling back to primitive_matrix=None: {e}")
+            phonon = Phonopy(unitcell, supercell_matrix=P, primitive_matrix=None, log_level=1)
+
+    if stop_flag is not None and stop_flag():
+        raise RuntimeError("Stopped")
+    if progress is not None:
+        progress({"type": "prop", "task": "Phonon/Thermo", "overall_frac": 0.01, "current": 0, "total": 1, "stage": "generate_displacements"})
+
+    phonon.generate_displacements(distance=amp, is_plusminus=True if fixed_axes else "auto")
+    displaced = list(phonon.supercells_with_displacements or [])
+    if not displaced:
+        raise RuntimeError("phonopy generated zero displaced supercells.")
+    supercell_spins = _map_unitcell_spins_to_supercell(phonon, unitcell_spins)
     active_supercell_spins = supercell_spins if spin_supported else None
     if supercell_spins is not None and not spin_supported:
         log(f"[{_now()}] Structure spin state is present but inactive for the selected model mode")
@@ -1042,6 +1108,7 @@ def compute_phonon_thermo_phonopy(
                 }
             )
         reference_atoms = _phonopy_to_ase_atoms(phonon.supercell)
+        _attach_polarization_origins(phonon, atoms, reference_atoms)
         if active_supercell_spins is not None:
             reference_atoms.set_array("e3mu_spins", active_supercell_spins.copy())
         reference_atoms.calc = calculator
@@ -1070,6 +1137,8 @@ def compute_phonon_thermo_phonopy(
                 }
             )
         sc_atoms = _phonopy_to_ase_atoms(ph_sc)
+        if supplied is not None:
+            _attach_polarization_origins(phonon, atoms, sc_atoms, phonon.displacements[i - 1])
         if active_supercell_spins is not None:
             sc_atoms.set_array("e3mu_spins", active_supercell_spins.copy())
         sc_atoms.calc = calculator
@@ -1097,7 +1166,7 @@ def compute_phonon_thermo_phonopy(
 
     band_path_source = "seekpath_high_symmetry"
     band_path_note = "Conventional high-symmetry path generated by seekpath."
-    if has_seekpath:
+    if has_seekpath and not fixed_axes:
         try:
             phonon.auto_band_structure(
                 npoints=int(max(5, band_npoints)),
@@ -1110,12 +1179,15 @@ def compute_phonon_thermo_phonopy(
             if "seekpath" not in str(exc).lower():
                 raise
             has_seekpath = False
-    if not has_seekpath:
+    if not has_seekpath or fixed_axes:
         band_path_source = "generic_reciprocal_basis_fallback"
         band_path_note = (
             "seekpath was unavailable; labels describe reciprocal-basis fractions, "
             "not conventional crystallographic high-symmetry points."
         )
+        if fixed_axes:
+            band_path_source = "input_cell_reciprocal_basis"
+            band_path_note = "Fixed field or spins. Path in the reciprocal basis of the input cell."
         _run_generic_reciprocal_band_structure(
             phonon,
             npoints=int(max(5, band_npoints)),
@@ -1133,7 +1205,7 @@ def compute_phonon_thermo_phonopy(
     mesh = tuple(int(x) for x in dos_mesh)
     if len(mesh) != 3 or any(value <= 0 for value in mesh):
         raise ValueError("dos_mesh must contain three positive integers")
-    phonon.run_mesh(mesh=np.asarray(mesh, dtype=int))
+    phonon.run_mesh(mesh=np.asarray(mesh, dtype=int), is_mesh_symmetry=not fixed_axes)
     mesh_result = phonon.get_mesh_dict() or {}
     mesh_frequencies = np.asarray(mesh_result.get("frequencies", []), dtype=float)
     mesh_qpoints = np.asarray(mesh_result.get("qpoints", []), dtype=float)
@@ -1252,6 +1324,10 @@ def compute_phonon_thermo_phonopy(
         "supercell_total_charge_e": supercell_charge,
         "electric_field_V_per_A": field_values.tolist(),
         "spin_treatment": "frozen" if active_supercell_spins is not None else "disabled",
+        "displacement_symmetry": "translations_only" if fixed_axes else "structural",
+        "unitcell_polarization_origins": (
+            atoms.arrays["polarization_origins"].tolist() if supplied is not None else None
+        ),
         "subtract_equilibrium_forces": bool(subtract_equilibrium_forces),
         "max_corrected_force_drift_eV_per_A": maximum_force_drift,
         "displacement_amplitude_A": float(amp),
@@ -2098,7 +2174,7 @@ class App(tk.Tk):
         ttk.Combobox(
             physics,
             textvariable=self.var_device,
-            values=("auto", "cpu", "mps", "cuda"),
+            values=("auto", "cpu", "mps", "cuda", "mlx"),
             state="readonly",
             width=10,
         ).grid(row=0, column=3, sticky="ew", padx=(0, 10), pady=5)
@@ -2355,7 +2431,8 @@ class App(tk.Tk):
         self._txt.insert(
             "end",
             f"model: {model_info.get('model_class', 'unknown')}  "
-            f"mode={model_info.get('mode', 'unknown')}  device={model_info.get('device', 'unknown')}\n",
+            f"mode={model_info.get('mode', 'unknown')}  engine={model_info.get('compute_engine', 'torch')}  "
+            f"device={model_info.get('device', 'unknown')}\n",
         )
         self._txt.insert(
             "end",

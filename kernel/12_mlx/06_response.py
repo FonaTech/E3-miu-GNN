@@ -236,7 +236,8 @@ def _mlx_optical_terms(ctx: _MLXCtx, features: Dict[str, mx.array], geo: _MLXGeo
     drude_scale = None
     if spec.optical_sum_budget:
         capacity = _electron_capacity(X.atomic_numbers, X.total_charge, pooled, X.graph_seg.sum, mx)
-        moment = _electronic_moment(centers, widths, dc, gap, ipa_metal, residues2, mx)
+        interband_moment = _electronic_moment(centers, widths, dc, gap, ipa_metal, residues2, mx)
+        moment = interband_moment
         if spec.optics_enable_drude:
             drude_scale = _mlx_exp(6.*mx.tanh(_mlx_mlp(P, "optical.drude_scale", pooled)[:,0]/6.))
             moment = moment+(drude_weight*drude_scale)[:,None,None]*parallel
@@ -364,18 +365,20 @@ def _mlx_optical_terms(ctx: _MLXCtx, features: Dict[str, mx.array], geo: _MLXGeo
             split = ~(is_three | is_zero_static)
             residues = _bse_residues(residues, _mlx_mlp(P, "optical.bse_gain", pooled),
                                      _mlx_mlp(P, "optical.bse_gain_perp", pooled), (eye[None] - parallel) * split, mx)
-            if spec.optical_sum_budget:
-                moment = _electronic_moment(centers, widths, dc, edge, metal, residues, mx)
-                residues = residues*_oscillator_factor(moment, capacity, mx)[:,None,None,None]
-        real,imaginary = None,None
+        real, imaginary = None, None
         moments = None
-        if name=="bse" or pack is None or not pack["complete"]:
-            real, imaginary = _causal_interband_kernel(centers, widths, dc, grid, edge,
-                                                        metal if name == "bse" else ipa_metal, mx)
+        if name == "bse" or pack is None or not pack["complete"]:
+            if name == "bse":
+                sensor = eta = None
+                if X.bse_observation is not None:
+                    sensor = _bse_resonant_grid(grid, X.bse_frames, qp, direct, gap, mx)
+                    eta = mx.array(X.bse_observation, dtype=dtype)
+                (real, imaginary), view, residues = _exciton_channel(
+                    centers, widths, dc, grid, edge, binding, metal, residues,
+                    capacity if spec.optical_sum_budget else None, mx, observation=eta, sensor=sensor)
+            else:
+                real, imaginary = _causal_interband_kernel(centers, widths, dc, grid, edge, ipa_metal, mx)
             if name == "bse" and X.bse_observation is not None:
-                sensor = _bse_resonant_grid(grid, X.bse_frames, qp, direct, gap, mx)
-                view = _bse_observed_kernel(centers, widths, dc, sensor, edge, metal,
-                                            (real, imaginary), mx.array(X.bse_observation, dtype=dtype), mx)
                 values = mx.einsum("bfpc,bpij->bfijc", mx.stack(view, axis=-1), residues)
                 output["bse_observable_spectrum"] = project_spectrum(values)
             if name=="rpa" and vertices is not None:
@@ -399,8 +402,8 @@ def _mlx_optical_terms(ctx: _MLXCtx, features: Dict[str, mx.array], geo: _MLXGeo
             if drude_scale is None:
                 drude_scale = _mlx_exp(6. * mx.tanh(_mlx_mlp(P, "optical.drude_scale", pooled)[:, 0] / 6.))
             weight = output["drude_weight"] * drude_scale
-            dr, di = _retarded_drude(grid, gamma, weight, max(spec.optics_gamma_floor, .02))
-            optical_drude = gamma,weight,max(spec.optics_gamma_floor,.02),parallel
+            dr, di = _retarded_drude(grid, gamma, weight)
+            optical_drude = gamma,weight,parallel
             real = real + dr[:, :, None, None] * parallel[:, None]
             imaginary = imaginary + di[:, :, None, None] * parallel[:, None]
         output[name + "_spectrum"] = project_spectrum(mx.stack((real, imaginary), axis=-1))
@@ -449,8 +452,13 @@ def _mlx_optical_terms(ctx: _MLXCtx, features: Dict[str, mx.array], geo: _MLXGeo
                          grids, spec.optical_sockets, spec, dict(X.extras["ipa_job"], shifts=ipa_shifts,
                          student=pack,vjp=X.extras.get("optical_vjp",False),
                          inline_context=features.get("band_inline")), spec.orbital_shells,
-                         spec.band_soc, width, max(spec.optics_gamma_floor, .02), mx,
+                         spec.band_soc, width, 0., mx,
                          pooled, mx.array(X.counts_np, dtype=dtype), X.batch)
+    if spec.optical_sum_budget and spec.static_em_closure_mode != "legacy":
+        output["_closure_capacity"] = capacity
+        output["_closure_interband"] = interband_moment*factor[:,None,None]
+        output["_closure_carrier"] = (mx.zeros_like(interband_moment) if drude_scale is None else
+                                      (drude_weight*drude_scale)[:,None,None]*parallel)
     return output
 
 

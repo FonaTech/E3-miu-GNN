@@ -994,10 +994,11 @@ def _train_dual_layer_impl(cfg: TrainConfig, log: Callable, progress: Optional[C
                 f"time_budget={cfg.elastic_time_budget:g} (0=fixed schedule)")
         # A scheduled probe can request the head independently. Ordinary
         # Base batches without auxiliary labels keep their original fast path.
-        model._ground_auxiliary_heads = bool(
-            str(getattr(cfg, "mode", "")).strip().lower() == "base"
-            and (float(getattr(cfg, "w_stiffness_sheet", 0.0)) > 0.0
-                 or float(getattr(cfg, "w_binding_energy_areal", 0.0)) > 0.0))
+        model._ground_auxiliary_outputs = frozenset(
+            name for name in _SHEET_AUX_SOCKETS
+            if str(cfg.mode).strip().lower() == "base" and float(getattr(cfg, "w_" + name, 0.0)) > 0.0
+        )
+        model._ground_auxiliary_heads = bool(model._ground_auxiliary_outputs)
     if (not has_gap_targets
             or "linear_optics_rpa" not in getattr(model, "active_sockets", ())):
         cfg = replace(cfg, w_optical_prior=None, **dict.fromkeys(_GAP_LOSS_FIELDS, 0.))
@@ -2000,9 +2001,9 @@ def _train_dual_layer_impl(cfg: TrainConfig, log: Callable, progress: Optional[C
     # Per-epoch artifact setup: checkpoints, regression plots, MAE chart.
     # Skipped when save_epoch_artifacts=False (e.g. AutoSearch trials).
     # ------------------------------------------------------------------
-    _out_p_base = Path(str(cfg.out_ckpt)).expanduser()
-    if not _out_p_base.is_absolute():
-        _out_p_base = Path(__file__).resolve().parent / _out_p_base
+    if not str(cfg.out_ckpt or "").strip():
+        raise ValueError("out_ckpt is required (path to save checkpoints/models).")
+    _out_p_base = Path(str(cfg.out_ckpt)).expanduser().absolute()
     # Use the checkpoint stem as the subdirectory name so base/response/joint
     # stages each get their own folder (e.g. train/model_base/, train/model_resp/).
     _train_dir = _out_p_base.parent / "train" / _out_p_base.stem
@@ -3660,12 +3661,7 @@ def _train_dual_layer_impl(cfg: TrainConfig, log: Callable, progress: Optional[C
         _release_mps_cache()
         return _cancelled_result("the first training/validation epoch")
 
-    out_p = Path(str(cfg.out_ckpt)).expanduser()
-    if not out_p.is_absolute():
-        out_p = Path(__file__).resolve().parent / out_p
-    out_path = str(out_p)
-    if not out_path.strip():
-        raise ValueError("out_ckpt is required (path to save checkpoints/models).")
+    out_path = str(_out_p_base)
     Path(os.path.dirname(out_path) or ".").mkdir(parents=True, exist_ok=True)
     if _best_state is None or _best_epoch <= 0 or not math.isfinite(
         _best_validation_score

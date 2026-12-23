@@ -373,21 +373,27 @@ def _polar_screening_floor(waves, susceptibility):
 
 
 @torch.no_grad()
-def _phonon_polar_ceiling(row, xyz, born, waves, gamma, *, susceptibility=None, operators=None):
+def _phonon_polar_ceiling(row, xyz, born, waves, gamma, *, susceptibility=None, operators=None, offsets=None):
     """Upper mean eigenvalue shift in meV² for a passive dielectric.
 
     D_L = A† diag(v) A, with A the charge sources divided by sqrt(mass).
-    For physical screening v lies between zero and the bare kernel. Retain
+    The fixed negative sheet contribution belongs to the reference origin
+    of the interval. Only the longitudinal operator has the positive
+    ordering between zero and the bare kernel. Retain
     every reciprocal image, the real cell phases, and quadrupole interference.
     The default contracts the trace in O(N G) storage. Only a small
     exact PES probe requests the upper operator itself.
     """
     if not row.dimension or not len(waves):
+        if offsets is not None:
+            offsets.append((0., None))
         if operators is not None:
             width = 3*len(row.masses)
             operators.append(torch.zeros(width, width, 2, dtype=torch.float64))
         return 0.
     if born is None:
+        if offsets is not None:
+            offsets.append((None, None))
         if operators is not None:
             operators.append(None)
         return math.inf
@@ -399,6 +405,17 @@ def _phonon_polar_ceiling(row, xyz, born, waves, gamma, *, susceptibility=None, 
     fields = _epc_polar_fields(waves, torch.as_tensor(xyz, dtype=z.dtype), z, bare, z.new_zeros(()),
                                row, torch, gamma=gamma, carriers=0.)
     _, source, v = fields
+    inv = torch.as_tensor(1./np.repeat(row.masses, 3), dtype=z.dtype)
+    count = len(waves)
+    if offsets is not None:
+        if len(v) == count:
+            offsets.append((0., None))
+        else:
+            offset = torch.dot(v[count:], source[count:].square().sum(-1) @ inv)
+            odd = (_epc_nonanalytic((None, source[count:], v[count:]), row.masses, torch)
+                   if operators is not None else None)
+            offsets.append((float(offset)*((1000.*_PHONON_EV)**2/len(inv)), odd))
+    source, v = source[:count], v[:count]
     if susceptibility is not None and row.screening is None:
         # v_scr/v_bare = 1/(1 + v_Coulomb * Q.T chi Q). Use the same
         # reciprocal images and units as the electrostatic kernel.
@@ -408,7 +425,6 @@ def _phonon_polar_ceiling(row, xyz, born, waves, gamma, *, susceptibility=None, 
                   2.*math.pi/safe if row.dimension == 2 else 2.*_epc_k0(safe*row.radius))
         attenuation = 1. + kernel*_polar_screening_floor(waves, susceptibility)
         v = v/torch.as_tensor(attenuation, dtype=v.dtype)
-    inv = torch.as_tensor(1./np.repeat(row.masses, 3), dtype=z.dtype)
     if operators is not None:
         operators.append(_epc_nonanalytic((None, source, v), row.masses, torch))
     trace = torch.dot(v, source.square().sum(-1) @ inv)
@@ -432,29 +448,30 @@ def _phonon_bound_keys(points, *constants):
     return [prefix+np.ascontiguousarray(q, dtype=np.float64).tobytes() for q in points]
 
 
-def _phonon_source_rank(n, d, count, quadrupole=False):
+def _phonon_source_rank(n, d, count, quadrupole=False, carriers=1, gamma=False):
     """Upper rank of the long-range Gram operator, including microscopic G.
 
     At one atom the dipole rows are in the image of the d-dimensional
     reciprocal subspace under Z*. A common right translation projection
-    cannot increase rank. The exceptional macroscopic row already has
-    zero translation by charge neutrality. With quadrupoles, allow one
-    extra row for that exception and the symmetric Q_a Q_b dyads.
+    cannot increase rank. In the window, at most one additional row
+    per carrier receives a different projection. For a single carrier,
+    charge neutrality removes this exception for dipoles.
     """
     k = d + (d*(d+1)//2 if quadrupole else 0)
-    return min(3*n, count, n*k+int(quadrupole)) if d else 0
+    return min(3*n, count, n*k+(carriers if quadrupole or carriers > 1 or gamma else 0)) if d else 0
 
 
 def _phonon_trace_ceilings(model, batch, cfg, g, nodes, q, cell, axes, host, *,
-                             masses=None, operators=None, source_ranks=None):
+                             masses=None, operators=None, source_ranks=None, offsets=None):
     """Only supervision reads BEC labels. Absent Z* means an open upper bound."""
     rank = int(axes.sum())
     dim = nodes.stop-nodes.start
     if source_ranks is not None:
         source_ranks.extend([0]*len(q))
     quad = _epc_arrays(batch, "dynamical_quadrupole", g, 4)
-    p = _epc_arrays(batch, "epc_metal_input", g, 0)
-    if not rank or (dim == 1 and quad is None) or (p is not None and float(p.item()) == 1.):
+    if not rank or (dim == 1 and quad is None):
+        if offsets is not None:
+            offsets.extend([(0., None)]*len(q))
         if operators is not None:
             operators.extend([torch.zeros(3*dim, 3*dim, 2, dtype=torch.float64)]*len(q))
         return np.zeros(len(q))
@@ -480,7 +497,8 @@ def _phonon_trace_ceilings(model, batch, cfg, g, nodes, q, cell, axes, host, *,
     screen = _epc_arrays(batch, "epc_screening_input", g, 2)
     xyz = host["xyz"][nodes] if z is not None else None
     chi = None if screen is not None or z is None else _phonon_reference_screening(batch, g, rank, host)
-    keys = _phonon_bound_keys(q, cell, axes, xyz, masses, z, quad, ewald, metric, radius, screen, chi)
+    normal = _epc_sheet_axis(cell, axes, cfg.model)
+    keys = _phonon_bound_keys(q, cell, axes, xyz, masses, z, quad, ewald, metric, radius, screen, chi, normal)
     # Cache only hashes and scalar bounds. Never hold graphs, charge arrays,
     # reference eigenvalues or any optimizer state across minibatches.
     memo = getattr(_PHONON_BOUND_CACHE, "values", None)
@@ -488,18 +506,20 @@ def _phonon_trace_ceilings(model, batch, cfg, g, nodes, q, cell, axes, host, *,
         _PHONON_BOUND_CACHE.values = memo = collections.OrderedDict()
     row, result = None, []
     for j, (key, point) in enumerate(zip(keys, q)):
-        if key not in memo or operators is not None or source_ranks is not None:
+        if key not in memo or operators is not None or source_ranks is not None or offsets is not None:
             if row is None:
                 grid = _epc_wave_grid(cell, axes, ewald)
                 measure = float(np.prod(np.linalg.svd(cell[axes], compute_uv=False)))
                 row = SimpleNamespace(dimension=rank, masses=masses, measure=measure, radius=radius,
                     ewald=ewald, range_tensor=metric, quadrupole=quad, metal_gate=False,
-                    asr_radius=grid[-1], screening=screen)
+                    asr_radius=grid[-1], screening=screen, sheet_normal=normal)
             waves = _epc_waves(cell, axes, point, ewald, grid=grid)
             if source_ranks is not None:
-                source_ranks[j] = _phonon_source_rank(dim, rank, len(waves), quad is not None)
+                carriers = int(np.count_nonzero(np.linalg.norm(waves, axis=1) < grid[-1]))
+                source_ranks[j] = _phonon_source_rank(dim, rank, len(waves), quad is not None, carriers,
+                                                       gamma=bool(np.all(point == np.rint(point))))
             bound = _phonon_polar_ceiling(row, xyz, z, waves, bool(np.all(point == np.rint(point))),
-                                           susceptibility=chi, operators=operators)
+                                           susceptibility=chi, operators=operators, offsets=offsets)
             if math.isnan(bound) or bound < 0. or (z is not None and not math.isfinite(bound)):
                 raise ValueError("Invalid long-range phonon trace bound")
             if len(memo) >= 8192 and key not in memo:
@@ -690,10 +710,20 @@ def _phonon_frequency_term(out, batch, cfg, model, g, pred, ref, mask, bits, sca
     uncertainty = None
     if full.any() and "phonon_short_mean_mev2" in out:
         short = out["phonon_short_mean_mev2"][g, :nq]
-        ceiling = _phonon_trace_ceilings(model, batch, cfg, g, nodes, q[full], cell, axes, host)
+        offsets = [] if _epc_sheet_axis(cell, axes, cfg.model) is not None else None
+        ceiling = _phonon_trace_ceilings(model, batch, cfg, g, nodes, q[full], cell, axes, host,
+                                         offsets=offsets)
+        if offsets and any(x is None for x, _ in offsets):
+            # Without a reference charge the negative sheet offset is
+            # unknown. Fit the measured spectrum with its original weights.
+            return _phonon_spectral_residual(lam, ref, mask, q, full, scale, stats=stats), ref
         limit = _barray(ceiling, pred, torch)
-        defect = _phonon_trace_defect(short[rows], ref[rows], limit)
+        base = short[rows]
         spread = out.get("phonon_short_spread_mev2")
+        if offsets and any(x != 0. for x, _ in offsets):
+            base = base + _barray([x for x, _ in offsets], base, torch)
+            spread = None
+        defect = _phonon_trace_defect(base, ref[rows], limit)
         stats.setdefault("phonon_trace_floor_mev", []).append(defect.detach().abs().mean())
         if spread is not None:
             moment = _phonon_moment_floor(short[rows], spread[g, :nq][rows], ref[rows], limit)
@@ -865,8 +895,11 @@ def _phonon_trace_training_term(model, batch, cfg, out, *, training=False, epoch
                           and _phonon_dense_probe(width, len(values), 0)))
         operators = [] if dense else None
         ranks = [] if dense else None
+        offsets = [] if _epc_sheet_axis(cell, axes, cfg.model) is not None else None
         ceiling = _phonon_trace_ceilings(model, batch, cfg, i, nodes, points, cell, axes, host,
-                                         masses=masses, operators=operators, source_ranks=ranks)
+                                         masses=masses, operators=operators, source_ranks=ranks, offsets=offsets)
+        if offsets and any(x is None for x, _ in offsets):
+            continue
         if reuse:
             # Joint has already paid for these HVPs, including their adjoint.
             short = out["phonon_short_mean_mev2"][i]
@@ -889,6 +922,15 @@ def _phonon_trace_training_term(model, batch, cfg, out, *, training=False, epoch
                 moments = [_pes_trace_mean(engine, q, masses, params, cfg.dynamical_probes, moments=True)
                            for q in points]
                 short, spread = (torch.stack(parts) for parts in zip(*moments))
+        if offsets and any(x != 0. for x, _ in offsets):
+            if dense:
+                correction = torch.stack([torch.zeros_like(mat[0]) if m is None else m.to(mat)
+                                          for _, m in offsets])
+                mat = mat + correction
+                short, spread = _phonon_short_moments(mat, points, masses, torch)
+            else:
+                short = short + _barray([x for x, _ in offsets], short, torch)
+                spread = None
         ref, limit = _barray(values[slots], short, torch), _barray(ceiling, short, torch)
         err = _phonon_trace_defect(short, ref, limit)
         loss = _huber_elements(err/scale, 1., torch)
@@ -907,6 +949,8 @@ def _phonon_trace_training_term(model, batch, cfg, out, *, training=False, epoch
             bounds.append(physical.mean().to(batch.positions))
         losses.append(loss.mean().to(batch.positions))
         floors.append(err.detach().abs().mean().to(batch.positions))
+    if not losses:
+        return None, {}
     terms = weight*torch.stack(losses)
     stats = {"pes_trace_floor_mev": (float(torch.stack(floors).sum()), len(floors)),
              "objective_phonon_trace": (float(terms.detach().sum()), len(terms))}

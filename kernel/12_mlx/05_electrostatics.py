@@ -1,7 +1,7 @@
 
 
 # --------------------------------------------------------------------------
-# MLX engine: QEq / PME.
+# MLX engine: QEq / Ewald.
 # --------------------------------------------------------------------------
 def _mlx_metric_images(X, pos, sigma, *, full_slabs=False):
     """Pack the integer plan once, outside MLX tangents and the FiLM loop."""
@@ -50,122 +50,34 @@ def _mlx_dense_pair_vectors(ctx: _MLXCtx, pos_d: mx.array, cells: mx.array) -> m
     return dr - mx.einsum("bijd,bde->bije", shift, cells)
 
 
-def _mlx_ewald_tables(ctx: _MLXCtx, lr_wavelength: float):
-    """Host k-grid metadata matching torchpme.EwaldCalculator for each graph."""
-    key = "ewald:%r" % float(lr_wavelength)
-    cached = ctx.X.extras.get(key)
-    if cached is not None:
-        return cached
-    X = ctx.X
-    tdt = torch.float64 if ctx.dtype == mx.float64 else torch.float32
-    k_cutoff = 2 * torch.pi / float(lr_wavelength)
-    per_graph = []
-    for g in range(X.n_graphs):
-        if not X.graph_any_pbc[g]:
-            per_graph.append(None)
-            continue
-        cell = torch.as_tensor(X.cells_np[g], dtype=tdt)
-        basis_norms = torch.linalg.norm(cell, dim=1)
-        # A zero vacuum row would give fftfreq(0); keep at least the k = 0 mode.
-        ns = torch.ceil(k_cutoff * basis_norms / 2 / torch.pi).long().clamp_min(1)
-        fx = torch.fft.fftfreq(int(ns[0]), dtype=tdt)
-        fy = torch.fft.fftfreq(int(ns[1]), dtype=tdt)
-        fz = torch.fft.fftfreq(int(ns[2]), dtype=tdt)
-        gx, gy, gz = torch.meshgrid(fx, fy, fz, indexing="ij")
-        per_graph.append((ns.to(tdt).numpy(), gx.reshape(-1).numpy(), gy.reshape(-1).numpy(), gz.reshape(-1).numpy()))
-    kmax = max([1] + [len(item[1]) for item in per_graph if item is not None])
-    np_dtype = np.float64 if ctx.dtype == mx.float64 else np.float32
-    ns_all = np.ones((X.n_graphs, 3), dtype=np_dtype)
-    f_all = np.zeros((3, X.n_graphs, kmax), dtype=np_dtype)
-    for g, item in enumerate(per_graph):
-        if item is None:
-            continue
-        ns_all[g] = item[0]
-        for axis in range(3):
-            f_all[axis, g, : len(item[axis + 1])] = item[axis + 1]
-    periodic_count = X.pbc_np.sum(axis=1)
-    slab_axis = np.zeros((X.n_graphs,), dtype=np.int32)
-    for g in range(X.n_graphs):
-        if periodic_count[g] == 2:
-            slab_axis[g] = int(np.argmax((~X.pbc_np[g]).astype(np.int64)))
-    tables = dict(
-        ns=mx.array(ns_all, dtype=ctx.dtype),
-        fx=mx.array(f_all[0], dtype=ctx.dtype),
-        fy=mx.array(f_all[1], dtype=ctx.dtype),
-        fz=mx.array(f_all[2], dtype=ctx.dtype),
-        is_2d=mx.array(periodic_count == 2),
-        slab_axis=mx.array(slab_axis, dtype=mx.int32),
-        any_2d=bool(np.any(periodic_count == 2)),
-    )
-    X.extras[key] = tables
-    return tables
+def _mlx_ewald_plans(X, positions, cfg):
+    """Freeze only discrete image indices for the positions in this batch."""
+    plans, start = [], 0
+    for count, lattice, axes in zip(X.counts_np, X.cells_np, X.pbc_np):
+        plan = None
+        if np.count_nonzero(axes) >= 2:
+            plan = _point_ewald_plan(positions[start:start + count], lattice,
+                                    cfg["pme_smearing"], cfg["pme_lr_wavelength"])
+        plans.append(plan)
+        start += count
+    X.extras["point_ewald"] = plans
 
 
-def _mlx_ewald_kernel(ctx: _MLXCtx, pos_d, cells, dr, mask, pair_mask, smearing: float,
-                      lr_wavelength: float, slab_correction: bool = True, pair_square=None) -> mx.array:
-    """Unit-charge response matrix of torchpme.EwaldCalculator(CoulombPotential)."""
+def _mlx_ewald_kernel(ctx, positions, cells):
     X = ctx.X
-    dtype = ctx.dtype
-    prefactor = COULOMB_EV_ANGSTROM
-    sigma = float(smearing)
-    eye3 = mx.eye(3, dtype=dtype)
-    any_pbc = X.gpbc
-    safe_cells = mx.where(any_pbc[:, None, None], cells, eye3[None])
-    n = int(pos_d.shape[1])
-    # real space, half neighbor list i < j with distances clamped at 1e-10
-    upper = mx.array(np.triu(np.ones((n, n), dtype=bool), k=1))
-    listed = mx.logical_and(upper[None], pair_mask > 0)
-    # Only listed (i < j, real) pairs enter the norm, as in torchpme's half list;
-    # the dummy value 1 keeps sqrt differentiable on the diagonal and padding.
-    radius2 = mx.sum(dr * dr, axis=-1) if pair_square is None else pair_square
-    r2_listed = mx.where(listed, radius2, mx.ones_like(pair_mask))
-    dist = _mlx_clamp(mx.sqrt(r2_listed), lo=1e-10)
-    bare = prefactor * (1.0 / _mlx_clamp(dist, lo=1e-15)) - prefactor * (
-        _mlx_erf(dist / sigma / 2.0 ** 0.5) / _mlx_clamp(dist, lo=1e-12)
-    )
-    half = mx.where(listed, bare, mx.zeros_like(bare))
-    rspace = 0.5 * (half + mx.swapaxes(half, 1, 2))
-    # reciprocal space
-    tables = _mlx_ewald_tables(ctx, lr_wavelength)
-    reciprocal = 2 * math.pi * mx.swapaxes(_mlx_inv3(safe_cells), 1, 2)
-    ns = tables["ns"]
-    bx = reciprocal[:, 0, :] * ns[:, 0:1]
-    by = reciprocal[:, 1, :] * ns[:, 1:2]
-    bz = reciprocal[:, 2, :] * ns[:, 2:3]
-    kvec = (
-        tables["fx"][..., None] * bx[:, None, :]
-        + tables["fy"][..., None] * by[:, None, :]
-        + tables["fz"][..., None] * bz[:, None, :]
-    )
-    k_sq = mx.sum(kvec * kvec, axis=-1)
-    zero_k = k_sq == 0
-    masked = mx.where(zero_k, mx.ones_like(k_sq), k_sq)
-    green = prefactor * mx.where(zero_k, mx.zeros_like(k_sq), 4 * math.pi * _mlx_exp(-0.5 * sigma ** 2 * masked) / masked)
-    trig = kvec @ mx.swapaxes(pos_d, 1, 2)
-    cos_t = _mlx_cos(trig)
-    sin_t = _mlx_sin(trig)
-    energy = mx.swapaxes(cos_t, 1, 2) @ (green[..., None] * cos_t) + mx.swapaxes(sin_t, 1, 2) @ (green[..., None] * sin_t)
-    volume = mx.abs(_mlx_det3(safe_cells))
-    energy = energy / volume[:, None, None]
-    self_term = prefactor * (2 / math.pi) ** 0.5 / sigma
-    energy = energy - self_term * mx.eye(n, dtype=dtype)[None]
-    background = prefactor * math.pi * sigma ** 2
-    energy = energy - (2 * background * (1.0 / volume))[:, None, None]
-    if tables["any_2d"] and slab_correction:
-        axis = tables["slab_axis"]
-        onehot = (mx.arange(3)[None, :] == axis[:, None]).astype(dtype)
-        z = mx.sum(pos_d * onehot[:, None, :], axis=-1)
-        basis_len = mx.sum(mx.sqrt(mx.sum(safe_cells * safe_cells, axis=-1)) * onehot, axis=-1)
-        slab = (4.0 * math.pi / volume)[:, None, None] * (
-            z[:, :, None] * z[:, None, :]
-            - 0.5 * (z[:, None, :] ** 2 + z[:, :, None] ** 2)
-            - (basis_len ** 2 / 12.0)[:, None, None]
-        )
-        energy = energy + prefactor * mx.where(tables["is_2d"][:, None, None], slab, mx.zeros_like(slab))
-    energy = energy / 2
-    both = mask[:, :, None] * mask[:, None, :]
-    kernel = (rspace + energy) * both
-    return 0.5 * (kernel + mx.swapaxes(kernel, 1, 2))
+    cfg = ctx.spec.qeq
+    if "point_ewald" not in X.extras:
+        _mlx_ewald_plans(X, _mlx_numpy_of(X.pos), cfg)
+    matrices = []
+    n = positions.shape[1]
+    for g, plan in enumerate(X.extras["point_ewald"]):
+        if plan is None:
+            matrices.append(mx.zeros((n, n), dtype=ctx.dtype))
+        else:
+            count = int(X.counts_np[g])
+            kernel = _point_ewald_matrix(positions[g, :count], cells[g], cfg["pme_smearing"], plan, mx)
+            matrices.append(mx.pad(kernel, ((0, n - count), (0, n - count))) if count != n else kernel)
+    return mx.stack(matrices)
 
 
 def _mlx_qeq_gaussian_widths(ctx):
@@ -234,12 +146,7 @@ def _mlx_gaussian_qeq_kernel(ctx, positions, cells, mask,
 
 
 def _mlx_ew3dc_rank1(ctx: _MLXCtx, pos_d, cells, mask) -> mx.array:
-    """(4 pi k_e / V) z z^T with z measured from the graph centroid.
-
-    The unit normal and the cell volume are computed from the differentiable
-    ``cells`` array rather than the static host geometry, so the MLX stress
-    (dE/dstrain) of a 2D slab matches the Torch rank-one correction.
-    """
+    """Batched slab surface term with strain derivatives of the normal and height."""
     X, dtype = ctx.X, ctx.dtype
     count = X.n_graphs
     corrections = []
@@ -270,9 +177,8 @@ def _mlx_ew3dc_rank1(ctx: _MLXCtx, pos_d, cells, mask) -> mx.array:
         height = mx.abs(mx.sum(cell[int(vacuum[0])] * normal))
         volume = area * height
         weight = mask[index]
-        center = mx.sum(pos_d[index] * weight[:, None], axis=0) / mx.maximum(mx.sum(weight), 1.0)
-        z = (pos_d[index] - center) @ normal
-        entry = (4.0 * math.pi * COULOMB_EV_ANGSTROM / volume) * z[:, None] * z[None, :]
+        widths = _mlx_qeq_gaussian_widths(ctx)[index] if ctx.spec.qeq["gaussian_pme"] else None
+        entry = _ew3dc_surface(pos_d[index] @ normal, height, volume, widths)
         corrections.append(entry * weight[:, None] * weight[None, :])
     return mx.stack(corrections)
 
@@ -300,6 +206,17 @@ def _mlx_wire_ewald_kernel(ctx: _MLXCtx, pos_d, cells, mask) -> mx.array:
     return mx.stack(results)
 
 
+def _mlx_electric_charge_coordinates(ctx, pos, cells, *, qeq=False):
+    X = ctx.X
+    old = None
+    if ctx.spec.periodic_charge_displacement and not qeq:
+        old = _mlx_minimal_image_rel(ctx, pos, cells, X.graph_seg.mean(pos))
+    return _charge_coordinates(
+        pos, cells, X.pbc_np.tolist(), X.extras.get("polarization_branch"),
+        X.graph_seg.mean, lambda x: mx.take(x, X.batch, axis=0), mx, old,
+    )
+
+
 def _mlx_qeq_forward(ctx: _MLXCtx, chi, hardness, pos, cells, field_g, total_charge):
     X = ctx.X
     cfg = ctx.spec.qeq
@@ -311,7 +228,7 @@ def _mlx_qeq_forward(ctx: _MLXCtx, chi, hardness, pos, cells, field_g, total_cha
     chi_d = _mlx_to_dense(chi, L)
     hard_d = _mlx_to_dense(hardness, L)
     molecular = ~X.graph_any_pbc if cfg["gaussian_molecular"] else np.zeros_like(X.graph_any_pbc)
-    periodic = X.graph_all_pbc if cfg["use_pme"] and cfg["gaussian_pme"] else np.zeros_like(molecular)
+    periodic = X.graph_any_pbc if cfg["use_pme"] and cfg["gaussian_pme"] else np.zeros_like(molecular)
     green = cfg.get("open_green",False) and X.any_pbc
     if green:
         periodic = X.graph_any_pbc
@@ -334,6 +251,10 @@ def _mlx_qeq_forward(ctx: _MLXCtx, chi, hardness, pos, cells, field_g, total_cha
                 isolated = _gaussian_qeq_molecular(mx, _mlx_erf, r2, _mlx_qeq_gaussian_widths(ctx))
                 isolated = isolated * (mask[:, :, None] * mask[:, None, :])
                 kernel = mx.where(mx.array(molecular)[:, None, None], isolated, kernel)
+        if cfg["use_pme"] and not green and np.any(
+            X.pbc_np & ~(np.linalg.norm(X.cells_np, axis=-1) > 1e-8)
+        ):
+            raise ValueError("Each periodic Ewald axis requires a nonzero lattice vector")
         wire_flags = np.array([
             int(np.sum(X.pbc_np[i]
                        & (np.linalg.norm(X.cells_np[i], axis=-1) > 1e-8))) == 1
@@ -342,51 +263,31 @@ def _mlx_qeq_forward(ctx: _MLXCtx, chi, hardness, pos, cells, field_g, total_cha
         if green:
             kernel, = _mlx_open_green(ctx,pos_d,cells,legacy=(kernel,))
         elif cfg["use_pme"] and X.any_pbc:
-            slab_correction = True
-            ew3dc_sheets = np.zeros((X.n_graphs,), dtype=bool)
-            if bool(cfg.get("ew3dc", False)):
-                _normals, _volumes, sheet_flags = _mlx_sheet_geometry(X)
-                slab_correction = not bool(sheet_flags.any())
-                ew3dc_sheets = np.asarray(sheet_flags, dtype=bool)
-            # EW3DC sheets get their own base kernel below, so a 3D Ewald
-            # pass here would be overwritten; leave them out of it.
-            non_wire = X.graph_any_pbc & ~periodic & ~wire_flags & ~ew3dc_sheets
-            if bool(np.any(non_wire)):
-                pme = _mlx_ewald_kernel(ctx, pos_d, cells, dr, mask, pair_mask,
-                                        cfg["pme_smearing"], cfg["pme_lr_wavelength"],
-                                        slab_correction=slab_correction, pair_square=r2)
-                kernel = mx.where(mx.array(non_wire)[:, None, None], pme, kernel)
-            if bool(periodic.any()):
-                pme = _mlx_gaussian_qeq_kernel(ctx, pos_d, cells, mask)
-                kernel = mx.where(mx.array(periodic)[:, None, None], pme, kernel)
-        if not green and bool(cfg.get("ew3dc", False)) and bool(cfg["use_pme"]):
-            normals, volumes, sheet_flags = _mlx_sheet_geometry(X)
-            if bool(sheet_flags.any()):
-                base = (_mlx_gaussian_qeq_kernel(ctx, pos_d, cells, mask,
-                                                 active_flags=sheet_flags)
-                        if cfg["gaussian_pme"]
-                        else _mlx_ewald_kernel(ctx, pos_d, cells, dr, mask, pair_mask,
-                                               cfg["pme_smearing"], cfg["pme_lr_wavelength"],
-                                               slab_correction=False, pair_square=r2))
-                kernel = mx.where(mx.array(sheet_flags)[:, None, None], base, kernel)
-                kernel = kernel + _mlx_ew3dc_rank1(ctx, pos_d, cells, mask)
+            sheets = X.pbc_np.sum(axis=1) == 2
+            selected = X.graph_all_pbc | sheets
+            if bool(selected.any()):
+                if np.any(np.abs(np.linalg.det(X.cells_np[selected])) < 1.e-10):
+                    raise ValueError("3D and vacuum-padded Ewald calculations require a cell with nonzero volume")
+                ewald = (_mlx_gaussian_qeq_kernel(ctx, pos_d, cells, mask, active_flags=selected)
+                         if cfg["gaussian_pme"] else _mlx_ewald_kernel(ctx, pos_d, cells))
+                kernel = mx.where(mx.array(selected)[:, None, None], ewald, kernel)
+                if cfg.get("ew3dc", False) and bool(sheets.any()):
+                    kernel = kernel + _mlx_ew3dc_rank1(ctx, pos_d, cells, mask)
         if not green and bool(wire_flags.any()):
             # A single periodic axis uses the exact 1D Ewald sum; the
             # transverse cell is a vacuum, not a periodic box. This replaces
             # any 3D branch for those graphs, which are skipped above.
             wire = _mlx_wire_ewald_kernel(ctx, pos_d, cells, mask)
             kernel = mx.where(mx.array(wire_flags)[:, None, None], wire, kernel)
-        center = mx.sum(pos_d * mask[..., None], axis=1) / mx.maximum(L.counts_mx, 1.0)[:, None]
-        rel = pos_d - center[:, None, :]
-        if X.any_pbc:
-            # A polarization branch uses integer images. Interactions use moments.
-            rel_pbc = mx.zeros_like(rel)
-            if ctx.spec.periodic_charge_displacement:
-                images = X.extras.get("anchor_image")
-                if images is None:
-                    images = X.pair_image[:,:,0]
-                rel_pbc = _charge_displacements(pos_d,cells,images)
-            rel = mx.where(X.gpbc[:, None, None], rel_pbc, rel)
+        rel = _mlx_to_dense(_mlx_electric_charge_coordinates(ctx, pos, cells, qeq=True), L)
+        if ctx.spec.periodic_charge_displacement and X.any_pbc:
+            images = X.extras.get("anchor_image")
+            if images is None:
+                images = X.pair_image[:, :, 0]
+            legacy = X.gpbc
+            if "polarization_branch" in X.extras:
+                legacy = legacy & ~X.extras["polarization_branch"][1]
+            rel = mx.where(legacy[:, None, None], _charge_displacements(pos_d, cells, images), rel)
         ctx.qeq_geometry = (pos_d, rel, kernel)
     pos_d, rel, kernel = ctx.qeq_geometry
     counts = L.counts_mx
@@ -398,18 +299,15 @@ def _mlx_qeq_forward(ctx: _MLXCtx, chi, hardness, pos, cells, field_g, total_cha
     pad_diag = mx.eye(n - 1, dtype=dtype)[None] * (1.0 - red_mask)[:, :, None]
     floor = float(cfg["stability_floor"])
 
-    base = kernel + eye_n[None] * hard_d[:, None, :]
-    projected = basis_t @ base @ basis
-    projected = 0.5 * (projected + mx.swapaxes(projected, 1, 2))
     if bool(gaussian.any()):
-        minimum = mx.min(mx.where(mask > 0, hard_d, mx.full(hard_d.shape, float("inf"), dtype=dtype)), axis=1)
-        bound = mx.maximum(floor - minimum, 0.) * (counts > 1)
-        if bool(gaussian.all()):
-            shift = bound
-        else:
-            shift = mx.where(mx.array(gaussian), bound, _smooth_stability_shift(projected, red_mask, floor, mx))
-    else:
-        shift = _smooth_stability_shift(projected, red_mask, floor, mx)
+        shift = _gaussian_stability_shift(hard_d, mask, floor, mx)
+    if not bool(gaussian.all()):
+        base = kernel + eye_n[None] * hard_d[:, None, :]
+        projected = basis_t @ base @ basis
+        projected = 0.5 * (projected + mx.swapaxes(projected, 1, 2))
+        direct_mask = red_mask * mx.array(~gaussian)[:, None]
+        general = _smooth_stability_shift(projected, direct_mask, floor, mx)
+        shift = mx.where(mx.array(gaussian), shift, general) if bool(gaussian.any()) else general
     eff_h = (hard_d + shift[:, None]) * mask
     hessian = kernel + eye_n[None] * eff_h[:, None, :]
     linear_term = (chi_d + phi_ext) * mask
@@ -464,6 +362,7 @@ def _mlx_polarization_forward(ctx: _MLXCtx, atomic_alpha, charges, permanent_dip
         atom_factor, alpha_volume = _scp_atomic_factor(atomic_alpha, alpha_max, cfg["field_factor"], mx)
     else:
         alpha_volume = mx.mean(mx.diagonal(atomic_alpha, axis1=-2, axis2=-1), axis=-1)
+        alpha_volume = alpha_volume * (cfg["field_factor"] / ALPHA_VOLUME_TO_EV_PER_FIELD2)
         alpha = _mlx_clamp(alpha_volume * ALPHA_VOLUME_TO_EV_PER_FIELD2, 1e-8, alpha_max * ALPHA_VOLUME_TO_EV_PER_FIELD2)
         atom_factor = mx.sqrt(alpha)[:, None, None] * mx.eye(3, dtype=dtype)
     av_d = _mlx_to_dense(_mlx_clamp(alpha_volume, 1e-8, alpha_max), L, fill=1.0)
@@ -512,6 +411,8 @@ def _mlx_polarization_forward(ctx: _MLXCtx, atomic_alpha, charges, permanent_dip
     hx = mx.squeeze(stable @ x[..., None], -1)
     residual = mx.max(mx.abs(hx - rhs), axis=1)
     energy = 0.5 * mx.sum(x * hx, axis=1) - mx.sum(x * rhs, axis=1)
+    if cfg.get("permanent_interactions", False):
+        energy = energy - mx.sum(p0_d * (charge_field + .5 * permanent_field), axis=(1, 2))
     return dict(
         induced_dipoles=_mlx_from_dense(p_d, L),
         energy=energy,
@@ -647,8 +548,12 @@ def _mlx_spin_forward(ctx: _MLXCtx, geo: _MLXGeometry, comps: Dict[str, mx.array
         x = mx.minimum(r / float(cfg["spin_cutoff"]), 1.0)
         envelope = (_c2_cutoff_unit(x) if cfg["cutoff_c2"]
                     else mx.where(x < 1.0, mx.square(_mlx_cos(.5 * math.pi * x)), 0.))
+    bond = None
+    if "spin_layer.bond_dmi" in P:
+        direction = mx.take(geo.edge_vec, cand, axis=0) / r[:, None]
+        bond = _bond_dmi(v_src, v_dst, direction, P["spin_layer.bond_dmi"], mx)
     pair_energy,jij,dmi = _spin_exchange(jij,gate,pair_cross,reverse,a_src,a_dst,
-        mx.take(spins,c_src,axis=0),mx.take(spins,c_dst,axis=0),H,cfg["enable_dmi"],envelope,mx)
+        mx.take(spins,c_src,axis=0),mx.take(spins,c_dst,axis=0),H,cfg["enable_dmi"],envelope,mx,bond)
     pair_energy = pair_energy*valid
     pair_sum = mx.zeros((X.n_graphs,), dtype=ctx.dtype).at[c_graph].add(pair_energy)
     result.update(energy=pair_sum + energy, pair_valid=valid, Jij=jij, DMIij=dmi, pair_graph=c_graph)
@@ -706,11 +611,8 @@ def _mlx_dual_layer_terms(ctx: _MLXCtx, pos0, strain, use_response_terms: bool):
         q_sum = X.graph_seg.sum(q)
         q = q - mx.take((q_sum - X.total_charge) / mx.maximum(counts, 1.0), X.batch, axis=0)
         mu_atomic = X.graph_seg.sum(comps["atomic_dipoles"])
-        center = X.graph_seg.mean(pos)
-        rel = _mlx_minimal_image_rel(ctx, pos, cells, center)
+        rel = _mlx_electric_charge_coordinates(ctx, pos, cells)
         mu_charge = X.graph_seg.sum(rel * q[:, None])
-        if not spec.periodic_charge_displacement:
-            mu_charge = mu_charge * (~X.gpbc)[:, None]
         mu_permanent = mu_atomic + mu_charge
         alpha = comps["polarizability"]
         af = spec.alpha_factor

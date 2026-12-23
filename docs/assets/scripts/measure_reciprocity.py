@@ -196,9 +196,12 @@ def plot(data, filename):
               facecolor="white", edgecolor=coral, linewidth=1.7, zorder=5, label="Initial")
     a.scatter(sites, delta, color=teal, s=59, zorder=4, label="Alignment active")
     for i, val in zip(sites, delta):
-        a.text(i, val+.14*np.sign(val), f"{val:+.2f}".replace("-", "−"),
+        a.annotate(f"{val:+.2f}".replace("-", "−"),
+               xy=(i, val), xytext=(0, 6*np.sign(val)), textcoords="offset points",
                color=teal, ha="center", va="bottom" if val > 0 else "top", size=9.4)
-    a.set(xlim=(.42, 4.58), ylim=(-1.78, 2.43), yticks=[-1, 0, 1, 2],
+    changes = np.concatenate(([0.], delta, 1e5*np.array(initial["single_spin_flip_delta_q_e"])))
+    pad = .16 * max(1., float(np.ptp(changes)))
+    a.set(xlim=(.42, 4.58), ylim=(float(changes.min())-pad, float(changes.max())+pad),
           ylabel=r"Charge change ($10^{-5}\,e$)")
     a.set_xticks(sites, ["Site 1", "Site 2", "Site 3", "Site 4"])
     a.tick_params(axis="x", length=0, pad=7)

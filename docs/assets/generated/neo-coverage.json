@@ -1,0 +1,908 @@
+{
+  "dataset": "FonaTech/E3-miu-GNN",
+  "duplicate_configurations_removed": 154252,
+  "foundation_shards": 635,
+  "metadata_sha256": {
+    "RELEASE_MANIFEST.json": "f1e1ca4f9e4e52109a3d0531e88c6d688bce3a951fcb26630ab8bf1650dd1272",
+    "provenance/source_registry.json": "11a796b371437ff591f21ff932db26404bafac98670857697f7771d2825f7895",
+    "reports/neo_large_stress_build.json": "ec49af1268188d18f5590315e3a756fb0d813c9670684270cac399e76707276f",
+    "reports/neo_max_build.json": "68a6f8eabfdef0f59b807877d5d0820bc5d83ee703d42430cf5e497c9d71378e",
+    "reports/neo_max_stress_validation.json": "b86a603d593fe45e6beeda8cffc66d258958899f2b01228c3db914ec1574bbc5",
+    "reports/neo_mixed_stress_build.json": "188ae034a71e4b97fb85eb4c1b40485220f78ca14633067c866ff9f17845b944",
+    "reports/neo_plus_stress_validation.json": "f24f382726b0282e9a7cb00f9b86d8ba235e9b0adceffd1006f71c96a3338a95",
+    "reports/neo_se_stress_validation.json": "07dbb6676e1e69e24b1a6d6b18175c15217bcdc46f01885dcf76f46ef256ad58",
+    "reports/neo_small_stress_build.json": "b6f10112c64d676ad53f5fc51ff906b9843de60a6071cb1351cdb8686588cbfa",
+    "reports/neo_tier_stress_hierarchy_audit.json": "46e5e30b84e30ff897f846dc8998e58070aec9ea607f98efe717075f0844f670",
+    "reports/neo_tiny_stress_build.json": "3c02af3d8835461a6ed1494df2e1ffcf22608d5e65a31ae17ef3750ae8757a5d",
+    "viewer/label_coverage.parquet": "3b46e6e8b607ec4792133240fb8c863b6bf0438d64c77be4f77095fa05595c8d",
+    "viewer/source_coverage.parquet": "6b4a21ae5c273e07e976ee008ff4b20a04c16e975a37eec59ab7a1c4dad7e5ac",
+    "viewer/tier_summary.parquet": "a765c12d40752c17a59db9b90ddbe5531834d21242eadbf2a08bb33061426894"
+  },
+  "restricted_sources": [
+    "BEC/H2O",
+    "BEC/MAPbI3",
+    "BEC/dimer"
+  ],
+  "revision": "d1390bb8f484a4d1dee6ff1d6a762813c1e8548d",
+  "scope": "Published label inventory. Different modules can share structures.",
+  "socket_labels": {
+    "band_hamiltonian": [],
+    "d4_dispersion": [
+      "c6"
+    ],
+    "elastic_mechanics": [],
+    "electrostatics_qeq": [
+      "charges",
+      "atomic_dipoles",
+      "dipole",
+      "bec",
+      "piezoelectric"
+    ],
+    "epc_socket": [],
+    "exciton_bse": [],
+    "linear_optics_rpa": [],
+    "nonlinear_shg": [],
+    "pes_core": [
+      "energy",
+      "forces",
+      "stress"
+    ],
+    "spin_hamiltonian": [
+      "magnetic_moments",
+      "effective_field",
+      "J_effective",
+      "Di_effective",
+      "DMI_effective",
+      "magnetoelastic_stress"
+    ],
+    "static_em": [
+      "polarizability",
+      "atomic_polarizability"
+    ]
+  },
+  "tiers": {
+    "large": {
+      "atoms": 17760024,
+      "elements": 87,
+      "foundation_structures": 0,
+      "groups": 152519,
+      "labels": {
+        "DMI_effective": 0,
+        "Di": 0,
+        "Di_effective": 0,
+        "J_effective": 0,
+        "atomic_dipoles": 101993,
+        "atomic_polarizability": 43430,
+        "bec": 662,
+        "c6": 43430,
+        "charges": 101993,
+        "dipole": 106769,
+        "effective_field": 100,
+        "energy": 505736,
+        "energy_base": 0,
+        "energy_dispersion": 0,
+        "field": 107431,
+        "forces": 505736,
+        "forces_base": 0,
+        "forces_dispersion": 0,
+        "magnetic_moments": 73029,
+        "magnetoelastic_stress": 0,
+        "piezoelectric": 112,
+        "polarizability": 43430,
+        "reference_spins": 0,
+        "soc": 0,
+        "spin_mapping_rmse": 0,
+        "spin_variant": 0,
+        "spins": 73029,
+        "strain": 0,
+        "stress": 505848,
+        "stress_volume_normalized": 505848,
+        "total_charge": 107431
+      },
+      "periodic": 511274,
+      "public_bec": 112,
+      "public_source_structures": 612717,
+      "response_structures": 613267,
+      "response_tier": "large",
+      "restricted_bec": 550,
+      "restricted_structures": 550,
+      "socket_unions": {
+        "band_hamiltonian": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "d4_dispersion": {
+          "public_source": 43430,
+          "restricted_source": 0
+        },
+        "elastic_mechanics": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "electrostatics_qeq": {
+          "public_source": 106881,
+          "restricted_source": 550
+        },
+        "epc_socket": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "exciton_bse": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "linear_optics_rpa": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "nonlinear_shg": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "pes_core": {
+          "public_source": 505848,
+          "restricted_source": 0
+        },
+        "spin_hamiltonian": {
+          "public_source": 73029,
+          "restricted_source": 0
+        },
+        "static_em": {
+          "public_source": 43430,
+          "restricted_source": 0
+        }
+      },
+      "sources": {
+        "BEC/H2O": 100,
+        "BEC/MAPbI3": 300,
+        "BEC/dimer": 150,
+        "DES15K": 12714,
+        "DeepSPIN-NiO": 100,
+        "JARVIS-DFT-DFPT-v2025.09": 112,
+        "MPtrj-v2022.9-large": 505736,
+        "QM7-X": 43430,
+        "SCFNN/finite-field": 3186,
+        "SCFNN/zero-field": 1590,
+        "SPICE_dipeptides": 33849,
+        "TorsionNet500": 12000
+      },
+      "splits": {
+        "test": 60695,
+        "train": 492759,
+        "val": 59813
+      },
+      "stress_bec_piezoelectric": 112,
+      "stress_spins": 72929,
+      "structures": 613267,
+      "summary_bytes": 1309153305
+    },
+    "max": {
+      "atoms": 1899323661,
+      "elements": 89,
+      "foundation_structures": 100670282,
+      "groups": null,
+      "labels": {
+        "DMI_effective": 0,
+        "Di": 0,
+        "Di_effective": 0,
+        "J_effective": 0,
+        "atomic_dipoles": 101993,
+        "atomic_polarizability": 43430,
+        "bec": 662,
+        "c6": 43430,
+        "charges": 101993,
+        "dipole": 106769,
+        "effective_field": 100,
+        "energy": 101176018,
+        "energy_base": 0,
+        "energy_dispersion": 0,
+        "field": 107431,
+        "forces": 101176018,
+        "forces_base": 0,
+        "forces_dispersion": 0,
+        "magnetic_moments": 73029,
+        "magnetoelastic_stress": 0,
+        "piezoelectric": 112,
+        "polarizability": 43430,
+        "reference_spins": 0,
+        "soc": 0,
+        "spin_mapping_rmse": 0,
+        "spin_variant": 0,
+        "spins": 73029,
+        "strain": 0,
+        "stress": 101176130,
+        "stress_volume_normalized": 505848,
+        "total_charge": 107431
+      },
+      "periodic": 101181556,
+      "public_bec": 112,
+      "public_source_structures": 101282999,
+      "response_structures": 613267,
+      "response_tier": "large",
+      "restricted_bec": 550,
+      "restricted_structures": 550,
+      "socket_unions": {
+        "band_hamiltonian": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "d4_dispersion": {
+          "public_source": 43430,
+          "restricted_source": 0
+        },
+        "elastic_mechanics": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "electrostatics_qeq": {
+          "public_source": 106881,
+          "restricted_source": 550
+        },
+        "epc_socket": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "exciton_bse": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "linear_optics_rpa": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "nonlinear_shg": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "pes_core": {
+          "public_source": 101176130,
+          "restricted_source": 0
+        },
+        "spin_hamiltonian": {
+          "public_source": 73029,
+          "restricted_source": 0
+        },
+        "static_em": {
+          "public_source": 43430,
+          "restricted_source": 0
+        }
+      },
+      "sources": {
+        "BEC/H2O": 100,
+        "BEC/MAPbI3": 300,
+        "BEC/dimer": 150,
+        "DES15K": 12714,
+        "DeepSPIN-NiO": 100,
+        "JARVIS-DFT-DFPT-v2025.09": 112,
+        "MPtrj-v2022.9-large": 505736,
+        "OMat24/OMat24_train_aimd_from_PBE_1000_npt": 21269486,
+        "OMat24/OMat24_train_aimd_from_PBE_1000_nvt": 20256650,
+        "OMat24/OMat24_train_aimd_from_PBE_3000_npt": 6076290,
+        "OMat24/OMat24_train_aimd_from_PBE_3000_nvt": 7839838,
+        "OMat24/OMat24_train_rattled_1000": 11388475,
+        "OMat24/OMat24_train_rattled_1000_subsampled": 3879486,
+        "OMat24/OMat24_train_rattled_300": 6279780,
+        "OMat24/OMat24_train_rattled_300_subsampled": 3463603,
+        "OMat24/OMat24_train_rattled_500": 6808767,
+        "OMat24/OMat24_train_rattled_500_subsampled": 3974609,
+        "OMat24/OMat24_train_rattled_relax": 9433298,
+        "QM7-X": 43430,
+        "SCFNN/finite-field": 3186,
+        "SCFNN/zero-field": 1590,
+        "SPICE_dipeptides": 33849,
+        "TorsionNet500": 12000
+      },
+      "splits": {
+        "test": 10254608,
+        "train": 81124891,
+        "val": 9904050
+      },
+      "stress_bec_piezoelectric": 112,
+      "stress_spins": 72929,
+      "structures": 101283549,
+      "summary_bytes": 138039200496
+    },
+    "plus": {
+      "atoms": 488227614,
+      "elements": 89,
+      "foundation_structures": 25206004,
+      "groups": null,
+      "labels": {
+        "DMI_effective": 0,
+        "Di": 0,
+        "Di_effective": 0,
+        "J_effective": 0,
+        "atomic_dipoles": 101993,
+        "atomic_polarizability": 43430,
+        "bec": 662,
+        "c6": 43430,
+        "charges": 101993,
+        "dipole": 106769,
+        "effective_field": 100,
+        "energy": 25711740,
+        "energy_base": 0,
+        "energy_dispersion": 0,
+        "field": 107431,
+        "forces": 25711740,
+        "forces_base": 0,
+        "forces_dispersion": 0,
+        "magnetic_moments": 73029,
+        "magnetoelastic_stress": 0,
+        "piezoelectric": 112,
+        "polarizability": 43430,
+        "reference_spins": 0,
+        "soc": 0,
+        "spin_mapping_rmse": 0,
+        "spin_variant": 0,
+        "spins": 73029,
+        "strain": 0,
+        "stress": 25711852,
+        "stress_volume_normalized": 505848,
+        "total_charge": 107431
+      },
+      "periodic": 25717278,
+      "public_bec": 112,
+      "public_source_structures": 25818721,
+      "response_structures": 613267,
+      "response_tier": "large",
+      "restricted_bec": 550,
+      "restricted_structures": 550,
+      "socket_unions": {
+        "band_hamiltonian": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "d4_dispersion": {
+          "public_source": 43430,
+          "restricted_source": 0
+        },
+        "elastic_mechanics": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "electrostatics_qeq": {
+          "public_source": 106881,
+          "restricted_source": 550
+        },
+        "epc_socket": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "exciton_bse": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "linear_optics_rpa": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "nonlinear_shg": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "pes_core": {
+          "public_source": 25711852,
+          "restricted_source": 0
+        },
+        "spin_hamiltonian": {
+          "public_source": 73029,
+          "restricted_source": 0
+        },
+        "static_em": {
+          "public_source": 43430,
+          "restricted_source": 0
+        }
+      },
+      "sources": {
+        "BEC/H2O": 100,
+        "BEC/MAPbI3": 300,
+        "BEC/dimer": 150,
+        "DES15K": 12714,
+        "DeepSPIN-NiO": 100,
+        "JARVIS-DFT-DFPT-v2025.09": 112,
+        "MPtrj-v2022.9-large": 505736,
+        "OMat24/OMat24_train_aimd_from_PBE_1000_npt": 5328387,
+        "OMat24/OMat24_train_aimd_from_PBE_1000_nvt": 5087809,
+        "OMat24/OMat24_train_aimd_from_PBE_3000_npt": 1519661,
+        "OMat24/OMat24_train_aimd_from_PBE_3000_nvt": 1958750,
+        "OMat24/OMat24_train_rattled_1000": 2846846,
+        "OMat24/OMat24_train_rattled_1000_subsampled": 968654,
+        "OMat24/OMat24_train_rattled_300": 1568292,
+        "OMat24/OMat24_train_rattled_300_subsampled": 868347,
+        "OMat24/OMat24_train_rattled_500": 1703615,
+        "OMat24/OMat24_train_rattled_500_subsampled": 991728,
+        "OMat24/OMat24_train_rattled_relax": 2363915,
+        "QM7-X": 43430,
+        "SCFNN/finite-field": 3186,
+        "SCFNN/zero-field": 1590,
+        "SPICE_dipeptides": 33849,
+        "TorsionNet500": 12000
+      },
+      "splits": {
+        "test": 2611289,
+        "train": 20677716,
+        "val": 2530266
+      },
+      "stress_bec_piezoelectric": 112,
+      "stress_spins": 72929,
+      "structures": 25819271,
+      "summary_bytes": 41056860624
+    },
+    "se": {
+      "atoms": 12767209,
+      "elements": 89,
+      "foundation_structures": 559279,
+      "groups": null,
+      "labels": {
+        "DMI_effective": 0,
+        "Di": 0,
+        "Di_effective": 0,
+        "J_effective": 0,
+        "atomic_dipoles": 18130,
+        "atomic_polarizability": 4060,
+        "bec": 662,
+        "c6": 4060,
+        "charges": 18130,
+        "dipole": 22891,
+        "effective_field": 100,
+        "energy": 582040,
+        "energy_base": 0,
+        "energy_dispersion": 0,
+        "field": 23553,
+        "forces": 582040,
+        "forces_base": 0,
+        "forces_dispersion": 0,
+        "magnetic_moments": 12100,
+        "magnetoelastic_stress": 0,
+        "piezoelectric": 112,
+        "polarizability": 4060,
+        "reference_spins": 0,
+        "soc": 0,
+        "spin_mapping_rmse": 0,
+        "spin_variant": 0,
+        "spins": 12100,
+        "strain": 0,
+        "stress": 582152,
+        "stress_volume_normalized": 22873,
+        "total_charge": 23553
+      },
+      "periodic": 587563,
+      "public_bec": 112,
+      "public_source_structures": 605143,
+      "response_structures": 46414,
+      "response_tier": "standard",
+      "restricted_bec": 550,
+      "restricted_structures": 550,
+      "socket_unions": {
+        "band_hamiltonian": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "d4_dispersion": {
+          "public_source": 4060,
+          "restricted_source": 0
+        },
+        "elastic_mechanics": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "electrostatics_qeq": {
+          "public_source": 23003,
+          "restricted_source": 550
+        },
+        "epc_socket": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "exciton_bse": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "linear_optics_rpa": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "nonlinear_shg": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "pes_core": {
+          "public_source": 582152,
+          "restricted_source": 0
+        },
+        "spin_hamiltonian": {
+          "public_source": 12100,
+          "restricted_source": 0
+        },
+        "static_em": {
+          "public_source": 4060,
+          "restricted_source": 0
+        }
+      },
+      "sources": {
+        "BEC/H2O": 100,
+        "BEC/MAPbI3": 300,
+        "BEC/dimer": 150,
+        "DES15K": 4612,
+        "DeepSPIN-NiO": 100,
+        "JARVIS-DFT-DFPT-v2025.09": 112,
+        "MPtrj-static-recovered": 10761,
+        "MPtrj-v2022.9-magnetic": 12000,
+        "OMat24/OMat24_train_aimd_from_PBE_1000_npt": 118158,
+        "OMat24/OMat24_train_aimd_from_PBE_1000_nvt": 112530,
+        "OMat24/OMat24_train_aimd_from_PBE_3000_npt": 33757,
+        "OMat24/OMat24_train_aimd_from_PBE_3000_nvt": 43561,
+        "OMat24/OMat24_train_rattled_1000": 63269,
+        "OMat24/OMat24_train_rattled_1000_subsampled": 21553,
+        "OMat24/OMat24_train_rattled_300": 34885,
+        "OMat24/OMat24_train_rattled_300_subsampled": 19244,
+        "OMat24/OMat24_train_rattled_500": 37826,
+        "OMat24/OMat24_train_rattled_500_subsampled": 22082,
+        "OMat24/OMat24_train_rattled_relax": 52414,
+        "QM7-X": 4060,
+        "SCFNN/finite-field": 3177,
+        "SCFNN/zero-field": 1584,
+        "SPICE_dipeptides": 5458,
+        "TorsionNet500": 4000
+      },
+      "splits": {
+        "test": 61310,
+        "train": 485154,
+        "val": 59229
+      },
+      "stress_bec_piezoelectric": 112,
+      "stress_spins": 12000,
+      "structures": 605693,
+      "summary_bytes": 741200832
+    },
+    "small": {
+      "atoms": 1069318,
+      "elements": 85,
+      "foundation_structures": 0,
+      "groups": 13246,
+      "labels": {
+        "DMI_effective": 0,
+        "Di": 0,
+        "Di_effective": 0,
+        "J_effective": 0,
+        "atomic_dipoles": 4844,
+        "atomic_polarizability": 406,
+        "bec": 662,
+        "c6": 406,
+        "charges": 4844,
+        "dipole": 7810,
+        "effective_field": 100,
+        "energy": 8131,
+        "energy_base": 0,
+        "energy_dispersion": 0,
+        "field": 8472,
+        "forces": 8131,
+        "forces_base": 0,
+        "forces_dispersion": 0,
+        "magnetic_moments": 4320,
+        "magnetoelastic_stress": 0,
+        "piezoelectric": 112,
+        "polarizability": 406,
+        "reference_spins": 0,
+        "soc": 0,
+        "spin_mapping_rmse": 0,
+        "spin_variant": 0,
+        "spins": 4320,
+        "strain": 0,
+        "stress": 8243,
+        "stress_volume_normalized": 8243,
+        "total_charge": 8472
+      },
+      "periodic": 11859,
+      "public_bec": 112,
+      "public_source_structures": 16153,
+      "response_structures": 16703,
+      "response_tier": "small",
+      "restricted_bec": 550,
+      "restricted_structures": 550,
+      "socket_unions": {
+        "band_hamiltonian": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "d4_dispersion": {
+          "public_source": 406,
+          "restricted_source": 0
+        },
+        "elastic_mechanics": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "electrostatics_qeq": {
+          "public_source": 7922,
+          "restricted_source": 550
+        },
+        "epc_socket": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "exciton_bse": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "linear_optics_rpa": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "nonlinear_shg": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "pes_core": {
+          "public_source": 8243,
+          "restricted_source": 0
+        },
+        "spin_hamiltonian": {
+          "public_source": 4320,
+          "restricted_source": 0
+        },
+        "static_em": {
+          "public_source": 406,
+          "restricted_source": 0
+        }
+      },
+      "sources": {
+        "BEC/H2O": 100,
+        "BEC/MAPbI3": 300,
+        "BEC/dimer": 150,
+        "DES15K": 2094,
+        "DeepSPIN-NiO": 100,
+        "JARVIS-DFT-DFPT-v2025.09": 112,
+        "MPtrj-static-recovered": 3911,
+        "MPtrj-v2022.9-magnetic": 4220,
+        "QM7-X": 406,
+        "SCFNN/finite-field": 2021,
+        "SCFNN/zero-field": 945,
+        "SPICE_dipeptides": 1344,
+        "TorsionNet500": 1000
+      },
+      "splits": {
+        "test": 1686,
+        "train": 13319,
+        "val": 1698
+      },
+      "stress_bec_piezoelectric": 112,
+      "stress_spins": 4220,
+      "structures": 16703,
+      "summary_bytes": 53705906
+    },
+    "standard": {
+      "atoms": 2316736,
+      "elements": 85,
+      "foundation_structures": 0,
+      "groups": 28445,
+      "labels": {
+        "DMI_effective": 0,
+        "Di": 0,
+        "Di_effective": 0,
+        "J_effective": 0,
+        "atomic_dipoles": 18130,
+        "atomic_polarizability": 4060,
+        "bec": 662,
+        "c6": 4060,
+        "charges": 18130,
+        "dipole": 22891,
+        "effective_field": 100,
+        "energy": 22761,
+        "energy_base": 0,
+        "energy_dispersion": 0,
+        "field": 23553,
+        "forces": 22761,
+        "forces_base": 0,
+        "forces_dispersion": 0,
+        "magnetic_moments": 12100,
+        "magnetoelastic_stress": 0,
+        "piezoelectric": 112,
+        "polarizability": 4060,
+        "reference_spins": 0,
+        "soc": 0,
+        "spin_mapping_rmse": 0,
+        "spin_variant": 0,
+        "spins": 12100,
+        "strain": 0,
+        "stress": 22873,
+        "stress_volume_normalized": 22873,
+        "total_charge": 23553
+      },
+      "periodic": 28284,
+      "public_bec": 112,
+      "public_source_structures": 45864,
+      "response_structures": 46414,
+      "response_tier": "standard",
+      "restricted_bec": 550,
+      "restricted_structures": 550,
+      "socket_unions": {
+        "band_hamiltonian": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "d4_dispersion": {
+          "public_source": 4060,
+          "restricted_source": 0
+        },
+        "elastic_mechanics": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "electrostatics_qeq": {
+          "public_source": 23003,
+          "restricted_source": 550
+        },
+        "epc_socket": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "exciton_bse": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "linear_optics_rpa": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "nonlinear_shg": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "pes_core": {
+          "public_source": 22873,
+          "restricted_source": 0
+        },
+        "spin_hamiltonian": {
+          "public_source": 12100,
+          "restricted_source": 0
+        },
+        "static_em": {
+          "public_source": 4060,
+          "restricted_source": 0
+        }
+      },
+      "sources": {
+        "BEC/H2O": 100,
+        "BEC/MAPbI3": 300,
+        "BEC/dimer": 150,
+        "DES15K": 4612,
+        "DeepSPIN-NiO": 100,
+        "JARVIS-DFT-DFPT-v2025.09": 112,
+        "MPtrj-static-recovered": 10761,
+        "MPtrj-v2022.9-magnetic": 12000,
+        "QM7-X": 4060,
+        "SCFNN/finite-field": 3177,
+        "SCFNN/zero-field": 1584,
+        "SPICE_dipeptides": 5458,
+        "TorsionNet500": 4000
+      },
+      "splits": {
+        "test": 4681,
+        "train": 37192,
+        "val": 4541
+      },
+      "stress_bec_piezoelectric": 112,
+      "stress_spins": 12000,
+      "structures": 46414,
+      "summary_bytes": 129677756
+    },
+    "tiny": {
+      "atoms": 394755,
+      "elements": 85,
+      "foundation_structures": 0,
+      "groups": 5017,
+      "labels": {
+        "DMI_effective": 0,
+        "Di": 0,
+        "Di_effective": 0,
+        "J_effective": 0,
+        "atomic_dipoles": 2011,
+        "atomic_polarizability": 302,
+        "bec": 623,
+        "c6": 302,
+        "charges": 2011,
+        "dipole": 3145,
+        "effective_field": 100,
+        "energy": 1912,
+        "energy_base": 0,
+        "energy_dispersion": 0,
+        "field": 3768,
+        "forces": 1912,
+        "forces_base": 0,
+        "forces_dispersion": 0,
+        "magnetic_moments": 1074,
+        "magnetoelastic_stress": 0,
+        "piezoelectric": 112,
+        "polarizability": 302,
+        "reference_spins": 0,
+        "soc": 0,
+        "spin_mapping_rmse": 0,
+        "spin_variant": 0,
+        "spins": 1074,
+        "strain": 0,
+        "stress": 2024,
+        "stress_volume_normalized": 2024,
+        "total_charge": 3768
+      },
+      "periodic": 3769,
+      "public_bec": 112,
+      "public_source_structures": 5269,
+      "response_structures": 5780,
+      "response_tier": "tiny",
+      "restricted_bec": 511,
+      "restricted_structures": 511,
+      "socket_unions": {
+        "band_hamiltonian": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "d4_dispersion": {
+          "public_source": 302,
+          "restricted_source": 0
+        },
+        "elastic_mechanics": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "electrostatics_qeq": {
+          "public_source": 3257,
+          "restricted_source": 511
+        },
+        "epc_socket": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "exciton_bse": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "linear_optics_rpa": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "nonlinear_shg": {
+          "public_source": 0,
+          "restricted_source": 0
+        },
+        "pes_core": {
+          "public_source": 2024,
+          "restricted_source": 0
+        },
+        "spin_hamiltonian": {
+          "public_source": 1074,
+          "restricted_source": 0
+        },
+        "static_em": {
+          "public_source": 302,
+          "restricted_source": 0
+        }
+      },
+      "sources": {
+        "BEC/H2O": 100,
+        "BEC/MAPbI3": 261,
+        "BEC/dimer": 150,
+        "DES15K": 686,
+        "DeepSPIN-NiO": 100,
+        "JARVIS-DFT-DFPT-v2025.09": 112,
+        "MPtrj-static-recovered": 938,
+        "MPtrj-v2022.9-magnetic": 974,
+        "QM7-X": 302,
+        "SCFNN/finite-field": 674,
+        "SCFNN/zero-field": 460,
+        "SPICE_dipeptides": 549,
+        "TorsionNet500": 474
+      },
+      "splits": {
+        "test": 614,
+        "train": 4539,
+        "val": 627
+      },
+      "stress_bec_piezoelectric": 112,
+      "stress_spins": 974,
+      "structures": 5780,
+      "summary_bytes": 20982768
+    }
+  },
+  "unit": "Structures with at least one direct target per module, counted once per module."
+}

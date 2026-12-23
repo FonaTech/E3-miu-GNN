@@ -76,11 +76,11 @@ class ElectrostaticsQEqSocket(PhysicsSocket):
             controls=(_closure_control("periodic_response"),
                       ControlSpec("qeq_smearing", "Coulomb smearing (A)", "float",
                                   0.35, minimum=0.05, maximum=4.0),
-                      ControlSpec("enable_pme", "Periodic PME", "bool", False,
-                                  help="3D PME for periodic cells; a 2D sheet needs a "
+                      ControlSpec("enable_pme", "Periodic Ewald summation", "bool", False,
+                                  help="The periodic Ewald sum for a slab requires a "
                                        "nonzero vacuum row (see the padding option)."),
                       ControlSpec("qeq_ew3dc", "2D slab correction (EW3DC)", "bool", True),
-                      ControlSpec("qeq_pme_smearing", "PME smearing (A)", "float", 1.0,
+                      ControlSpec("qeq_pme_smearing", "Ewald smearing (A)", "float", 1.0,
                                   minimum=0.05, maximum=10.0),
                       ControlSpec("auto_pad_2d_vacuum", ZERO_VACUUM_PAD_LABEL, "bool", False,
                                   help="Opt-in preprocessing for sheets with |det(cell)| <= "
@@ -291,7 +291,7 @@ class StaticEMSocket(PhysicsSocket):
         else:
             alpha = self.standalone_alpha(state)
         charges = context.cache.get("qeq_charges")
-        dipole = state.graph_sum(batch.positions * charges[:, None]) if charges is not None \
-            else state.s.new_zeros((state.num_graphs, 3))
+        rel = None if charges is None else _electric_charge_coordinates(batch, state.num_graphs, False, qeq=True)
+        dipole = state.s.new_zeros((state.num_graphs, 3)) if rel is None else state.graph_sum(rel * charges[:, None])
         output.update({"alpha_static": alpha, "dipole": dipole})
         return output

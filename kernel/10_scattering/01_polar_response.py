@@ -240,6 +240,25 @@ def _epc_neutral_born(born, xp):
     return born - _bsum(born, 0, xp)[None] / born.shape[0]
 
 
+def _epc_physical_born(row, derivative, xp):
+    """Project Born charges in e onto the acoustic sum rule.
+
+    The model differentiates with respect to the input coordinate f,
+    where the physical field is field_scale * f. External tensors already
+    use the physical field convention.
+    """
+    if row.born_input is not None:
+        z = _barray(row.born_input, derivative, xp)
+    else:
+        scale = float(getattr(row, "field_scale", 1.))
+        if not math.isfinite(scale) or scale <= 0.:
+            if row.dimension and not row.short_only:
+                raise ValueError("Polar EPC requires a positive field_scale or epc_born_input in e")
+            return xp.zeros_like(derivative)
+        z = derivative / scale
+    return _epc_neutral_born(z, xp)
+
+
 def _epc_reciprocal(cell, axes):
     """Fractional reciprocal coordinates -> inverse angstrom, without vacuum images."""
     active = np.asarray(cell, float)[axes]
@@ -257,10 +276,9 @@ def _epc_wave_grid(cell, axes, ewald):
     extent = np.ceil(np.linalg.norm(cell, axis=1)*math.sqrt(limit2)/(2.*np.pi)+.5).astype(int)*axes
     integers = np.array(list(itertools.product(*(range(-m, m+1) for m in extent))))
     translations = integers @ reciprocal
-    norms = np.linalg.norm(translations, axis=1)
-    # Radius of a ball wholly inside the first Brillouin zone. If no
-    # image reaches the Ewald support, only the macroscopic term remains.
-    radius = .5*float(norms[norms > 0.].min(initial=math.sqrt(limit2)))
+    # The comoving length belongs to the real-space range separation.
+    # A supercell folds the same physical carriers into a smaller zone.
+    radius = math.sqrt(ewald)
     return translations, reciprocal, limit2, radius
 
 
@@ -325,7 +343,8 @@ def _epc_coulomb(qcart, dimension, measure, alpha, metal, xp, *, ewald=.12, radi
     if dimension not in (1, 2, 3) or measure <= 0 or radius <= 0 or ewald <= 0:
         raise ValueError("Invalid periodic measure, wire radius or Ewald parameter")
     qa = _bsum((q@alpha)*q, -1, xp)
-    # Keep the physical (1-p) metal limit even if extra TF screening is off.
+    # Compressibility enters once, additively in the inverse interaction.
+    # Finite-q fields survive in a conductor with finite screening length.
     if not gate:
         carriers = 0.
     elif carriers is None:
@@ -339,32 +358,84 @@ def _epc_coulomb(qcart, dimension, measure, alpha, metal, xp, *, ewald=.12, radi
         kernel = 2.*k0 / (1. + 2.*k0*(qa + carriers))
     attenuation = s/(4.*ewald) if range_tensor is None else np.sum(qcart*(qcart@range_tensor), axis=1)
     prefactor = COULOMB_EV_ANGSTROM * np.exp(-attenuation) * valid / float(measure)
-    return kernel * (1.-metal) * _barray(prefactor, alpha, xp)
+    return kernel * _barray(prefactor, alpha, xp)
+
+
+def _epc_carrier_fit(source, phase, active, scaled, gamma, xp):
+    """Weighted least squares for overlapping Bloch carriers.
+
+    X_K = sqrt(w_K/N) exp(i K.tau). The fit solves one Hermitian positive
+    system for the whole reciprocal stencil. At Gamma, the uniform carrier
+    has unit weight, so A e_0 = X† X_0 and the projected source kills X_0.
+    """
+    weights = _c2_cutoff_unit(scaled)
+    carriers = phase[_bindex(active, phase, xp)]
+    if gamma:
+        carriers = _bcat((carriers, _bpair(xp.ones_like(phase[:1, :, 0]), xp)), 0, xp)
+        weights = np.append(weights, 1.)
+    rows, sites = source.shape[:2]
+    carriers = carriers*_barray(np.sqrt(weights/sites), phase, xp)[:, None, None]
+    x = _bblock(xp.swapaxes(carriers, 0, 1), xp)
+    gram = _bt(x, xp) @ x + _barray(np.diag(np.tile(1.-weights, 2)), x, xp)
+    dual = (torch.cholesky_solve(_bt(x, xp), torch.linalg.cholesky(gram)) if xp is torch
+            else _mlx_spd_columns(gram, _bt(x, xp)))
+    a = xp.swapaxes(source, 1, 2).reshape(rows*3, sites, 2)
+    overlap = _bcomplex(_bblock(a, xp) @ x, xp)
+    # A carrier K acts on shorter wavelengths, never on its own row.
+    # Use a smooth order on [0, radius). Beyond the window, every
+    # source receives the full projection. This protects the leading
+    # long-wave dipole and the same-wave quadrupole in a large cell.
+    order = np.ones((rows, len(weights)))
+    odds = scaled/(1.-scaled)
+    ratio = odds[None, :]/odds[:, None]
+    order[active, :len(active)] = _c2_cutoff_unit(np.minimum(1., ratio))
+    driving = overlap.reshape(rows, 3, len(weights), 2)*_barray(order, source, xp)[:, None, :, None]
+    shift = _bcomplex(_bblock(driving.reshape(rows*3, len(weights), 2), xp) @ dual, xp)
+    shift = shift.reshape(rows, 3, sites, 2)
+    return source - xp.swapaxes(shift, 1, 2)
 
 
 def _epc_comoving_sources(source, waves, phase, radius, gamma, xp):
-    """Remove the microscopic field of rigid motion in the local orbital frame.
+    """Suppress rigid motion in microscopic sources in every folded sector.
 
-    The G=0 source is already neutral. For G != 0 the basis phases do not
-    cancel under a common displacement. Subtract its component along the
-    Bloch translation exp(i q.tau) before BOTH contractions. This keeps the
-    dipolar dynamical matrix a Gram matrix, including at small nonzero q.
-    The C2 window dies before the nearest reciprocal origin can change.
+    A repeated cell folds several wave vectors into one zone. Their
+    carriers are orthogonal by the finite lattice sum, so the Gram matrix
+    splits into sectors and the projection in each one stays unchanged.
     """
-    if not radius or (not gamma and len(waves) == 1):
+    if not radius:
         return source
-    if gamma:
-        return source - _bsum(source, 1, xp)[:, None] / source.shape[1]
     norm = np.linalg.norm(waves, axis=1)
-    center = int(norm.argmin())
-    if norm[center] >= radius:
+    active = np.flatnonzero((norm > 0.) & (norm < radius))
+    count = len(active) + int(gamma)
+    if not count:
         return source
-    carrier = phase[center][None, :, None, :]
-    dual = carrier*_barray(np.array([1., -1.]), source, xp)
-    common = _bsum(_bmul(source, carrier, xp), 1, xp)[:, None]/source.shape[1]
-    window = _c2_cutoff_unit(float(norm[center])/radius)
-    weights = window*(np.arange(len(waves)) != center)
-    return source - _barray(weights, source, xp)[:, None, None, None]*_bmul(common, dual, xp)
+    if count == 1:
+        if gamma:
+            return source - _bsum(source, 1, xp)[:, None] / source.shape[1]
+        if len(waves) == 1:
+            return source
+        center = int(active[0])
+        carrier = phase[center][None, :, None, :]
+        dual = carrier*_barray(np.array([1., -1.]), source, xp)
+        common = _bsum(_bmul(source, carrier, xp), 1, xp)[:, None]/source.shape[1]
+        weights = _c2_cutoff_unit(float(norm[center])/radius)*(np.arange(len(waves)) != center)
+        return source - _barray(weights, source, xp)[:, None, None, None]*_bmul(common, dual, xp)
+
+    # Distinct carriers can be nearly parallel when a large cell contains
+    # a compact cluster. Accumulate and factor the Gram matrix in double
+    # precision. MPS lacks cholesky_solve. Both transfers preserve the tape.
+    scaled = norm[active]/radius
+    if xp is torch:
+        device = "cpu" if source.device.type == "mps" else source.device
+        work = source.to(device).double()
+        phases = phase.to(device).double()
+        result = _epc_carrier_fit(work, phases, active, scaled, gamma, xp)
+        return result.to(source.dtype).to(source.device)
+    with MLXEngine._Scope(mx.cpu):
+        value = _epc_carrier_fit(source.astype(mx.float64), phase.astype(mx.float64),
+                                 active, scaled, gamma, xp)
+        return value.astype(source.dtype)
+
 
 
 def _validate_epc_quadrupole(value, n):
@@ -374,6 +445,48 @@ def _validate_epc_quadrupole(value, n):
             not np.allclose(a, a.swapaxes(-1, -2), rtol=1.e-6, atol=1.e-9)):
         raise ValueError("Expected real finite Q[atom, displacement, i, j] in e Å, symmetric in i,j")
     return .5*(a+a.swapaxes(-1, -2))
+
+
+def _epc_sheet_axis(cell, axes, cfg):
+    """Oriented sheet normal. Reversing it reverses both odd form factors."""
+    if np.count_nonzero(axes) != 2 or not getattr(cfg, "epc_sheet_dipoles", True):
+        return None
+    vector = np.cross(*np.asarray(cell, float)[axes])
+    length = np.linalg.norm(vector)
+    if length <= 1.e-10:
+        raise ValueError("Two independent lattice vectors are required for a sheet")
+    return vector / length
+
+
+def _epc_odd_sheet(waves, q, positions, born, phase, quad, row, xp):
+    """Leading transverse sheet term in the mixed electrical boundary convention.
+
+    A vertical dipolar source is i |Q| Z_perp in the charge convention
+    used by _epc_long_range. Its test potential is |Q| z at the orbital
+    site. The negative odd kernel gives the downward linear nonanalytic
+    contribution to the dynamical matrix. Keeping the first power of |Q|
+    in the vertex and the force constants sets epsilon_perp(0) = 1.
+    """
+    axis = _barray(row.sheet_normal, born, xp)
+    norm = np.linalg.norm(waves, axis=1)
+    lengths = _barray(norm, born, xp)
+    z = positions @ axis
+    z = z - _bsum(z, 0, xp) / positions.shape[0]
+    height = (lengths[:, None] * z[None, :])[..., None]
+    normal = xp.einsum("a,nab->nb", axis, born)
+    # i exp(-i theta) = sin(theta) + i cos(theta).
+    real = phase[..., 1, None] * normal
+    imag = phase[..., 0, None] * normal
+    if quad is not None:
+        mixed = xp.einsum("a,gb,njab->gnj", axis, q, quad)
+        real = real + phase[..., 0, None] * mixed
+        imag = imag - phase[..., 1, None] * mixed
+    source = _bstack((real, imag), -1, xp) * lengths[:, None, None, None]
+    metric = getattr(row, "range_tensor", None)
+    power = norm**2/(4.*row.ewald) if metric is None else np.sum(waves*(waves@metric), -1)
+    coefficient = np.divide(np.exp(-power), norm, out=np.zeros_like(norm), where=norm > 0.)
+    potential = _barray(coefficient, born, xp) * (-2.*math.pi*COULOMB_EV_ANGSTROM/float(row.measure))
+    return height, source, potential
 
 
 def _epc_polar_fields(waves, positions, born, alpha, metal, row, xp, *, quadrupole=None, gamma=False, q_tf=1.,
@@ -415,6 +528,8 @@ def _epc_polar_fields(waves, positions, born, alpha, metal, row, xp, *, quadrupo
     if quadrupole is None:
         quadrupole = getattr(row, "quadrupole", None)
     real, imag = charge*cos[..., None], -charge*sin[..., None]
+    transverse = row.dimension == 2 and getattr(row, "sheet_normal", None) is not None
+    quad = None
     if quadrupole is not None:
         # Electron potential +i (q.Z - i q.Q.q/2) exp(-i q.tau).
         # Use the SAME complex source for the non-analytic force constants,
@@ -422,28 +537,42 @@ def _epc_polar_fields(waves, positions, born, alpha, metal, row, xp, *, quadrupo
         quad = _barray(quadrupole, born, xp)
         second = .5*((q[:, :, None]*q[:, None, :]).reshape(-1, 9) @ quad.reshape(n*3, 9).T)
         second = second.reshape(-1, n, 3)
+        if transverse:
+            axis = _barray(row.sheet_normal, born, xp)
+            zz = xp.einsum("a,b,njab->nj", axis, axis, quad)
+            second = second - .5 * _bsum(q*q, -1, xp)[:, None, None] * zz
         real = real - second*sin[..., None]
         imag = imag - second*cos[..., None]
     source = _bstack((real, imag), -1, xp)
-    moving = _epc_comoving_sources(source, waves, phase, getattr(row, "asr_radius", None), gamma, xp)
-    fields = phase, moving.reshape(len(waves), 3*n, 2), v
+    phases, sources, potentials = [phase], [source], [v]
+    if transverse:
+        height, odd, potential = _epc_odd_sheet(waves, q, positions, born, phase, quad, row, xp)
+        phases.append(phase * height)
+        sources.append(odd)
+        potentials.append(potential)
+    # Project each charge source using the *unit* Bloch carrier. The
+    # odd test function includes a height and is not a unit phase.
+    moving = [_epc_comoving_sources(x, waves, phase, getattr(row, "asr_radius", None), gamma, xp)
+              for x in sources]
+    joined = lambda a: a[0] if len(a) == 1 else _bcat(a, 0, xp)
+    potential = joined(potentials)
+    fields = joined(phases), joined(moving).reshape(-1, 3*n, 2), potential
     if not split_vertex:
         return fields
     origin = getattr(row, "phase_origin", None)
     if origin is None:
         return fields, fields
-    # A fixed-cell Wannier convention approximates the density form
-    # factor by a common phase. Its short-range complement was defined
-    # with the unprojected microscopic G terms. This choice must NEVER
-    # change a phonon eigenfrequency. The reference site follows every
-    # rigid translation, cancelling the translation of the ionic phases.
-    common = xp.broadcast_to(phase[:, origin:origin+1], phase.shape)
-    vertex = common, (moving if gamma else source).reshape(len(waves), 3*n, 2), v
+    # A prescribed site origin changes only the electronic test function.
+    # Only the in-plane Bloch factor is common. The mirror-odd potential
+    # still samples the signed height of each orbital above the midplane.
+    carrier = xp.broadcast_to(phase[:, origin:origin+1], phase.shape)
+    common = joined([carrier, carrier * height]) if transverse else carrier
+    vertex = common, fields[1], potential
     return fields, vertex
 
 
 def _epc_nonanalytic(fields, masses, xp):
-    """Hermitian PSD Born dipole contribution, with mass-weighted acoustic null space."""
+    """Hermitian dipolar term with a mass-weighted acoustic null space at Gamma."""
     _, source, potential = fields
     x = source/_barray(np.repeat(np.sqrt(masses), 3), source, xp)[None, :, None]
     return _bcomplex(_bt(_bblock(x, xp), xp) @ _bblock(x*potential[..., None, None], xp), xp)

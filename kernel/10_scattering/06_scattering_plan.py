@@ -93,6 +93,8 @@ def _epc_plan(model, batch, geometry, plan, reverse, training, backend):
                 # Only descriptors of a measured band window reach the forward.
                 material.vertex_window = windows
         material.short_only = g in getattr(batch, "_epc_short_rows", ())
+        material.field_scale = float(cfg.field_scale)
+        material.sheet_normal = _epc_sheet_axis(cell, axes, cfg)
         material.k_weights = _mesh_weights(_epc_arrays(batch, "k_weights", g, 1), len(r.k), "k_weights")
         material.q_weights = _mesh_weights(_epc_arrays(batch, "q_weights", g, 1), len(q), "q_weights")
         temp = _epc_arrays(batch, "temperature_k", g, 0)
@@ -143,6 +145,9 @@ def _epc_plan(model, batch, geometry, plan, reverse, training, backend):
             if born.shape != (n, 3, 3):
                 raise ValueError("epc_born_input must be [atom, polarization, displacement] in e")
             material.born_input = born
+        elif dimension and not material.short_only:
+            if not math.isfinite(material.field_scale) or material.field_scale <= 0.:
+                raise ValueError("Polar EPC requires a positive field_scale or epc_born_input in e")
         q_tf = _epc_arrays(batch, "q_tf_inv_angstrom", g, 0)
         if q_tf is not None:
             material.q_tf = float(q_tf.item())

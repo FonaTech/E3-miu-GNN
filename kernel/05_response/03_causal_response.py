@@ -12,10 +12,12 @@ def _retarded_threshold(w, eta, lo, hi, xp):
     half = w*eta
     def root(t):
         u = real-t[:,None]
-        r = xp.sqrt(.5*(xp.sqrt(u*u+4.*half*half)+xp.abs(u)))
-        s = xp.abs(half)/r
-        ax = xp.where(u>=0.,r,s)
-        return xp.where(w<0.,-ax,ax),xp.where(u>=0.,s,r)
+        # Select the same analytic side for the magnitude and the
+        # quadratures at u = 0. The signed product keeps d Re/dw at DC.
+        above = u >= 0.
+        r = xp.sqrt(.5*(xp.sqrt(u*u+4.*half*half)+xp.where(above, u, -u)))
+        s = half/r
+        return xp.where(above, xp.where(w < 0., -r, r), s), xp.where(above, xp.where(w < 0., -s, s), r)
     a,b = root(lo)
     c,d = root(hi)
     x,y = a+c,b+d
@@ -254,6 +256,61 @@ def _bse_observed_kernel(centers, widths, dc, grid, edge, metal, full, eta, xp):
     return tuple(xp.where(valid[:, None, None], a, b) for a, b in zip(q, full))
 
 
+def _exciton_channel(centers, widths, dc, grid, edge, binding, metal, residues, capacity, xp,
+                     *, observation=None, sensor=None):
+    """One damped bound line and a continuum anchored at the unbound pair.
+
+    The first resonance has poles at +/- E_X - i gamma. Its constant
+    damping represents a lifetime. The remaining transitions acquire
+    continuum damping at E_X + E_b. Both parts share a single high
+    frequency moment and the same positive-frequency observation map.
+    """
+    terms, views = [], []
+    moment = None
+    for sl in (slice(0, 1), slice(1, None)):
+        line = sl.start == 0
+        if not line and centers.shape[1] == 1:
+            continue
+        if line:
+            c = edge[:, None]
+            threshold = xp.zeros_like(edge)
+            fraction = xp.ones_like(metal)
+        else:
+            c = centers[:, sl] + binding[:, None]
+            threshold = edge + binding
+            fraction = metal
+        w, d = widths[:, sl], dc[:, sl]
+        if line:
+            # Factor E^2 - omega^2 before adding damping. Near the line
+            # center this also avoids the continuum normalization at zero
+            # wave number in the pure Lorentz limit.
+            frequency = grid.reshape(1, -1, 1)
+            energy = c[:, None]
+            real = (energy - frequency)*(energy + frequency) + (w*w)[:, None]
+            imag = 2.*w[:, None]*frequency
+            strength = d*(c*c + w*w)
+            factor = strength[:, None] / (real*real + imag*imag)
+            pair = (real*factor, imag*factor)
+        else:
+            pair = _causal_interband_kernel(c, w, d, grid, threshold, fraction, xp)
+        terms.append(pair)
+        if capacity is not None:
+            local = (strength[:, :, None]*residues[:, 0] if line else
+                     _electronic_moment(c, w, d, threshold, fraction, residues[:, sl], xp))
+            moment = local if moment is None else moment + local
+        if observation is not None:
+            views.append(_bse_observed_kernel(c, w, d, sensor, threshold, fraction, pair, observation, xp))
+    if capacity is not None:
+        residues = residues*_oscillator_factor(moment, capacity, xp)[:, None, None, None]
+
+    def join(parts):
+        if len(parts) == 1:
+            return parts[0]
+        return tuple(_bcat([p[k] for p in parts], 2, xp) for k in range(2))
+
+    return join(terms), (join(views) if views else None), residues
+
+
 def _bse_witness(grid, values, observed):
     """One positive diagonal contraction per TRAIN example.
 
@@ -426,7 +483,7 @@ def _shg_frequency_products(centers, widths, dc, grid, edge, metal, xp, *, colle
 
     The outgoing transition p does not in general coincide with both
     virtual intermediate states. Quadrature over the incoming manifold
-    replaces the spurious repeated resonance. Positive weights proportional
+    defines the common pump coordinate. Positive weights proportional
     to the pole energy approximate dE on a logarithmic mesh. J(0)=1, so
     the static residue remains dc_p^3. Both new products decay as w^-6.
     The stored convention keeps old SHG fits on their original kernels.
@@ -549,8 +606,8 @@ def _linear_observation_views(eta, physical, grids, poles, edge, metal, residues
         out["rpa_interband_observable_spectrum"]=select(interband,"rpa_interband_spectrum")
         total=interband
         if drude is not None:
-            gamma,weight,resolution,parallel=drude
-            dr,di=_retarded_drude(grid,gamma,weight,resolution+sensor[:,None])
+            gamma,weight,parallel=drude
+            dr,di=_retarded_drude(grid,gamma,weight,sensor[:,None])
             increment=xp.stack((dr,di),axis=-1)[:,:,None,None,:]*parallel[:,None,:,:,None]
             total=project(inter[:,1:]+increment)
         out["rpa_observable_spectrum"]=select(total,"rpa_spectrum")
@@ -608,13 +665,24 @@ def _shg_gap_scale(edge, raw_power, xp):
     return (edge * edge + .25) ** (-.5 * power)
 
 
-def _retarded_drude(grid, gamma, weight, resolution):
-    """Evaluate -D/[z(z+iγ)] at z=ω+iδ, regularizing both quadratures together."""
+def _retarded_drude(grid, gamma, weight, resolution=0.):
+    """Intrinsic Drude pole or its continuation to z = omega + i eta.
+
+    For eta=0 and omega=0 return the regular term after subtracting
+    i D/(gamma z). The coefficient D/gamma is the finite transport limit
+    of omega Im(alpha). A specified measurement width enters only once.
+    """
     w = grid.reshape(1, -1)
+    xp = torch if isinstance(w, torch.Tensor) else mx
     width = gamma[:, None] + resolution
-    denom = (w ** 2 + resolution ** 2) * (w ** 2 + width ** 2)
-    factor = weight[:, None] / denom
-    return factor * (resolution * width - w ** 2), factor * w * (resolution + width)
+    square = w*w + resolution*resolution
+    zero = square == 0.
+    pole = xp.where(zero, xp.ones_like(square), square)
+    regular = weight[:, None] / (w*w + width*width)
+    real = xp.where(zero, -regular, regular * ((resolution*width - w*w)/pole))
+    imag = regular * (w/pole) * (resolution + width)
+    return real, imag
+
 
 
 _OPTICAL_EXTENSION_NAMES = ("bse_bank", "bse_gain", "shg_bank", "nlo_gap_power_raw",

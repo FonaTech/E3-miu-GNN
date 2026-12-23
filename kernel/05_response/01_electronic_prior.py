@@ -283,8 +283,8 @@ class UnifiedElectronicPrior(torch.nn.Module):
         torch.nn.init.constant_(self.exciton.bias, 1.5)
         self.temperature = 1.0
         self.threshold = 0.5
-        # Reporting thresholds may be fitted on validation. Carrier physics must
-        # depend only on the material, model parameters and external inputs.
+        # Only the reporting threshold is fitted to training scores. The carrier
+        # gate is a separate parameter of the physical response.
         self.carrier_threshold = 0.5
 
     def set_calibration(self, metadata: Optional[Dict[str, Any]] = None) -> None:

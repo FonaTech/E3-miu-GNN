@@ -44,7 +44,11 @@ def _absolute_dipole_weights(batch, weights, model_config):
     """Suppress labels without an absolute molecular dipole convention."""
     pbc = getattr(batch, "pbc", None)
     if model_config.periodic_charge_flow and not model_config.periodic_charge_displacement and pbc is not None:
-        return weights * (~pbc.reshape(-1, 3).any(dim=-1)).to(weights.device)
+        valid = ~pbc.reshape(-1, 3).any(dim=-1)
+        branch = _polarization_inputs(batch, len(valid))
+        if branch is not None:
+            valid = valid | branch[1].to(valid.device)
+        return weights * valid.to(weights.device)
     return weights
 
 
@@ -822,6 +826,14 @@ def _additional_physics_loss(
         )
         if float(weight.sum().detach().cpu()) <= 0.0:
             continue
+        if target_name == "c6" and "dispersion_activity" in out:
+            selected = out["dispersion_activity"].reshape(-1)[batch.batch] > 0.
+            if coefficient > 0.0 and bool(((weight > 0.) & ~selected).any()):
+                raise ValueError("C6 supervision requires active D4 on every labeled structure. "
+                                 "For periodic sites select d4_periodic_mode='bj2'.")
+            weight = weight * selected.to(weight)
+            if not bool((weight > 0.).any()):
+                continue
         if coefficient > 0.0:
             if target_name == "bec":
                 # As for the other per-atom observations, both engines share

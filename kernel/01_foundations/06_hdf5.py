@@ -88,6 +88,7 @@ def iter_hdf5_configurations(
                 continue
             start, end = int(atom_ptr[index]), int(atom_ptr[index + 1])
             props: Dict[str, Any] = {}
+            _read_polarization_origins(structures, index, start, end, props)
             if wavefunction_dim > 0:
                 props["wavefunction_dim"] = int(wavefunction_dim)
             weights: Dict[str, float] = {}
@@ -112,6 +113,7 @@ def iter_hdf5_configurations(
             for name in HDF5_METADATA_FIELDS:
                 if name in metadata_group:
                     props[name] = str(metadata_group[name].asstr()[index])
+            _normalize_spin_derivative(props)
             yield Configuration(
                 atomic_numbers=np.asarray(structures["atomic_numbers"][start:end], dtype=int),
                 positions=np.asarray(structures["positions"][start:end], dtype=float),

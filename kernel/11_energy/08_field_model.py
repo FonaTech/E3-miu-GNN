@@ -104,7 +104,20 @@ class DualLayerFieldModel(torch.nn.Module):
         for module in self._response_modules():
             module.train().requires_grad_(True)
 
+    def _saved_inference_mode(self, extra):
+        """Carry the resolved surface across a plain checkpoint copy or rename."""
+        fields = ("training_mode", "recommended_inference_mode", "loss_weights")
+        if not getattr(self, "checkpoint_path", None) or any(name in (extra or {}) for name in fields):
+            return extra
+        values = dict(extra or {})
+        values["recommended_inference_mode"] = checkpoint_model_mode(self)[0]
+        stage = getattr(self, "checkpoint_metadata", {}).get("training_mode")
+        if stage in ("base", "response", "joint"):
+            values["training_mode"] = stage
+        return values
+
     def save(self, path, extra=None):
+        extra = self._saved_inference_mode(extra)
         ckpt = {
             "format": "e3mu_dual_layer_v2",
             "schema_version": 2,
@@ -219,7 +232,7 @@ class DualLayerFieldModel(torch.nn.Module):
             model.checkpoint_schema_version = schema_version
             model.checkpoint_metadata = metadata
             if isinstance(obj, torch.nn.Module) and isinstance(model, DualLayerFieldModel):
-                model._restore_electrostatic_convention(vars(model.cfg).get("physics_revision", 1))
+                _restore_whole_interactions(model)
             if isinstance(obj, torch.nn.Module) and hasattr(model, "socket_modules"):
                 # Entire-module pickles bypass state-dictionary migration.
                 for part in ("qeq","polarization_solver"):
@@ -227,7 +240,7 @@ class DualLayerFieldModel(torch.nn.Module):
                     if component is not None and not hasattr(component,"open_green"):
                         component.open_green = False
                 old_dispersion = getattr(model,"d4",None)
-                if old_dispersion is not None and not hasattr(old_dispersion,"periodic"):
+                if old_dispersion is not None and "periodic" not in vars(old_dispersion):
                     old_dispersion.periodic,old_dispersion.mode = False,"legacy"
                 sockets = model.socket_modules
                 # Whole-module snapshots predate the two parameter-owning sockets.
@@ -314,6 +327,12 @@ class DualLayerFieldModel(torch.nn.Module):
                 model.set_active_sockets([
                     str(name) for name in sockets if str(name) in known
                 ])
+            enabled = metadata.get("ground_auxiliary_outputs")
+            if enabled is not None and hasattr(model, "ground_auxiliary_outputs"):
+                if not isinstance(enabled, (tuple, list)) or any(name not in _SHEET_AUX_SOCKETS for name in enabled):
+                    raise ValueError("Invalid ground_auxiliary_outputs in checkpoint")
+                model._ground_auxiliary_outputs = frozenset(enabled)
+                model._ground_auxiliary_heads = bool(enabled)
             return model
 
         def construction_dtype(state):
@@ -340,6 +359,8 @@ class DualLayerFieldModel(torch.nn.Module):
             cfg_values.setdefault("cutoff_c2", False)
             cfg_values.setdefault("dmi_exchange_odd", False)
             cfg_values.setdefault("scp_tensor", False)
+            cfg_values.setdefault("deq_permanent_interactions", False)
+            cfg_values.setdefault("epc_sheet_dipoles", False)
             cfg = ModelConfig(**cfg_values)
             z_table = AtomicNumberTable(obj["z_table_zs"])
             with _temporary_default_dtype(construction_dtype(obj["state_dict"])):
@@ -381,6 +402,8 @@ class DualLayerFieldModel(torch.nn.Module):
             _mc.setdefault("cutoff_c2", False)
             _mc.setdefault("dmi_exchange_odd", False)
             _mc.setdefault("scp_tensor", False)
+            _mc.setdefault("deq_permanent_interactions", False)
+            _mc.setdefault("epc_sheet_dipoles", False)
             cfg = ModelConfig(**_mc)
             z_table = AtomicNumberTable(obj["z_table_zs"])
             with _temporary_default_dtype(construction_dtype(obj["ground_state_dict"])):
@@ -431,6 +454,8 @@ class DualLayerFieldModel(torch.nn.Module):
             cfg_values.setdefault("cutoff_c2", False)
             cfg_values.setdefault("dmi_exchange_odd", False)
             cfg_values.setdefault("scp_tensor", False)
+            cfg_values.setdefault("deq_permanent_interactions", False)
+            cfg_values.setdefault("epc_sheet_dipoles", False)
             zs = obj.get("zs")
             if not isinstance(zs, (list, tuple)) or not zs:
                 raise ValueError("e3mu-mixed-2d-v1 checkpoint missing zs; cannot reconstruct model.")
@@ -526,6 +551,8 @@ class DualLayerFieldModel(torch.nn.Module):
             cfg_values.setdefault("cutoff_c2", False)
             cfg_values.setdefault("dmi_exchange_odd", False)
             cfg_values.setdefault("scp_tensor", False)
+            cfg_values.setdefault("deq_permanent_interactions", False)
+            cfg_values.setdefault("epc_sheet_dipoles", False)
             cfg = ModelConfig(**cfg_values)
             zs = obj.get("z_table_zs", None)
             if not isinstance(zs, (list, tuple)) or not zs:
@@ -703,22 +730,8 @@ class DualLayerFieldModel(torch.nn.Module):
                 mu_atomic = scatter_sum(
                     atomic_dipoles, batch.batch, dim_size=num_graphs
                 )
-                center = scatter_mean(
-                    batch.positions, batch.batch, dim_size=num_graphs
-                )
-                rel = minimal_image_relative_positions(
-                    positions=batch.positions,
-                    center=center,
-                    batch=batch.batch,
-                    cell=batch.cell,
-                    pbc=getattr(batch, "pbc", None),
-                    num_graphs=num_graphs,
-                )
-                mu_charge = scatter_sum(
-                    rel * q.unsqueeze(-1), batch.batch, dim_size=num_graphs
-                )
-                if not self.cfg.periodic_charge_displacement and getattr(batch, "pbc", None) is not None:
-                    mu_charge = mu_charge * (~batch.pbc.reshape(num_graphs, 3).any(dim=1))[:, None]
+                rel = _electric_charge_coordinates(batch, num_graphs, self.cfg.periodic_charge_displacement)
+                mu_charge = scatter_sum(rel * q.unsqueeze(-1), batch.batch, dim_size=num_graphs)
                 mu_permanent = mu_atomic + mu_charge
                 # The reported dipole is -dE/dE_field. The former implementation
                 # used alpha in the energy but omitted the corresponding alpha.E
@@ -758,21 +771,9 @@ class DualLayerFieldModel(torch.nn.Module):
                         else torch.zeros_like(geometry.base_positions)
                     )
                 bec = torch.stack(bec_rows, dim=1)
-            piezo_dipole = mu
-            if (use_response_terms and self.cfg.periodic_charge_flow and not self.cfg.periodic_charge_displacement
-                    and (compute_bec or compute_piezoelectric)
-                    and getattr(batch, "pbc", None) is not None and bool(batch.pbc.any().detach().cpu())):
-                local_born, local_piezo = _periodic_charge_flow_torch(
-                    q, batch, geometry, born=compute_bec, piezo=compute_piezoelectric, training=bool(training),
-                    metric_sigma=self.cfg.qeq_smearing if self.cfg.physics_revision >= 3 else None)
-                if local_born is not None:
-                    bec = bec + float(self.cfg.field_scale) * local_born
-                if local_piezo is not None:
-                    piezo_dipole = mu + float(self.cfg.field_scale) * local_piezo
-
             piezoelectric = (
                 _piezoelectric_from_dipole(
-                    piezo_dipole, geometry, training=bool(training)
+                    mu, geometry, training=bool(training)
                 )
                 if compute_piezoelectric
                 else torch.zeros(

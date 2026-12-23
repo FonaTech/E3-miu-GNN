@@ -249,6 +249,28 @@ def _set_energy_label(data, energy):
     data.energy_tail = data.energy.new_tensor(value - high if math.isfinite(high) else 0.)
 
 
+def _validate_polarization_origins(value, count, pbc):
+    """Fractional translations on the periodic sublattice, one row per atom."""
+    array = np.asarray(value)
+    if array.shape != (count, 3) or array.dtype.kind not in "iuf" or not np.isfinite(array).all():
+        raise ValueError(f"polarization_origins must be a finite real array of shape ({count}, 3)")
+    axes = np.asarray(pbc, dtype=bool).reshape(3)
+    if np.any(array[:, ~axes] != 0.):
+        raise ValueError("polarization_origins must vanish along nonperiodic cell rows")
+    return array.astype(float, copy=False)
+
+
+def _set_polarization_origins(data, props, pbc):
+    """An explicit zero origin selects the input cell. Missing origins use open directions."""
+    active = "polarization_origins" in props
+    data.has_polarization_origins = torch.tensor([active], dtype=torch.bool)
+    if active:
+        origins = _validate_polarization_origins(props["polarization_origins"], data.num_nodes, pbc)
+        data.polarization_origins = data.positions.new_tensor(origins)
+    else:
+        data.polarization_origins = torch.zeros_like(data.positions)
+
+
 class AtomicData(_TGData):
     """PyG graph object consumed directly by the model.
 
@@ -299,6 +321,7 @@ class AtomicData(_TGData):
 
         props = dict(cfg.properties or {})
         wts = dict(cfg.property_weights or {})
+        _set_polarization_origins(data, props, cfg.pbc)
         data.group_id = str(props.get("group_id", "unknown"))
         data.sample_id = str(props.get("sample_id", data.group_id))
         data.parent_id = str(props.get("parent_id") or data.group_id)

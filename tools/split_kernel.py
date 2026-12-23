@@ -21,13 +21,13 @@ LAYOUT = """
 START imports Imports, numerical context and optional dependencies
 _now runtime Device selection, units, runtime settings and utilities
 DatasetKeys structures Dataset keys, extended XYZ frames and labels
-AtomicNumberTable graphs Atomic configurations, neighbour lists and graph construction
+AtomicNumberTable graphs Atomic configurations, neighbor lists and graph construction
 HDF5_STRUCTURE_LABELS schema Structure and atom labels, physical units and split identifiers
 iter_hdf5_configurations hdf5 HDF5 iteration, streaming plans and subset selection
 _BAND_TARGETS quantum_records Orbital, spectral and electron–phonon reference records
 [archives] Dataset preparation and sampling
 fit_atomic_energies_from_hdf5_plan energy_references Elemental energies and source-specific energy offsets
-_default_topology_cache_directory topology Neighbour caches and composite index maps
+_default_topology_cache_directory topology Neighbor caches and composite index maps
 build_composite_topology_cache datasets Composite topology construction and graph datasets
 CompositeStreamPlan streams Byte streams, composite archives and indexing
 fit_atomic_energies_from_composite_plan ingestion Prefetching, record validation and OMat24 ingestion
@@ -89,7 +89,7 @@ ExactADSupercellEngine differentiation Supercell force constants from automatic 
 [scattering] Phonons and electron–phonon coupling
 _mlx_epc_readout_guard polar_response Band derivatives, polar fields and mode conventions
 _epc_fixed_metric_projection strain Metric projection, elastic relaxation and internal strain
-_epc_incidence_layout short_range Three-centre derivatives, local scattering and basis motion
+_epc_incidence_layout short_range Three-center derivatives, local scattering and basis motion
 _epc_image_fold image_sums Periodic folding, displaced bonds and phonon messages
 _phonon_embedding phonon_mesh Primitive meshes, dynamical matrices and cached modes
 _epc_plan scattering_plan Scattering grids, acoustic sum rules and phonon frequencies
@@ -99,7 +99,7 @@ QuantumWindowEngine quantum_window Joint electronic and vibrational calculations
 [energy] Coupled energy, forces and fields
 build_default_socket_registry potential Socket registration, atomic energies and response adapters
 _batch_num_graphs derivatives Electric fields, differentiable geometry, forces and stresses
-_smooth_stability_shift electrostatics Coulomb kernels, constrained charges and numerical stability
+_STABILITY_CAPACITY electrostatics Coulomb kernels, constrained charges and numerical stability
 SelfConsistentPolarization polarization Induced dipoles and self-consistent polarization
 _D4_REFERENCE_DATA dispersion_data Embedded reference coefficients for D4 dispersion
 _d4_builtin dispersion Molecular and periodic dispersion energies
@@ -239,13 +239,13 @@ def partition(source: bytes, lines: list[bytes]) -> list[Part]:
 
 
 ROUTES = [
-    ("From a structure to atomic features", [
+    ("Atomic features and graph construction", [
         ("Build the graph", "AtomicData.from_config"),
         ("Propagate messages", "FastEquivariantCoreO3.forward"),
         ("Update tensor channels", "FastEquivariantBlockO3.forward"),
         ("Assemble the shared state", "build_backbone_state"),
     ]),
-    ("From charge and spin to force", [
+    ("Charge, spin and force derivatives", [
         ("Solve the charges", "DifferentiableQEq"),
         ("Evaluate magnetic exchange", "_spin_exchange"),
         ("Compute spin alignment", "MixedGranularityE3GNN._spin_condition"),
@@ -253,25 +253,25 @@ ROUTES = [
         ("Add the energy terms", "_hamiltonian_energy"),
         ("Differentiate the energy", "_conservative_geometry_derivatives"),
     ]),
-    ("From strain to stiffness", [
+    ("Strain derivatives and elastic moduli", [
         ("Resolve periodic directions", "PeriodicGeometry"),
         ("Form the fourth-order harmonic", "_l1_rank4_elasticity"),
         ("Construct the elastic tensor", "ElasticTensorKernel"),
     ]),
-    ("From electronic transitions to spectra", [
+    ("Electronic transitions and optical spectra", [
         ("Set transition thresholds", "UnifiedElectronicPrior"),
         ("Construct optical poles", "ScaleInvariantPoleBank"),
         ("Evaluate the optical response", "UniversalOpticalKernel"),
         ("Resolve collective transitions", "CollectiveOpticalResidues"),
     ]),
-    ("From orbitals to phonon scattering", [
+    ("Orbital blocks and phonon scattering", [
         ("Couple angular channels", "_orbital_cg"),
         ("Build the Hamiltonian", "BandHamiltonianSocket"),
         ("Differentiate a supercell", "ExactADSupercellEngine"),
         ("Form the dynamical matrix", "CoupledForceConstants.dynamical_matrix"),
         ("Couple electrons and phonons", "ElectronPhononSocket"),
     ]),
-    ("From a dataset to an evaluated checkpoint", [
+    ("Data preparation and checkpoint evaluation", [
         ("Inspect input labels", "DatasetAdapter"),
         ("Select observables", "SocketRouter"),
         ("Read training options", "TrainConfig"),
@@ -289,7 +289,6 @@ ROUTES = [
 ]
 GUIDE = ROOT / "docs/SOURCE_MAP.md"
 TREE_HEADING = "## Kernel directory tree"
-CREDIT = "**E3-miu-GNN, by Yufeng Zhan and Guohua Hu.**"
 
 
 def encode(rows: list[str]) -> bytes:
@@ -302,7 +301,7 @@ def line_range(p: Part) -> str:
 
 def local_index(chapter: list[Part]) -> bytes:
     rows = [
-        "# " + chapter[0].topic, "", CREDIT, "",
+        "# " + chapter[0].topic, "",
         "[Kernel index](../README.md) · [Repository map](../../docs/SOURCE_MAP.md) · "
         "[Single-file source](../../E3_miu_GNN.py)", "",
         "The ranges refer to `E3_miu_GNN.py`. Each symbol links to its definition in the corresponding file.", "",
@@ -326,7 +325,7 @@ def main_index(chapters: dict[str, list[Part]], total: int) -> bytes:
     symbols = {key: f"{p.path}#L{n - p.first + 1}" for parts in chapters.values()
                for p in parts for key, n in p.symbols}
     rows = [
-        "# Kernel source by physical process", "", CREDIT, "",
+        "# Kernel source by physical process", "",
         "The [single-file implementation](../E3_miu_GNN.py) runs the model. "
         "This directory presents the same source in smaller files for reading on GitHub. "
         "The numbered folders follow the original source order.", "",

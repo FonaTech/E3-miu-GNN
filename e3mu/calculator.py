@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import re
+from contextlib import nullcontext
+from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple, Union
 
@@ -52,6 +55,10 @@ def _normalise_field(field: Sequence[float]) -> np.ndarray:
 
 def recommended_model_mode(model: torch.nn.Module) -> Tuple[str, str]:
     """Infer the physically trained inference surface recorded by a checkpoint."""
+    selector = getattr(get_backend(), "checkpoint_model_mode", None)
+    if selector is not None:
+        return selector(model)
+    # Compatibility with the earlier single-file module.
     metadata = getattr(model, "checkpoint_metadata", {})
     if not isinstance(metadata, Mapping):
         metadata = {}
@@ -68,7 +75,7 @@ def recommended_model_mode(model: torch.nn.Module) -> Tuple[str, str]:
 
     checkpoint_path = str(getattr(model, "checkpoint_path", "") or "")
     stem = Path(checkpoint_path).stem.lower() if checkpoint_path else ""
-    if re.search(r"(?:^|[_\-.])base(?:$|[_\-.])", stem):
+    if re.search(r"(?:^|[\s_.-])base(?:$|[\s_.-])", stem):
         return "ground_only", "legacy base-checkpoint filename"
 
     loss_weights = metadata.get("loss_weights")
@@ -174,6 +181,20 @@ def _tensor_value(value: torch.Tensor) -> Any:
     return array
 
 
+def _calculator_runtime(method):
+    """Keep graph construction and force evaluation on the same engine and precision."""
+    @wraps(method)
+    def scoped(self, *args, **kwargs):
+        backend = get_backend()
+        with getattr(backend, "_isolated_torch_runtime", nullcontext)():
+            if hasattr(self, "_engine"):
+                if hasattr(backend, "set_compute_engine"):
+                    backend.set_compute_engine(self._engine)
+                torch.set_default_dtype(self.dtype)
+            return method(self, *args, **kwargs)
+    return scoped
+
+
 class E3MUCalculator(Calculator):
     """ASE calculator for safe native E3-miu-GNN checkpoint inference.
 
@@ -209,6 +230,7 @@ class E3MUCalculator(Calculator):
         "effective_field",
     )
 
+    @_calculator_runtime
     def __init__(
         self,
         model: Union[str, Path, torch.nn.Module],
@@ -263,16 +285,26 @@ class E3MUCalculator(Calculator):
             self.model_mode != "full_coupled"
             or not self._is_mixed
             or not bool(getattr(loaded.cfg, "enable_spin", False))
+            or "spin_hamiltonian" not in (getattr(loaded, "active_sockets", ()) or ())
         ):
             raise ValueError(
                 "spin_policy='required' needs a full_coupled mixed-granularity "
-                "checkpoint with enable_spin=True"
+                "checkpoint with enable_spin=True and an active spin_hamiltonian socket"
             )
 
         requested_dtype = str(getattr(getattr(loaded, "cfg", None), "dtype", "float32"))
         self.device, runtime_dtype = backend.resolve_device(device, dtype=requested_dtype)
+        self._engine = backend.compute_engine() if hasattr(backend, "compute_engine") else "torch"
         backend.set_default_dtype(runtime_dtype)
         self.dtype = torch.get_default_dtype()
+        if not isinstance(model, (str, Path)):
+            # Casting an in-memory model in place would also move or round
+            # the parameters seen by every other calculator that shares it.
+            def changes_tensor(t):
+                return t.device.type != self.device.type or (t.is_floating_point() and t.dtype != self.dtype)
+            if (loaded.training or any(changes_tensor(t) for t in loaded.parameters())
+                    or any(changes_tensor(t) for t in loaded.buffers())):
+                loaded = copy.deepcopy(loaded)
         self._source_model = loaded
         self.model = loaded
         z_values = list(getattr(loaded, "z_table_zs", []) or [])
@@ -296,6 +328,7 @@ class E3MUCalculator(Calculator):
         self.calculation_count = 0
         self.last_components: Dict[str, float] = {}
         self.last_outputs: Dict[str, Any] = {}
+        self._cached_conditions = None
 
         self.model.to(device=self.device, dtype=self.dtype)
         self.model.eval()
@@ -320,6 +353,7 @@ class E3MUCalculator(Calculator):
         use_spin: bool,
         compute_forces: bool,
         compute_stress: bool,
+        compute_bec: bool,
         compute_piezoelectric: bool,
         compute_stress_components: bool,
         compute_magnetoelastic: bool,
@@ -329,7 +363,7 @@ class E3MUCalculator(Calculator):
             "training": False,
             "compute_forces": bool(compute_forces),
             "compute_stress": bool(compute_stress),
-            "compute_bec": bool(self.compute_bec),
+            "compute_bec": bool(compute_bec),
             "compute_piezoelectric": bool(compute_piezoelectric),
             "compute_stress_components": bool(compute_stress_components),
             "compute_magnetoelastic": bool(compute_magnetoelastic),
@@ -364,6 +398,7 @@ class E3MUCalculator(Calculator):
             "requested_mode": self.requested_model_mode,
             "mode_reason": self.model_mode_reason,
             "device": self.device.type,
+            "compute_engine": self._engine,
             "dtype": str(self.dtype).replace("torch.", ""),
             "checkpoint_format": str(
                 getattr(self._source_model, "checkpoint_format", "in_memory_model")
@@ -373,6 +408,7 @@ class E3MUCalculator(Calculator):
             ),
             "checkpoint_training_mode": str(metadata.get("training_mode", "unknown")),
             "configured_physics": configured,
+            "active_sockets": sorted(getattr(self._source_model, "active_sockets", ()) or ()),
             "spin_policy": self.spin_policy,
             "total_charge": self.total_charge,
             "electric_field_V_per_A": self.electric_field.tolist(),
@@ -383,16 +419,62 @@ class E3MUCalculator(Calculator):
             "last_components_eV": dict(self.last_components),
         }
 
+    def _conditions(self):
+        sockets = frozenset(getattr(self._source_model, "active_sockets", ()) or ())
+        return self.model_mode, self.spin_policy, self.total_charge, tuple(self.electric_field), sockets
+
+    def check_state(self, atoms, tol=1.e-15):
+        """ASE tracks positions, cell and species. Additional fields select the physical state."""
+        changes = super().check_state(atoms, tol=tol)
+        if self.atoms is not None:
+            for key in ("polarization_origins", "e3mu_spins", "spins", "e3mu_reference_spins", "reference_spins"):
+                if not np.array_equal(self.atoms.arrays.get(key), atoms.arrays.get(key)):
+                    changes.append(key)
+            if self._cached_conditions != self._conditions():
+                changes.append("field_or_model_state")
+        return changes
+
+    def _ground_properties(self):
+        keys = {"energy", "energy_short", "free_energy", "forces", "stress", "stress_l1",
+                "stress_sheet", "stress_wire"}
+        if hasattr(self._source_model, "ground_auxiliary_outputs"):
+            keys.update(self._source_model.ground_auxiliary_outputs())
+            if "stiffness_sheet" in keys:
+                keys.add("elastic_tensor")
+        elif getattr(self._source_model, "_ground_auxiliary_heads", False):
+            active = getattr(self._source_model, "active_sockets", ())
+            if "elastic_mechanics" in active:
+                keys.update(("stiffness_sheet", "elastic_tensor"))
+            if "pes_core" in active:
+                keys.add("binding_energy_areal")
+        return keys
+
+    @_calculator_runtime
     def calculate(
         self,
         atoms: Optional[Atoms] = None,
         properties: Sequence[str] = ("energy", "forces"),
         system_changes: Sequence[str] = all_changes,
     ) -> None:
-        super().calculate(atoms, properties, system_changes)
         if atoms is None:
             raise ValueError("atoms is None")
+        if system_changes or self.check_state(atoms):
+            self.results = {}
+        self.last_outputs = {}
+        self.last_components = {}
+        super().calculate(atoms, properties, system_changes)
         backend = get_backend()
+        requested = set(properties)
+        if self.compute_bec:
+            requested.add("bec")
+        if self.compute_piezoelectric:
+            requested.add("piezoelectric")
+        if self.compute_magnetoelastic:
+            requested.add("magnetoelastic_stress")
+        if self.model_mode == "ground_only":
+            unavailable = requested - self._ground_properties()
+            if unavailable:
+                raise ValueError("ground_only cannot evaluate " + ", ".join(sorted(unavailable)))
 
         cell = np.asarray(atoms.get_cell().array, dtype=float)
         pbc = tuple(bool(value) for value in atoms.get_pbc())
@@ -402,27 +484,37 @@ class E3MUCalculator(Calculator):
             raise ValueError("Empty structure")
         if not np.isfinite(positions).all():
             raise ValueError("Structure positions contain NaN or Inf")
-        if any(pbc) and (
-            not np.isfinite(cell).all() or abs(float(np.linalg.det(cell))) <= 1e-10
-        ):
-            raise ValueError("Periodic inference requires a finite, non-singular cell")
+        rank = sum(pbc)
+        if not np.isfinite(cell).all() or (rank and np.linalg.matrix_rank(cell[np.asarray(pbc)]) != rank):
+            raise ValueError("The periodic lattice vectors must be finite and linearly independent")
+        for name, dimension in (("stress_wire", 1), ("stress_sheet", 2), ("stiffness_sheet", 2),
+                                ("binding_energy_areal", 2)):
+            if name in requested and rank != dimension:
+                raise ValueError(f"{name} requires {dimension} periodic axes")
 
         missing = sorted({int(z) for z in atomic_numbers if int(z) not in self._z_to_index})
         if missing:
             raise ValueError(f"Structure contains elements not in checkpoint z_table_zs: {missing}")
 
+        active = set(getattr(self._source_model, "active_sockets", ()) or ())
         spins = spin_vectors_from_atoms(atoms, policy=self.spin_policy)
         reference_spins = reference_spin_vectors_from_atoms(atoms)
         use_spin = bool(
             self.model_mode == "full_coupled"
             and self._is_mixed
             and getattr(self._source_model.cfg, "enable_spin", False)
+            and "spin_hamiltonian" in active
             and spins is not None
         )
+        if self.spin_policy == "required" and not use_spin:
+            raise ValueError("spin_policy='required' needs an active spin_hamiltonian socket")
+        if not use_spin and requested.intersection({"magnetic_moments", "effective_field"}):
+            raise ValueError("Magnetic observables require a spin-enabled model and a magnetic state")
         if (
             self.model_mode == "full_coupled"
             and self._is_mixed
             and getattr(self._source_model.cfg, "enable_spin", False)
+            and "spin_hamiltonian" in active
             and spins is None
             and not self._warned_missing_spin
         ):
@@ -436,6 +528,8 @@ class E3MUCalculator(Calculator):
             "field": self.electric_field,
             "total_charge": self.total_charge,
         }
+        if "polarization_origins" in atoms.arrays:
+            model_properties["polarization_origins"] = atoms.arrays["polarization_origins"]
         if spins is not None:
             model_properties["spins"] = spins
         if reference_spins is not None:
@@ -461,21 +555,14 @@ class E3MUCalculator(Calculator):
         component_names = {
             "stress_l1", "stress_l2", "stress_l3", "stress_dispersion"
         }
-        compute_stress = "stress" in properties
-        compute_stress_components = bool(
-            self.compute_stress_components or set(properties) & component_names
-        )
-        compute_piezoelectric = bool(
-            self.compute_piezoelectric or "piezoelectric" in properties
-        )
-        compute_magnetoelastic = bool(
-            self.compute_magnetoelastic or "magnetoelastic_stress" in properties
-        )
-        needs_periodic_response = bool(
-            compute_stress
-            or compute_stress_components
-            or compute_piezoelectric
-            or compute_magnetoelastic
+        stress_name = {1: "stress_wire", 2: "stress_sheet", 3: "stress"}.get(rank)
+        compute_stress = stress_name in requested
+        compute_bec = "bec" in requested
+        compute_stress_components = bool(self.compute_stress_components or requested & component_names)
+        compute_piezoelectric = "piezoelectric" in requested
+        compute_magnetoelastic = "magnetoelastic_stress" in requested
+        needs_periodic_response = (
+            "stress" in requested or compute_stress_components or compute_piezoelectric or compute_magnetoelastic
         )
         if needs_periodic_response and not all(pbc):
             raise ValueError(
@@ -496,6 +583,7 @@ class E3MUCalculator(Calculator):
                     use_spin=use_spin,
                     compute_forces=compute_forces,
                     compute_stress=compute_stress,
+                    compute_bec=compute_bec,
                     compute_piezoelectric=compute_piezoelectric,
                     compute_stress_components=compute_stress_components,
                     compute_magnetoelastic=compute_magnetoelastic,
@@ -511,15 +599,64 @@ class E3MUCalculator(Calculator):
                     use_spin=use_spin,
                     compute_forces=compute_forces,
                     compute_stress=compute_stress,
+                    compute_bec=compute_bec,
                     compute_piezoelectric=compute_piezoelectric,
                     compute_stress_components=compute_stress_components,
                     compute_magnetoelastic=compute_magnetoelastic,
                 )
 
-        converted: Dict[str, Any] = {}
-        for name, value in outputs.items():
-            if isinstance(value, torch.Tensor):
-                converted[name] = _tensor_value(value)
+        # Native batched tensors reserve slots for inactive derivatives. ASE uses
+        # the presence of a key to decide whether a later request needs a new call.
+        disabled = {"stress", "stress_sheet", "stress_wire"}
+        if compute_stress:
+            disabled.remove(stress_name)
+        if not compute_stress_components:
+            disabled.update(component_names)
+        if not compute_bec:
+            disabled.add("bec")
+        if not compute_piezoelectric:
+            disabled.add("piezoelectric")
+        if not compute_magnetoelastic:
+            disabled.add("magnetoelastic_stress")
+        # predict() can also retrieve tensors from last_outputs. Filter disabled
+        # readouts by the active plan, never by the numerical size of a result.
+        if not use_spin:
+            disabled.update(("magnetic_moments", "effective_field", "Jij", "Di",
+                             "spin_pair_index", "J_effective", "Di_effective"))
+        if not use_spin or not getattr(self._source_model.cfg, "enable_dmi", False):
+            disabled.update(("DMIij", "DMI_effective"))
+        if "elastic_mechanics" not in active:
+            disabled.update(("elastic_tensor", "elastic_voigt"))
+        if getattr(self._source_model, "wavefunction_head", None) is None:
+            disabled.add("orbital_hamiltonian")
+        d4 = getattr(self._source_model, "d4", None)
+        if "d4_dispersion" not in active or d4 is None or (rank and not getattr(d4, "periodic", False)):
+            disabled.add("c6")
+        if rank != 2 or "elastic_mechanics" not in active:
+            disabled.add("stiffness_sheet")
+        if rank != 2 or "pes_core" not in active:
+            disabled.add("binding_energy_areal")
+        optical = set(getattr(self._source_model, "_OPTICAL_SOCKETS", ()))
+        if not active.intersection(optical):
+            disabled.add("alpha_static")
+        if getattr(self._source_model, "optical", None) is None or not active.intersection(optical):
+            disabled.update(("static_polarizability_reduced", "ionic_polarizability_reduced",
+                             "relaxed_polarizability_reduced", "optical_prior_egap",
+                             "optical_prior_metal", "optical_prior_exciton", "optical_binding"))
+            disabled.update(getattr(backend, "_GAP_OUTPUT_FIELDS", ()))
+        # The ASE route has no photon grid. A zero-length spectrum is a shape
+        # placeholder in the native tensor interface.
+        disabled.update(k for k, v in outputs.items() if k.endswith("_spectrum")
+                        and isinstance(v, torch.Tensor) and v.ndim >= 2 and v.shape[1] == 0)
+        if self.model_mode == "ground_only":
+            disabled.update(outputs.keys() - self._ground_properties())
+        unavailable = requested & disabled
+        if unavailable:
+            raise ValueError("Inactive model outputs requested: " + ", ".join(sorted(unavailable)))
+        converted = {
+            name: _tensor_value(value) for name, value in outputs.items()
+            if name not in disabled and isinstance(value, torch.Tensor)
+        }
         energy_value = converted.get("energy")
         if energy_value is None or np.asarray(energy_value).size != 1:
             raise RuntimeError("Native model returned an invalid scalar energy")
@@ -547,12 +684,13 @@ class E3MUCalculator(Calculator):
             if key in converted and np.asarray(converted[key]).size
         }
         self.last_outputs = converted
+        self._cached_conditions = self._conditions()
         self.calculation_count += 1
 
         self.results["energy"] = energy
         self.results["free_energy"] = energy
         self.results["forces"] = forces.copy()
-        if compute_stress:
+        if compute_stress and rank == 3:
             stress = np.asarray(converted.get("stress"), dtype=float)
             if stress.shape == (1, 3, 3):
                 stress = stress[0]
@@ -564,8 +702,8 @@ class E3MUCalculator(Calculator):
                 0.5 * (stress + stress.T)
             )
         for name in (
-            "stress_l1", "stress_l2", "stress_l3", "stress_dispersion",
-            "magnetoelastic_stress",
+            "stress_l1", "stress_l2", "stress_l3", "stress_dispersion", "stress_sheet",
+            "stress_wire", "magnetoelastic_stress",
         ):
             if name not in converted:
                 continue
@@ -586,6 +724,9 @@ class E3MUCalculator(Calculator):
             "piezoelectric",
             "atomic_dipoles",
             "atomic_polarizability",
+            "stiffness_sheet",
+            "binding_energy_areal",
+            "static_polarizability_reduced",
             "c6",
             "magnetic_moments",
             "effective_field",

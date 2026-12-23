@@ -1,0 +1,2624 @@
+{
+  "dataset_paper": "https://doi.org/10.1038/s41597-021-00812-2",
+  "mace_package": "https://pypi.org/project/mace-torch/0.3.16/",
+  "reference_fields": {
+    "charges": "hCHG",
+    "dipole": "vDIP",
+    "polarizability": "mTPOL"
+  },
+  "seeds": [
+    7,
+    17,
+    27
+  ],
+  "device": "CPU",
+  "objective": "Sum of mean squared errors for scaled charge, dipole and polarizability. The first two scales use the training RMS of the respective labels. The third uses the training RMS of residuals from the elemental tensor fit.",
+  "scale_order": [
+    "charge_e",
+    "dipole_eA",
+    "alpha_A3"
+  ],
+  "selection": "Minimum validation objective over all epochs",
+  "errors": "Per atom for charge and per Cartesian component for dipole and tensor quantities",
+  "isotropic": "Trace divided by three",
+  "traceless": "Full tensor after subtracting the isotropic part",
+  "group_mae": "Average absolute component error within each molecule, then across test groups",
+  "dispersion": "Sample standard deviation across initializations and minibatch orders",
+  "finite_field_step_V_per_A": 0.0001,
+  "identity_audit": {
+    "identity": "Molecule m, stereoisomer i and conformer c in the source geometry IDs.",
+    "distance": "Each pair has the same elemental composition. The maximum difference between element-wise sorted distance lists bounds the largest pair-distance error from below for every permutation of like atoms.",
+    "connectivity": "Graphs are compared up to element-preserving isomorphism between distinct m IDs. A heavy-atom edge joins atoms closer than the stated factor times their summed ASE covalent radii. Each hydrogen attaches to the nearest heavy atom.",
+    "structures": 4060,
+    "optimization_geometries": 45,
+    "displaced_geometries": 4015,
+    "unique_sample_ids": 4060,
+    "molecule_ids": 203,
+    "equilibrium_parents": 426,
+    "molecular_formulas": 30,
+    "partitions": {
+      "train": {
+        "count": 3320,
+        "optimized": 39,
+        "molecule_ids": 166,
+        "equilibrium_parents": 362
+      },
+      "val": {
+        "count": 320,
+        "optimized": 2,
+        "molecule_ids": 16,
+        "equilibrium_parents": 31
+      },
+      "test": {
+        "count": 420,
+        "optimized": 4,
+        "molecule_ids": 21,
+        "equilibrium_parents": 33
+      }
+    },
+    "same_formula_pairs": {
+      "train-train": {
+        "count": 341140,
+        "same_molecule_id": 31540,
+        "same_equilibrium_parent": 23481,
+        "identical_distance_lists": 0,
+        "minimum_distance_bound_A": 0.04802336427974163,
+        "connectivity_by_radius_factor": {
+          "1.15": {
+            "heavy_atoms": {
+              "conformation_pairs": 3519,
+              "group_pairs": 41,
+              "counts_per_group_pair": {
+                "QM7-X:7029 / QM7-X:7158": 400,
+                "QM7-X:7029 / QM7-X:7211": 40,
+                "QM7-X:7033 / QM7-X:7112": 361,
+                "QM7-X:7033 / QM7-X:7192": 19,
+                "QM7-X:7034 / QM7-X:7056": 2,
+                "QM7-X:7034 / QM7-X:7112": 1,
+                "QM7-X:7035 / QM7-X:7037": 1,
+                "QM7-X:7036 / QM7-X:7113": 360,
+                "QM7-X:7036 / QM7-X:7190": 18,
+                "QM7-X:7038 / QM7-X:7162": 190,
+                "QM7-X:7038 / QM7-X:7195": 30,
+                "QM7-X:7040 / QM7-X:7042": 4,
+                "QM7-X:7041 / QM7-X:7163": 206,
+                "QM7-X:7041 / QM7-X:7201": 38,
+                "QM7-X:7043 / QM7-X:7197": 120,
+                "QM7-X:7043 / QM7-X:7206": 400,
+                "QM7-X:7044 / QM7-X:7205": 39,
+                "QM7-X:7046 / QM7-X:7202": 114,
+                "QM7-X:7048 / QM7-X:7094": 1,
+                "QM7-X:7051 / QM7-X:7111": 19,
+                "QM7-X:7051 / QM7-X:7116": 1,
+                "QM7-X:7054 / QM7-X:7057": 280,
+                "QM7-X:7055 / QM7-X:7189": 20,
+                "QM7-X:7056 / QM7-X:7112": 2,
+                "QM7-X:7062 / QM7-X:7186": 306,
+                "QM7-X:7063 / QM7-X:7117": 3,
+                "QM7-X:7074 / QM7-X:7090": 60,
+                "QM7-X:7079 / QM7-X:7084": 20,
+                "QM7-X:7095 / QM7-X:7157": 2,
+                "QM7-X:7111 / QM7-X:7116": 6,
+                "QM7-X:7111 / QM7-X:7186": 6,
+                "QM7-X:7112 / QM7-X:7192": 19,
+                "QM7-X:7113 / QM7-X:7190": 20,
+                "QM7-X:7116 / QM7-X:7186": 9,
+                "QM7-X:7119 / QM7-X:7195": 20,
+                "QM7-X:7158 / QM7-X:7211": 40,
+                "QM7-X:7159 / QM7-X:7210": 20,
+                "QM7-X:7162 / QM7-X:7195": 18,
+                "QM7-X:7163 / QM7-X:7201": 34,
+                "QM7-X:7194 / QM7-X:7201": 150,
+                "QM7-X:7197 / QM7-X:7206": 120
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.20": {
+            "heavy_atoms": {
+              "conformation_pairs": 3690,
+              "group_pairs": 32,
+              "counts_per_group_pair": {
+                "QM7-X:7029 / QM7-X:7158": 400,
+                "QM7-X:7029 / QM7-X:7211": 20,
+                "QM7-X:7033 / QM7-X:7112": 380,
+                "QM7-X:7033 / QM7-X:7192": 20,
+                "QM7-X:7036 / QM7-X:7113": 380,
+                "QM7-X:7036 / QM7-X:7190": 19,
+                "QM7-X:7038 / QM7-X:7162": 312,
+                "QM7-X:7038 / QM7-X:7195": 3,
+                "QM7-X:7040 / QM7-X:7042": 2,
+                "QM7-X:7041 / QM7-X:7163": 298,
+                "QM7-X:7041 / QM7-X:7201": 51,
+                "QM7-X:7043 / QM7-X:7197": 80,
+                "QM7-X:7043 / QM7-X:7206": 400,
+                "QM7-X:7044 / QM7-X:7205": 40,
+                "QM7-X:7046 / QM7-X:7202": 40,
+                "QM7-X:7051 / QM7-X:7111": 38,
+                "QM7-X:7054 / QM7-X:7057": 320,
+                "QM7-X:7056 / QM7-X:7112": 2,
+                "QM7-X:7062 / QM7-X:7186": 342,
+                "QM7-X:7063 / QM7-X:7117": 3,
+                "QM7-X:7074 / QM7-X:7090": 40,
+                "QM7-X:7074 / QM7-X:7156": 2,
+                "QM7-X:7090 / QM7-X:7156": 20,
+                "QM7-X:7110 / QM7-X:7114": 20,
+                "QM7-X:7112 / QM7-X:7192": 19,
+                "QM7-X:7113 / QM7-X:7190": 20,
+                "QM7-X:7116 / QM7-X:7186": 6,
+                "QM7-X:7158 / QM7-X:7211": 20,
+                "QM7-X:7162 / QM7-X:7195": 2,
+                "QM7-X:7163 / QM7-X:7201": 51,
+                "QM7-X:7194 / QM7-X:7201": 260,
+                "QM7-X:7197 / QM7-X:7206": 80
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.25": {
+            "heavy_atoms": {
+              "conformation_pairs": 3764,
+              "group_pairs": 22,
+              "counts_per_group_pair": {
+                "QM7-X:7029 / QM7-X:7158": 400,
+                "QM7-X:7029 / QM7-X:7211": 20,
+                "QM7-X:7033 / QM7-X:7112": 380,
+                "QM7-X:7036 / QM7-X:7113": 400,
+                "QM7-X:7038 / QM7-X:7162": 400,
+                "QM7-X:7038 / QM7-X:7195": 20,
+                "QM7-X:7041 / QM7-X:7163": 400,
+                "QM7-X:7041 / QM7-X:7201": 20,
+                "QM7-X:7043 / QM7-X:7197": 40,
+                "QM7-X:7043 / QM7-X:7206": 400,
+                "QM7-X:7046 / QM7-X:7202": 40,
+                "QM7-X:7054 / QM7-X:7057": 360,
+                "QM7-X:7056 / QM7-X:7112": 1,
+                "QM7-X:7062 / QM7-X:7186": 380,
+                "QM7-X:7074 / QM7-X:7090": 20,
+                "QM7-X:7110 / QM7-X:7114": 20,
+                "QM7-X:7116 / QM7-X:7186": 2,
+                "QM7-X:7158 / QM7-X:7211": 20,
+                "QM7-X:7162 / QM7-X:7195": 20,
+                "QM7-X:7163 / QM7-X:7201": 20,
+                "QM7-X:7194 / QM7-X:7201": 361,
+                "QM7-X:7197 / QM7-X:7206": 40
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.30": {
+            "heavy_atoms": {
+              "conformation_pairs": 3701,
+              "group_pairs": 17,
+              "counts_per_group_pair": {
+                "QM7-X:7029 / QM7-X:7158": 400,
+                "QM7-X:7029 / QM7-X:7211": 20,
+                "QM7-X:7033 / QM7-X:7112": 400,
+                "QM7-X:7036 / QM7-X:7113": 400,
+                "QM7-X:7038 / QM7-X:7162": 400,
+                "QM7-X:7038 / QM7-X:7195": 20,
+                "QM7-X:7041 / QM7-X:7163": 400,
+                "QM7-X:7043 / QM7-X:7206": 400,
+                "QM7-X:7046 / QM7-X:7202": 40,
+                "QM7-X:7054 / QM7-X:7057": 360,
+                "QM7-X:7062 / QM7-X:7186": 380,
+                "QM7-X:7074 / QM7-X:7090": 20,
+                "QM7-X:7110 / QM7-X:7114": 20,
+                "QM7-X:7116 / QM7-X:7186": 1,
+                "QM7-X:7158 / QM7-X:7211": 20,
+                "QM7-X:7162 / QM7-X:7195": 20,
+                "QM7-X:7194 / QM7-X:7201": 400
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          }
+        }
+      },
+      "train-val": {
+        "count": 60000,
+        "same_molecule_id": 0,
+        "same_equilibrium_parent": 0,
+        "identical_distance_lists": 0,
+        "minimum_distance_bound_A": 0.4672708813277353,
+        "connectivity_by_radius_factor": {
+          "1.15": {
+            "heavy_atoms": {
+              "conformation_pairs": 1240,
+              "group_pairs": 11,
+              "counts_per_group_pair": {
+                "QM7-X:7035 / QM7-X:7058": 2,
+                "QM7-X:7037 / QM7-X:7058": 2,
+                "QM7-X:7044 / QM7-X:7107": 1,
+                "QM7-X:7046 / QM7-X:7196": 20,
+                "QM7-X:7046 / QM7-X:7207": 380,
+                "QM7-X:7089 / QM7-X:7088": 400,
+                "QM7-X:7114 / QM7-X:7199": 60,
+                "QM7-X:7161 / QM7-X:7039": 10,
+                "QM7-X:7202 / QM7-X:7196": 244,
+                "QM7-X:7202 / QM7-X:7207": 120,
+                "QM7-X:7205 / QM7-X:7107": 1
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.20": {
+            "heavy_atoms": {
+              "conformation_pairs": 1226,
+              "group_pairs": 8,
+              "counts_per_group_pair": {
+                "QM7-X:7037 / QM7-X:7058": 1,
+                "QM7-X:7046 / QM7-X:7196": 20,
+                "QM7-X:7046 / QM7-X:7207": 400,
+                "QM7-X:7089 / QM7-X:7088": 400,
+                "QM7-X:7110 / QM7-X:7199": 1,
+                "QM7-X:7114 / QM7-X:7199": 20,
+                "QM7-X:7202 / QM7-X:7196": 344,
+                "QM7-X:7202 / QM7-X:7207": 40
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.25": {
+            "heavy_atoms": {
+              "conformation_pairs": 1200,
+              "group_pairs": 4,
+              "counts_per_group_pair": {
+                "QM7-X:7046 / QM7-X:7207": 400,
+                "QM7-X:7089 / QM7-X:7088": 400,
+                "QM7-X:7202 / QM7-X:7196": 360,
+                "QM7-X:7202 / QM7-X:7207": 40
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.30": {
+            "heavy_atoms": {
+              "conformation_pairs": 1200,
+              "group_pairs": 4,
+              "counts_per_group_pair": {
+                "QM7-X:7046 / QM7-X:7207": 400,
+                "QM7-X:7089 / QM7-X:7088": 400,
+                "QM7-X:7202 / QM7-X:7196": 360,
+                "QM7-X:7202 / QM7-X:7207": 40
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          }
+        }
+      },
+      "train-test": {
+        "count": 76000,
+        "same_molecule_id": 0,
+        "same_equilibrium_parent": 0,
+        "identical_distance_lists": 0,
+        "minimum_distance_bound_A": 0.5056060280229748,
+        "connectivity_by_radius_factor": {
+          "1.15": {
+            "heavy_atoms": {
+              "conformation_pairs": 789,
+              "group_pairs": 9,
+              "counts_per_group_pair": {
+                "QM7-X:7036 / QM7-X:7191": 54,
+                "QM7-X:7053 / QM7-X:7065": 6,
+                "QM7-X:7063 / QM7-X:7106": 1,
+                "QM7-X:7095 / QM7-X:7030": 1,
+                "QM7-X:7113 / QM7-X:7191": 60,
+                "QM7-X:7116 / QM7-X:7200": 16,
+                "QM7-X:7157 / QM7-X:7030": 2,
+                "QM7-X:7187 / QM7-X:7061": 323,
+                "QM7-X:7190 / QM7-X:7191": 326
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.20": {
+            "heavy_atoms": {
+              "conformation_pairs": 804,
+              "group_pairs": 7,
+              "counts_per_group_pair": {
+                "QM7-X:7036 / QM7-X:7191": 19,
+                "QM7-X:7056 / QM7-X:7109": 2,
+                "QM7-X:7112 / QM7-X:7109": 1,
+                "QM7-X:7113 / QM7-X:7191": 20,
+                "QM7-X:7157 / QM7-X:7030": 20,
+                "QM7-X:7187 / QM7-X:7061": 380,
+                "QM7-X:7190 / QM7-X:7191": 362
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.25": {
+            "heavy_atoms": {
+              "conformation_pairs": 800,
+              "group_pairs": 2,
+              "counts_per_group_pair": {
+                "QM7-X:7187 / QM7-X:7061": 400,
+                "QM7-X:7190 / QM7-X:7191": 400
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.30": {
+            "heavy_atoms": {
+              "conformation_pairs": 800,
+              "group_pairs": 2,
+              "counts_per_group_pair": {
+                "QM7-X:7187 / QM7-X:7061": 400,
+                "QM7-X:7190 / QM7-X:7191": 400
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          }
+        }
+      },
+      "val-val": {
+        "count": 4640,
+        "same_molecule_id": 3040,
+        "same_equilibrium_parent": 2275,
+        "identical_distance_lists": 0,
+        "minimum_distance_bound_A": 0.05565694593952042,
+        "connectivity_by_radius_factor": {
+          "1.15": {
+            "heavy_atoms": {
+              "conformation_pairs": 20,
+              "group_pairs": 1,
+              "counts_per_group_pair": {
+                "QM7-X:7196 / QM7-X:7207": 20
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.20": {
+            "heavy_atoms": {
+              "conformation_pairs": 20,
+              "group_pairs": 1,
+              "counts_per_group_pair": {
+                "QM7-X:7196 / QM7-X:7207": 20
+              }
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.25": {
+            "heavy_atoms": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.30": {
+            "heavy_atoms": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          }
+        }
+      },
+      "val-test": {
+        "count": 6400,
+        "same_molecule_id": 0,
+        "same_equilibrium_parent": 0,
+        "identical_distance_lists": 0,
+        "minimum_distance_bound_A": 1.02020717951728,
+        "connectivity_by_radius_factor": {
+          "1.15": {
+            "heavy_atoms": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.20": {
+            "heavy_atoms": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.25": {
+            "heavy_atoms": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.30": {
+            "heavy_atoms": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          }
+        }
+      },
+      "test-test": {
+        "count": 8390,
+        "same_molecule_id": 3990,
+        "same_equilibrium_parent": 3260,
+        "identical_distance_lists": 0,
+        "minimum_distance_bound_A": 0.10349958660717062,
+        "connectivity_by_radius_factor": {
+          "1.15": {
+            "heavy_atoms": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.20": {
+            "heavy_atoms": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.25": {
+            "heavy_atoms": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          },
+          "1.30": {
+            "heavy_atoms": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            },
+            "including_hydrogen": {
+              "conformation_pairs": 0,
+              "group_pairs": 0,
+              "counts_per_group_pair": {}
+            }
+          }
+        }
+      }
+    }
+  },
+  "fits": {
+    "e3": {
+      "architecture": {
+        "class": "MixedGranularityE3GNN",
+        "active_sockets": [
+          "electrostatics_qeq",
+          "pes_core"
+        ],
+        "qeq": true,
+        "deq": true,
+        "film_iterations": 2,
+        "film_zero_field": true,
+        "qeq_smearing": 0.35,
+        "hardness_min_eV": 0.25,
+        "molecular_hardness_setting_eV": 0.0,
+        "deq_permanent_interactions": true,
+        "stability_floor_eV": 0.1
+      },
+      "parameters_in_optimizer_state": 63923,
+      "max_net_charge_e": 3.3306690738754696e-16,
+      "selected_train": {
+        "charge_e": {
+          "mae": {
+            "mean": 0.005073398659034372,
+            "sd": 0.00019052273281140522
+          },
+          "rmse": {
+            "mean": 0.00685649990792418,
+            "sd": 0.0002374932401644054
+          }
+        },
+        "dipole_eA": {
+          "mae": {
+            "mean": 0.012899869199203278,
+            "sd": 0.0011468409544386098
+          },
+          "rmse": {
+            "mean": 0.016861097147369466,
+            "sd": 0.0015183664593058338
+          }
+        },
+        "alpha_A3": {
+          "mae": {
+            "mean": 0.0374757265715995,
+            "sd": 0.006216374172177129
+          },
+          "rmse": {
+            "mean": 0.0512062212931198,
+            "sd": 0.009034329759279562
+          }
+        },
+        "isotropic_A3": {
+          "mae": {
+            "mean": 0.03799483489868269,
+            "sd": 0.014400188414617047
+          },
+          "rmse": {
+            "mean": 0.048191312938404375,
+            "sd": 0.01654901657250377
+          }
+        },
+        "traceless_A3": {
+          "mae": {
+            "mean": 0.03226025637107824,
+            "sd": 0.0033688875097764594
+          },
+          "rmse": {
+            "mean": 0.04274423191230684,
+            "sd": 0.004651818535130782
+          }
+        }
+      },
+      "validation": {
+        "charge_e": {
+          "mae": {
+            "mean": 0.007713263990209908,
+            "sd": 0.0004403673858622822
+          },
+          "rmse": {
+            "mean": 0.011734400059825506,
+            "sd": 0.0007510198345400715
+          }
+        },
+        "dipole_eA": {
+          "mae": {
+            "mean": 0.03616697147484472,
+            "sd": 0.0038843211924673793
+          },
+          "rmse": {
+            "mean": 0.05194373840010192,
+            "sd": 0.005732783108607579
+          }
+        },
+        "alpha_A3": {
+          "mae": {
+            "mean": 0.05617917562908076,
+            "sd": 0.0018859691818445697
+          },
+          "rmse": {
+            "mean": 0.07818207673689176,
+            "sd": 0.0011070062977059025
+          }
+        },
+        "isotropic_A3": {
+          "mae": {
+            "mean": 0.0585346848293507,
+            "sd": 0.009503154912404974
+          },
+          "rmse": {
+            "mean": 0.07467251942836702,
+            "sd": 0.014367848585337037
+          }
+        },
+        "traceless_A3": {
+          "mae": {
+            "mean": 0.048259010025656336,
+            "sd": 0.004058314837993412
+          },
+          "rmse": {
+            "mean": 0.06469925128164904,
+            "sd": 0.005838424684257428
+          }
+        }
+      },
+      "selected_test": {
+        "charge_e": {
+          "mae": {
+            "mean": 0.007781336878027729,
+            "sd": 0.0015634600280049708
+          },
+          "rmse": {
+            "mean": 0.016908335993730778,
+            "sd": 0.011258665676412464
+          }
+        },
+        "dipole_eA": {
+          "mae": {
+            "mean": 0.04586898451030382,
+            "sd": 0.009828133395361992
+          },
+          "rmse": {
+            "mean": 0.10709318903879937,
+            "sd": 0.073022452848855
+          }
+        },
+        "alpha_A3": {
+          "mae": {
+            "mean": 0.05959179122216457,
+            "sd": 0.008912431031317817
+          },
+          "rmse": {
+            "mean": 0.1045117884369758,
+            "sd": 0.04115277420632618
+          }
+        },
+        "isotropic_A3": {
+          "mae": {
+            "mean": 0.059782366828231515,
+            "sd": 0.011838911205051806
+          },
+          "rmse": {
+            "mean": 0.09295862443575188,
+            "sd": 0.04104019944440658
+          }
+        },
+        "traceless_A3": {
+          "mae": {
+            "mean": 0.0539715645494969,
+            "sd": 0.009723474779664704
+          },
+          "rmse": {
+            "mean": 0.08964441124436547,
+            "sd": 0.033783952136931306
+          }
+        }
+      },
+      "last_test": {
+        "charge_e": {
+          "mae": {
+            "mean": 0.007629757351838437,
+            "sd": 0.0015960489212452436
+          },
+          "rmse": {
+            "mean": 0.016908671702513364,
+            "sd": 0.011494163880399965
+          }
+        },
+        "dipole_eA": {
+          "mae": {
+            "mean": 0.045595191860946044,
+            "sd": 0.010151860571612931
+          },
+          "rmse": {
+            "mean": 0.10599210969498292,
+            "sd": 0.07092979854786667
+          }
+        },
+        "alpha_A3": {
+          "mae": {
+            "mean": 0.05676351740139505,
+            "sd": 0.008809643375996185
+          },
+          "rmse": {
+            "mean": 0.10290500335054463,
+            "sd": 0.04425685485334909
+          }
+        },
+        "isotropic_A3": {
+          "mae": {
+            "mean": 0.05474750221203086,
+            "sd": 0.013966550547642927
+          },
+          "rmse": {
+            "mean": 0.08770507201578899,
+            "sd": 0.047280625068785234
+          }
+        },
+        "traceless_A3": {
+          "mae": {
+            "mean": 0.05267239794304578,
+            "sd": 0.009872438223836951
+          },
+          "rmse": {
+            "mean": 0.0893823339687041,
+            "sd": 0.035605954612798446
+          }
+        }
+      },
+      "group_mae": {
+        "charge_e": {
+          "mean": 0.007998623676530394,
+          "sd": 0.0017585459908333605
+        },
+        "dipole_eA": {
+          "mean": 0.04586898451030383,
+          "sd": 0.009828133395361998
+        },
+        "alpha_A3": {
+          "mean": 0.05959179122216457,
+          "sd": 0.00891243103131782
+        },
+        "isotropic_A3": {
+          "mean": 0.05978236682823151,
+          "sd": 0.0118389112050518
+        },
+        "traceless_A3": {
+          "mean": 0.0539715645494969,
+          "sd": 0.009723474779664704
+        }
+      },
+      "runs": [
+        {
+          "selected_train": {
+            "charge_e": {
+              "mae": 0.005047971699695567,
+              "rmse": 0.006817033652349632
+            },
+            "dipole_eA": {
+              "mae": 0.012735598128149027,
+              "rmse": 0.01651638011490854
+            },
+            "alpha_A3": {
+              "mae": 0.03584191972482828,
+              "rmse": 0.04862270297147625
+            },
+            "isotropic_A3": {
+              "mae": 0.030775231270603248,
+              "rmse": 0.04003496962658135
+            },
+            "traceless_A3": {
+              "mae": 0.03229529440830622,
+              "rmse": 0.04277734189870429
+            }
+          },
+          "seed": 7,
+          "selected_epoch": 133,
+          "validation": {
+            "charge_e": {
+              "mae": 0.007718313513255633,
+              "rmse": 0.011700656414624798
+            },
+            "dipole_eA": {
+              "mae": 0.03272414317787446,
+              "rmse": 0.04678520589943918
+            },
+            "alpha_A3": {
+              "mae": 0.05724969006513706,
+              "rmse": 0.07843836759746924
+            },
+            "isotropic_A3": {
+              "mae": 0.04766131413690933,
+              "rmse": 0.05828791856735661
+            },
+            "traceless_A3": {
+              "mae": 0.05231716352934164,
+              "rmse": 0.07085254896179892
+            }
+          },
+          "selected_test": {
+            "charge_e": {
+              "mae": 0.009583528075208885,
+              "rmse": 0.029907744024872437
+            },
+            "dipole_eA": {
+              "mae": 0.057210934538532834,
+              "rmse": 0.19130682634827575
+            },
+            "alpha_A3": {
+              "mae": 0.06651887097795092,
+              "rmse": 0.15075251346899277
+            },
+            "isotropic_A3": {
+              "mae": 0.06998743199584392,
+              "rmse": 0.1395487641428084
+            },
+            "traceless_A3": {
+              "mae": 0.06342153655460371,
+              "rmse": 0.12741677463854773
+            }
+          },
+          "last_validation": {
+            "charge_e": {
+              "mae": 0.0075783171284700985,
+              "rmse": 0.011579892716318724
+            },
+            "dipole_eA": {
+              "mae": 0.034157166872058164,
+              "rmse": 0.04856351218169906
+            },
+            "alpha_A3": {
+              "mae": 0.05611051938357811,
+              "rmse": 0.07725929512405383
+            },
+            "isotropic_A3": {
+              "mae": 0.047059537960688645,
+              "rmse": 0.057818721025431716
+            },
+            "traceless_A3": {
+              "mae": 0.05124283219239717,
+              "rmse": 0.06967541782718935
+            }
+          },
+          "last_test": {
+            "charge_e": {
+              "mae": 0.009468852570698521,
+              "rmse": 0.030175915018113803
+            },
+            "dipole_eA": {
+              "mae": 0.057232332748458396,
+              "rmse": 0.1877322025146817
+            },
+            "alpha_A3": {
+              "mae": 0.06642368956842579,
+              "rmse": 0.15356761149875778
+            },
+            "isotropic_A3": {
+              "mae": 0.07087086511406926,
+              "rmse": 0.14228977188511063
+            },
+            "traceless_A3": {
+              "mae": 0.06339252383219646,
+              "rmse": 0.12974674655032573
+            }
+          },
+          "group_mae": {
+            "charge_e": 0.01002731517850068,
+            "dipole_eA": 0.05721093453853285,
+            "alpha_A3": 0.06651887097795092,
+            "isotropic_A3": 0.0699874319958439,
+            "traceless_A3": 0.06342153655460371
+          },
+          "max_net_charge_e": 3.3306690738754696e-16,
+          "selected_common_test": {
+            "charge_e": {
+              "mae": 0.00710118447052131,
+              "rmse": 0.011882838547693357
+            },
+            "dipole_eA": {
+              "mae": 0.0346865687072665,
+              "rmse": 0.06066344409145289
+            },
+            "alpha_A3": {
+              "mae": 0.07102157155432548,
+              "rmse": 0.12612912486223768
+            },
+            "isotropic_A3": {
+              "mae": 0.06469231167262843,
+              "rmse": 0.0986050011601179
+            },
+            "traceless_A3": {
+              "mae": 0.06463349268324413,
+              "rmse": 0.11255031787568759
+            }
+          },
+          "max_finite_field_error": {
+            "dipole_eA": 4.193245750627739e-11,
+            "alpha_A3": 5.5404625332045043e-11
+          },
+          "solvers": {
+            "qeq_stability_shift": {
+              "mean_abs": 0.0,
+              "max_abs": 0.0,
+              "nonzero": 0
+            },
+            "deq_stability_shift": {
+              "mean_abs": 0.0,
+              "max_abs": 0.0,
+              "nonzero": 0
+            },
+            "qeq_residual": {
+              "mean_abs": 2.8106501782061632e-11,
+              "max_abs": 5.189360052781922e-11,
+              "nonzero": 420
+            },
+            "deq_residual": {
+              "mean_abs": 1.123935600673354e-16,
+              "max_abs": 3.3306690738754696e-16,
+              "nonzero": 420
+            }
+          },
+          "max_solver_magnitude_all_partitions": {
+            "qeq_stability_shift": 0.0,
+            "deq_stability_shift": 0.0,
+            "qeq_residual": 5.3509197073253745e-11,
+            "deq_residual": 3.3306690738754696e-16
+          },
+          "last_common_test": {
+            "charge_e": {
+              "mae": 0.006941297633899068,
+              "rmse": 0.011798390052979599
+            },
+            "dipole_eA": {
+              "mae": 0.03440538130528024,
+              "rmse": 0.060634076941598745
+            },
+            "alpha_A3": {
+              "mae": 0.06995819693136254,
+              "rmse": 0.12395754577234777
+            },
+            "isotropic_A3": {
+              "mae": 0.06287662039628003,
+              "rmse": 0.09636638525089597
+            },
+            "traceless_A3": {
+              "mae": 0.06374392903683027,
+              "rmse": 0.11076994065086278
+            }
+          }
+        },
+        {
+          "selected_train": {
+            "charge_e": {
+              "mae": 0.00489686622983911,
+              "rmse": 0.006641212078928913
+            },
+            "dipole_eA": {
+              "mae": 0.011844021678534628,
+              "rmse": 0.015544726564538099
+            },
+            "alpha_A3": {
+              "mae": 0.032239423056585136,
+              "rmse": 0.04374508441830267
+            },
+            "isotropic_A3": {
+              "mae": 0.028632612238241276,
+              "rmse": 0.037303673645631405
+            },
+            "traceless_A3": {
+              "mae": 0.028873986500072783,
+              "rmse": 0.03807594675922279
+            }
+          },
+          "seed": 17,
+          "selected_epoch": 147,
+          "validation": {
+            "charge_e": {
+              "mae": 0.007270393556210366,
+              "rmse": 0.011000820806952569
+            },
+            "dipole_eA": {
+              "mae": 0.04037799425008966,
+              "rmse": 0.05811563029194411
+            },
+            "alpha_A3": {
+              "mae": 0.054001548511634766,
+              "rmse": 0.07696940413347693
+            },
+            "isotropic_A3": {
+              "mae": 0.06269179578237088,
+              "rmse": 0.08512174563084708
+            },
+            "traceless_A3": {
+              "mae": 0.04420053387259358,
+              "rmse": 0.059237251620763244
+            }
+          },
+          "selected_test": {
+            "charge_e": {
+              "mae": 0.006788114053432188,
+              "rmse": 0.010546820049806614
+            },
+            "dipole_eA": {
+              "mae": 0.04053317095712491,
+              "rmse": 0.06863686191181853
+            },
+            "alpha_A3": {
+              "mae": 0.04953711324598154,
+              "rmse": 0.07191000533848524
+            },
+            "isotropic_A3": {
+              "mae": 0.04680250587659088,
+              "rmse": 0.06215908045045479
+            },
+            "traceless_A3": {
+              "mae": 0.04399591348261129,
+              "rmse": 0.06231477973669066
+            }
+          },
+          "last_validation": {
+            "charge_e": {
+              "mae": 0.007316146143611702,
+              "rmse": 0.011093474775818091
+            },
+            "dipole_eA": {
+              "mae": 0.0409625693664145,
+              "rmse": 0.058958354729673305
+            },
+            "alpha_A3": {
+              "mae": 0.05391649860284393,
+              "rmse": 0.07665017896327192
+            },
+            "isotropic_A3": {
+              "mae": 0.06295817477025964,
+              "rmse": 0.08347210225419405
+            },
+            "traceless_A3": {
+              "mae": 0.04440708273076247,
+              "rmse": 0.05960469207081552
+            }
+          },
+          "last_test": {
+            "charge_e": {
+              "mae": 0.006813499340057863,
+              "rmse": 0.010592846226223836
+            },
+            "dipole_eA": {
+              "mae": 0.04099849990485159,
+              "rmse": 0.06958908034478524
+            },
+            "alpha_A3": {
+              "mae": 0.049172883964595016,
+              "rmse": 0.07177332832055396
+            },
+            "isotropic_A3": {
+              "mae": 0.046381829401358626,
+              "rmse": 0.06132946197177412
+            },
+            "traceless_A3": {
+              "mae": 0.04395462563432828,
+              "rmse": 0.06243110621285625
+            }
+          },
+          "group_mae": {
+            "charge_e": 0.0069081721159690804,
+            "dipole_eA": 0.04053317095712491,
+            "alpha_A3": 0.04953711324598154,
+            "isotropic_A3": 0.046802505876590864,
+            "traceless_A3": 0.04399591348261129
+          },
+          "max_net_charge_e": 3.3306690738754696e-16,
+          "selected_common_test": {
+            "charge_e": {
+              "mae": 0.00681887094996004,
+              "rmse": 0.012978247734138594
+            },
+            "dipole_eA": {
+              "mae": 0.048131255429676056,
+              "rmse": 0.0730622649899469
+            },
+            "alpha_A3": {
+              "mae": 0.06402567649466172,
+              "rmse": 0.11278178164426195
+            },
+            "isotropic_A3": {
+              "mae": 0.06286040478170887,
+              "rmse": 0.08766019168367295
+            },
+            "traceless_A3": {
+              "mae": 0.05407516888847685,
+              "rmse": 0.10078836177281524
+            }
+          },
+          "max_finite_field_error": {
+            "dipole_eA": 3.3430147539093014e-11,
+            "alpha_A3": 4.388756025264229e-11
+          },
+          "solvers": {
+            "qeq_stability_shift": {
+              "mean_abs": 0.0,
+              "max_abs": 0.0,
+              "nonzero": 0
+            },
+            "deq_stability_shift": {
+              "mean_abs": 0.0,
+              "max_abs": 0.0,
+              "nonzero": 0
+            },
+            "qeq_residual": {
+              "mean_abs": 2.7738793173790573e-11,
+              "max_abs": 5.091260746326043e-11,
+              "nonzero": 420
+            },
+            "deq_residual": {
+              "mean_abs": 1.0680940259228626e-16,
+              "max_abs": 2.498001805406602e-16,
+              "nonzero": 420
+            }
+          },
+          "max_solver_magnitude_all_partitions": {
+            "qeq_stability_shift": 0.0,
+            "deq_stability_shift": 0.0,
+            "qeq_residual": 5.345990317096039e-11,
+            "deq_residual": 4.440892098500626e-16
+          },
+          "last_common_test": {
+            "charge_e": {
+              "mae": 0.00686870173674346,
+              "rmse": 0.01310326999628502
+            },
+            "dipole_eA": {
+              "mae": 0.04849178844541848,
+              "rmse": 0.073324764690623
+            },
+            "alpha_A3": {
+              "mae": 0.06360341273010534,
+              "rmse": 0.112005953051212
+            },
+            "isotropic_A3": {
+              "mae": 0.06159280140454418,
+              "rmse": 0.08507963257351148
+            },
+            "traceless_A3": {
+              "mae": 0.05371499296821979,
+              "rmse": 0.10066024815832583
+            }
+          }
+        },
+        {
+          "selected_train": {
+            "charge_e": {
+              "mae": 0.0052753580475684405,
+              "rmse": 0.007111253992493996
+            },
+            "dipole_eA": {
+              "mae": 0.01411998779092618,
+              "rmse": 0.01852218476266175
+            },
+            "alpha_A3": {
+              "mae": 0.04434583693338507,
+              "rmse": 0.06125087648958049
+            },
+            "isotropic_A3": {
+              "mae": 0.05457666118720355,
+              "rmse": 0.06723529554300037
+            },
+            "traceless_A3": {
+              "mae": 0.03561148820485572,
+              "rmse": 0.04737940707899346
+            }
+          },
+          "seed": 27,
+          "selected_epoch": 91,
+          "validation": {
+            "charge_e": {
+              "mae": 0.008151084901163723,
+              "rmse": 0.012501722957899156
+            },
+            "dipole_eA": {
+              "mae": 0.03539877699657004,
+              "rmse": 0.050930379008922465
+            },
+            "alpha_A3": {
+              "mae": 0.057286288310470446,
+              "rmse": 0.07913845847972911
+            },
+            "isotropic_A3": {
+              "mae": 0.06525094456877191,
+              "rmse": 0.08060789408689734
+            },
+            "traceless_A3": {
+              "mae": 0.04825933267503379,
+              "rmse": 0.06400795326238495
+            }
+          },
+          "selected_test": {
+            "charge_e": {
+              "mae": 0.006972368505442117,
+              "rmse": 0.010270443906513283
+            },
+            "dipole_eA": {
+              "mae": 0.03986284803525371,
+              "rmse": 0.06133587885630384
+            },
+            "alpha_A3": {
+              "mae": 0.06271938944256124,
+              "rmse": 0.09087284650344939
+            },
+            "isotropic_A3": {
+              "mae": 0.06255716261225976,
+              "rmse": 0.07716802871399248
+            },
+            "traceless_A3": {
+              "mae": 0.054497243611275684,
+              "rmse": 0.07920167935785802
+            }
+          },
+          "last_validation": {
+            "charge_e": {
+              "mae": 0.007902324160015775,
+              "rmse": 0.012448676484865757
+            },
+            "dipole_eA": {
+              "mae": 0.03685161793967857,
+              "rmse": 0.055095628773462385
+            },
+            "alpha_A3": {
+              "mae": 0.05071679398700309,
+              "rmse": 0.0699032283832463
+            },
+            "isotropic_A3": {
+              "mae": 0.04631735252407148,
+              "rmse": 0.05849178337625879
+            },
+            "traceless_A3": {
+              "mae": 0.04556671363146279,
+              "rmse": 0.06120483448406584
+            }
+          },
+          "last_test": {
+            "charge_e": {
+              "mae": 0.006606920144758926,
+              "rmse": 0.009957253863202453
+            },
+            "dipole_eA": {
+              "mae": 0.03855474292952816,
+              "rmse": 0.06065504622548182
+            },
+            "alpha_A3": {
+              "mae": 0.05469397867116436,
+              "rmse": 0.08337407023232214
+            },
+            "isotropic_A3": {
+              "mae": 0.04698981212066468,
+              "rmse": 0.05949598219048224
+            },
+            "traceless_A3": {
+              "mae": 0.050670044362612604,
+              "rmse": 0.07596914914293033
+            }
+          },
+          "group_mae": {
+            "charge_e": 0.007060383735121421,
+            "dipole_eA": 0.039862848035253716,
+            "alpha_A3": 0.06271938944256125,
+            "isotropic_A3": 0.06255716261225976,
+            "traceless_A3": 0.05449724361127569
+          },
+          "max_net_charge_e": 3.0531133177191805e-16,
+          "selected_common_test": {
+            "charge_e": {
+              "mae": 0.0074250193473471915,
+              "rmse": 0.014492403405239588
+            },
+            "dipole_eA": {
+              "mae": 0.04672272787312041,
+              "rmse": 0.0889344139575965
+            },
+            "alpha_A3": {
+              "mae": 0.07817581873139545,
+              "rmse": 0.13823530183404778
+            },
+            "isotropic_A3": {
+              "mae": 0.05813739892842956,
+              "rmse": 0.08156614673940883
+            },
+            "traceless_A3": {
+              "mae": 0.07184526758270658,
+              "rmse": 0.1299666107448834
+            }
+          },
+          "max_finite_field_error": {
+            "dipole_eA": 2.5472624010092204e-11,
+            "alpha_A3": 4.717115587027365e-11
+          },
+          "solvers": {
+            "qeq_stability_shift": {
+              "mean_abs": 0.0,
+              "max_abs": 0.0,
+              "nonzero": 0
+            },
+            "deq_stability_shift": {
+              "mean_abs": 0.0,
+              "max_abs": 0.0,
+              "nonzero": 0
+            },
+            "qeq_residual": {
+              "mean_abs": 2.772515330434006e-11,
+              "max_abs": 5.2174708997654307e-11,
+              "nonzero": 420
+            },
+            "deq_residual": {
+              "mean_abs": 9.498024060372061e-17,
+              "max_abs": 3.3306690738754696e-16,
+              "nonzero": 420
+            }
+          },
+          "max_solver_magnitude_all_partitions": {
+            "qeq_stability_shift": 0.0,
+            "deq_stability_shift": 0.0,
+            "qeq_residual": 5.2526427651855556e-11,
+            "deq_residual": 3.885780586188048e-16
+          },
+          "last_common_test": {
+            "charge_e": {
+              "mae": 0.007126309916729775,
+              "rmse": 0.014400662795679097
+            },
+            "dipole_eA": {
+              "mae": 0.04625796077881189,
+              "rmse": 0.08863721476135547
+            },
+            "alpha_A3": {
+              "mae": 0.07006275969583192,
+              "rmse": 0.1264150859826552
+            },
+            "isotropic_A3": {
+              "mae": 0.0565794262695894,
+              "rmse": 0.0748834899142951
+            },
+            "traceless_A3": {
+              "mae": 0.06548900449066941,
+              "rmse": 0.11879223435654646
+            }
+          }
+        }
+      ],
+      "selected_common_test": {
+        "charge_e": {
+          "mae": {
+            "mean": 0.007115024922609514,
+            "sd": 0.0003033111249183872
+          },
+          "rmse": {
+            "mean": 0.013117829895690512,
+            "sd": 0.0013103700131270933
+          }
+        },
+        "dipole_eA": {
+          "mae": {
+            "mean": 0.04318018400335432,
+            "sd": 0.0073893242632765066
+          },
+          "rmse": {
+            "mean": 0.07422004101299877,
+            "sd": 0.01417100096262665
+          }
+        },
+        "alpha_A3": {
+          "mae": {
+            "mean": 0.07107435559346088,
+            "sd": 0.0070752187913901
+          },
+          "rmse": {
+            "mean": 0.12571540278018248,
+            "sd": 0.012731802581875193
+          }
+        },
+        "isotropic_A3": {
+          "mae": {
+            "mean": 0.06189670512758896,
+            "sd": 0.003382049384401167
+          },
+          "rmse": {
+            "mean": 0.08927711319439989,
+            "sd": 0.008633739999062856
+          }
+        },
+        "traceless_A3": {
+          "mae": {
+            "mean": 0.06351797638480917,
+            "sd": 0.008937414858879597
+          },
+          "rmse": {
+            "mean": 0.1144350967977954,
+            "sd": 0.014680151462362895
+          }
+        }
+      },
+      "last_common_test": {
+        "charge_e": {
+          "mae": {
+            "mean": 0.006978769762457434,
+            "sd": 0.00013282926602592712
+          },
+          "rmse": {
+            "mean": 0.013100774281647904,
+            "sd": 0.0013011381664884227
+          }
+        },
+        "dipole_eA": {
+          "mae": {
+            "mean": 0.043051710176503534,
+            "sd": 0.007570782570054197
+          },
+          "rmse": {
+            "mean": 0.07419868546452574,
+            "sd": 0.014022008952976974
+          }
+        },
+        "alpha_A3": {
+          "mae": {
+            "mean": 0.0678747897857666,
+            "sd": 0.0036994904793296183
+          },
+          "rmse": {
+            "mean": 0.12079286160207166,
+            "sd": 0.007708255145115356
+          }
+        },
+        "isotropic_A3": {
+          "mae": {
+            "mean": 0.0603496160234712,
+            "sd": 0.0033275810863286123
+          },
+          "rmse": {
+            "mean": 0.08544316924623419,
+            "sd": 0.010746060543061703
+          }
+        },
+        "traceless_A3": {
+          "mae": {
+            "mean": 0.060982642165239825,
+            "sd": 0.006354161291870659
+          },
+          "rmse": {
+            "mean": 0.11007414105524503,
+            "sd": 0.0090859965706059
+          }
+        }
+      },
+      "max_test_finite_field_error": {
+        "dipole_eA": 4.193245750627739e-11,
+        "alpha_A3": 5.5404625332045043e-11
+      },
+      "max_test_solver_magnitude": {
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "qeq_residual": 5.2174708997654307e-11,
+        "deq_residual": 3.3306690738754696e-16
+      },
+      "max_solver_magnitude_all_partitions": {
+        "qeq_stability_shift": 0.0,
+        "deq_stability_shift": 0.0,
+        "qeq_residual": 5.3509197073253745e-11,
+        "deq_residual": 4.440892098500626e-16
+      }
+    },
+    "mace": {
+      "architecture": {
+        "class": "AtomicDielectricMACE",
+        "hidden": "32x0e + 32x1o + 32x2e",
+        "readout": "16x0e + 16x1o + 16x2e",
+        "correlation": 3,
+        "max_ell": 2,
+        "radial_MLP": [
+          64,
+          64,
+          64
+        ],
+        "average_neighbors": 11.030133079847909,
+        "mace_torch": "0.3.16",
+        "e3nn": "0.4.4"
+      },
+      "parameters_in_optimizer_state": 136960,
+      "max_net_charge_e": 3.3306690738754696e-16,
+      "selected_train": {
+        "charge_e": {
+          "mae": {
+            "mean": 0.00533576409673451,
+            "sd": 0.0003292080149064098
+          },
+          "rmse": {
+            "mean": 0.0074205311948986295,
+            "sd": 0.000507661794864015
+          }
+        },
+        "dipole_eA": {
+          "mae": {
+            "mean": 0.015920663565639346,
+            "sd": 0.0020708272850563907
+          },
+          "rmse": {
+            "mean": 0.02174781386317075,
+            "sd": 0.0030227586513436044
+          }
+        },
+        "alpha_A3": {
+          "mae": {
+            "mean": 0.04582973826207534,
+            "sd": 0.004192264779241519
+          },
+          "rmse": {
+            "mean": 0.06738891924692585,
+            "sd": 0.006884168137025757
+          }
+        },
+        "isotropic_A3": {
+          "mae": {
+            "mean": 0.061458007672463434,
+            "sd": 0.009132384498046651
+          },
+          "rmse": {
+            "mean": 0.08456700080257261,
+            "sd": 0.01206533262813991
+          }
+        },
+        "traceless_A3": {
+          "mae": {
+            "mean": 0.03469692369182719,
+            "sd": 0.002332361010308839
+          },
+          "rmse": {
+            "mean": 0.04637623861473198,
+            "sd": 0.0029740996260487866
+          }
+        }
+      },
+      "validation": {
+        "charge_e": {
+          "mae": {
+            "mean": 0.007781530633049379,
+            "sd": 0.00019209774905834008
+          },
+          "rmse": {
+            "mean": 0.011103978749072214,
+            "sd": 0.00036849844379974265
+          }
+        },
+        "dipole_eA": {
+          "mae": {
+            "mean": 0.03436118291015728,
+            "sd": 0.0042965652280192185
+          },
+          "rmse": {
+            "mean": 0.04834286516479778,
+            "sd": 0.005169993526543697
+          }
+        },
+        "alpha_A3": {
+          "mae": {
+            "mean": 0.06795497750472951,
+            "sd": 0.0017725468959617695
+          },
+          "rmse": {
+            "mean": 0.09753004484643613,
+            "sd": 0.0036097779438593425
+          }
+        },
+        "isotropic_A3": {
+          "mae": {
+            "mean": 0.09858337984165462,
+            "sd": 0.014442051692660742
+          },
+          "rmse": {
+            "mean": 0.1256199065729411,
+            "sd": 0.014185666129590565
+          }
+        },
+        "traceless_A3": {
+          "mae": {
+            "mean": 0.04907096366364052,
+            "sd": 0.002829207936086119
+          },
+          "rmse": {
+            "mean": 0.06485506971983536,
+            "sd": 0.003829712043315791
+          }
+        }
+      },
+      "selected_test": {
+        "charge_e": {
+          "mae": {
+            "mean": 0.00728703890702426,
+            "sd": 9.215385665345584e-05
+          },
+          "rmse": {
+            "mean": 0.010858061696025866,
+            "sd": 0.0006944561036443463
+          }
+        },
+        "dipole_eA": {
+          "mae": {
+            "mean": 0.03998136029842518,
+            "sd": 0.0040281545027962655
+          },
+          "rmse": {
+            "mean": 0.0713499441030619,
+            "sd": 0.023510280600339984
+          }
+        },
+        "alpha_A3": {
+          "mae": {
+            "mean": 0.07082030366088625,
+            "sd": 0.0018934746948607883
+          },
+          "rmse": {
+            "mean": 0.11589262998610128,
+            "sd": 0.0051677784203676075
+          }
+        },
+        "isotropic_A3": {
+          "mae": {
+            "mean": 0.11081780748850452,
+            "sd": 0.008021487505189802
+          },
+          "rmse": {
+            "mean": 0.15740481401860243,
+            "sd": 0.013135565940581047
+          }
+        },
+        "traceless_A3": {
+          "mae": {
+            "mean": 0.04857006709332432,
+            "sd": 0.0013656434225758584
+          },
+          "rmse": {
+            "mean": 0.07143844988969046,
+            "sd": 0.008516347525426574
+          }
+        }
+      },
+      "last_test": {
+        "charge_e": {
+          "mae": {
+            "mean": 0.007066893338225762,
+            "sd": 0.0002146206016264374
+          },
+          "rmse": {
+            "mean": 0.01061288904060166,
+            "sd": 0.0009182828988861393
+          }
+        },
+        "dipole_eA": {
+          "mae": {
+            "mean": 0.03999804241093599,
+            "sd": 0.00545957091138223
+          },
+          "rmse": {
+            "mean": 0.07428100134912716,
+            "sd": 0.031298631763146526
+          }
+        },
+        "alpha_A3": {
+          "mae": {
+            "mean": 0.06838312267092388,
+            "sd": 0.0034070234247928328
+          },
+          "rmse": {
+            "mean": 0.11461543449080762,
+            "sd": 0.009221688234206998
+          }
+        },
+        "isotropic_A3": {
+          "mae": {
+            "mean": 0.10698311511622961,
+            "sd": 0.014630156755260562
+          },
+          "rmse": {
+            "mean": 0.1521935912982902,
+            "sd": 0.021676176186191432
+          }
+        },
+        "traceless_A3": {
+          "mae": {
+            "mean": 0.04721075163289432,
+            "sd": 0.002745180065632259
+          },
+          "rmse": {
+            "mean": 0.07231863135941224,
+            "sd": 0.01438909723119831
+          }
+        }
+      },
+      "group_mae": {
+        "charge_e": {
+          "mean": 0.007374001399254349,
+          "sd": 0.00010671294228427642
+        },
+        "dipole_eA": {
+          "mean": 0.03998136029842519,
+          "sd": 0.004028154502796265
+        },
+        "alpha_A3": {
+          "mean": 0.07082030366088625,
+          "sd": 0.0018934746948607954
+        },
+        "isotropic_A3": {
+          "mean": 0.11081780748850455,
+          "sd": 0.008021487505189788
+        },
+        "traceless_A3": {
+          "mean": 0.04857006709332432,
+          "sd": 0.0013656434225758575
+        }
+      },
+      "runs": [
+        {
+          "selected_train": {
+            "charge_e": {
+              "mae": 0.005104574852417093,
+              "rmse": 0.007027222211439126
+            },
+            "dipole_eA": {
+              "mae": 0.014331827975761218,
+              "rmse": 0.019505313668320895
+            },
+            "alpha_A3": {
+              "mae": 0.041181953300966335,
+              "rmse": 0.05969287801871676
+            },
+            "isotropic_A3": {
+              "mae": 0.05091289765622337,
+              "rmse": 0.07072900436937705
+            },
+            "traceless_A3": {
+              "mae": 0.03250559118801367,
+              "rmse": 0.04353974046542169
+            }
+          },
+          "seed": 7,
+          "selected_epoch": 111,
+          "validation": {
+            "charge_e": {
+              "mae": 0.007645023710332063,
+              "rmse": 0.01093747163194765
+            },
+            "dipole_eA": {
+              "mae": 0.03278756770992176,
+              "rmse": 0.04494864282539927
+            },
+            "alpha_A3": {
+              "mae": 0.06838075725140441,
+              "rmse": 0.09912641149851523
+            },
+            "isotropic_A3": {
+              "mae": 0.10950734431695938,
+              "rmse": 0.13503825179703727
+            },
+            "traceless_A3": {
+              "mae": 0.04641943519859811,
+              "rmse": 0.06121766335875858
+            }
+          },
+          "selected_test": {
+            "charge_e": {
+              "mae": 0.0073882946829537345,
+              "rmse": 0.011656765174764432
+            },
+            "dipole_eA": {
+              "mae": 0.044532647994097126,
+              "rmse": 0.09820821354030984
+            },
+            "alpha_A3": {
+              "mae": 0.06901857849576916,
+              "rmse": 0.11796092200527757
+            },
+            "isotropic_A3": {
+              "mae": 0.10454632530658238,
+              "rmse": 0.14808394718203396
+            },
+            "traceless_A3": {
+              "mae": 0.05013872724895047,
+              "rmse": 0.08127213944108629
+            }
+          },
+          "last_validation": {
+            "charge_e": {
+              "mae": 0.007479844713958974,
+              "rmse": 0.010762687268875918
+            },
+            "dipole_eA": {
+              "mae": 0.033908048607600064,
+              "rmse": 0.046364113792591824
+            },
+            "alpha_A3": {
+              "mae": 0.06800268351872778,
+              "rmse": 0.099271323533687
+            },
+            "isotropic_A3": {
+              "mae": 0.11136872517440452,
+              "rmse": 0.1379598209869513
+            },
+            "traceless_A3": {
+              "mae": 0.04486859948377691,
+              "rmse": 0.059249401745610414
+            }
+          },
+          "last_test": {
+            "charge_e": {
+              "mae": 0.00728641081854961,
+              "rmse": 0.011632978856954454
+            },
+            "dipole_eA": {
+              "mae": 0.046302180597444266,
+              "rmse": 0.1101837560127419
+            },
+            "alpha_A3": {
+              "mae": 0.06632180177866186,
+              "rmse": 0.1200259429067835
+            },
+            "isotropic_A3": {
+              "mae": 0.09691932605696062,
+              "rmse": 0.13982027693007187
+            },
+            "traceless_A3": {
+              "mae": 0.05031571258258934,
+              "rmse": 0.08882374132926658
+            }
+          },
+          "group_mae": {
+            "charge_e": 0.007497188527433216,
+            "dipole_eA": 0.044532647994097126,
+            "alpha_A3": 0.06901857849576916,
+            "isotropic_A3": 0.1045463253065824,
+            "traceless_A3": 0.05013872724895047
+          },
+          "max_net_charge_e": 2.220446049250313e-16,
+          "selected_common_test": {
+            "charge_e": {
+              "mae": 0.007492208426008353,
+              "rmse": 0.013505023483264553
+            },
+            "dipole_eA": {
+              "mae": 0.03527732243431194,
+              "rmse": 0.060310963353250036
+            },
+            "alpha_A3": {
+              "mae": 0.0721589614062389,
+              "rmse": 0.14474047187859412
+            },
+            "isotropic_A3": {
+              "mae": 0.10981542356859447,
+              "rmse": 0.2040307835070309
+            },
+            "traceless_A3": {
+              "mae": 0.05004821536632852,
+              "rmse": 0.08410479966569757
+            }
+          },
+          "last_common_test": {
+            "charge_e": {
+              "mae": 0.007378979390655775,
+              "rmse": 0.013345110278537142
+            },
+            "dipole_eA": {
+              "mae": 0.034561379458285565,
+              "rmse": 0.058271476105399234
+            },
+            "alpha_A3": {
+              "mae": 0.06815870009378572,
+              "rmse": 0.14062040035518597
+            },
+            "isotropic_A3": {
+              "mae": 0.10218145791253104,
+              "rmse": 0.19891452593867096
+            },
+            "traceless_A3": {
+              "mae": 0.048002928770372454,
+              "rmse": 0.08114863391487695
+            }
+          }
+        },
+        {
+          "selected_train": {
+            "charge_e": {
+              "mae": 0.005190032166352963,
+              "rmse": 0.007240753049079387
+            },
+            "dipole_eA": {
+              "mae": 0.015167493965376935,
+              "rmse": 0.02055271672381395
+            },
+            "alpha_A3": {
+              "mae": 0.04698160036941606,
+              "rmse": 0.0695135759995315
+            },
+            "isotropic_A3": {
+              "mae": 0.06669994113248653,
+              "rmse": 0.09008791373428686
+            },
+            "traceless_A3": {
+              "mae": 0.03443669382835246,
+              "rmse": 0.046117890757389764
+            }
+          },
+          "seed": 17,
+          "selected_epoch": 96,
+          "validation": {
+            "charge_e": {
+              "mae": 0.008001197238589669,
+              "rmse": 0.011526345324257248
+            },
+            "dipole_eA": {
+              "mae": 0.03922270205341703,
+              "rmse": 0.05429300750033039
+            },
+            "alpha_A3": {
+              "mae": 0.06600831826845048,
+              "rmse": 0.0933973140341444
+            },
+            "isotropic_A3": {
+              "mae": 0.082209335140829,
+              "rmse": 0.10930451995847078
+            },
+            "traceless_A3": {
+              "mae": 0.05204944237389678,
+              "rmse": 0.06885176522313723
+            }
+          },
+          "selected_test": {
+            "charge_e": {
+              "mae": 0.007208077572802568,
+              "rmse": 0.010520547200103168
+            },
+            "dipole_eA": {
+              "mae": 0.03687483503196397,
+              "rmse": 0.061342551051172624
+            },
+            "alpha_A3": {
+              "mae": 0.0727938200748909,
+              "rmse": 0.11970591214973819
+            },
+            "isotropic_A3": {
+              "mae": 0.11985656858851952,
+              "rmse": 0.17242788096512512
+            },
+            "traceless_A3": {
+              "mae": 0.0476462345254334,
+              "rmse": 0.06647591563034728
+            }
+          },
+          "last_validation": {
+            "charge_e": {
+              "mae": 0.007954155491921976,
+              "rmse": 0.011536710490767892
+            },
+            "dipole_eA": {
+              "mae": 0.04043806171728625,
+              "rmse": 0.05636307837210325
+            },
+            "alpha_A3": {
+              "mae": 0.06586461804474761,
+              "rmse": 0.09142383021637823
+            },
+            "isotropic_A3": {
+              "mae": 0.08240162502025505,
+              "rmse": 0.10563233790851143
+            },
+            "traceless_A3": {
+              "mae": 0.05155099823544727,
+              "rmse": 0.06810961601781236
+            }
+          },
+          "last_test": {
+            "charge_e": {
+              "mae": 0.007056739113607543,
+              "rmse": 0.010353455499519259
+            },
+            "dipole_eA": {
+              "mae": 0.03686317304056079,
+              "rmse": 0.059914105279408054
+            },
+            "alpha_A3": {
+              "mae": 0.07231568348602523,
+              "rmse": 0.1198527449126733
+            },
+            "isotropic_A3": {
+              "mae": 0.12376582234164817,
+              "rmse": 0.17722255281901764
+            },
+            "traceless_A3": {
+              "mae": 0.04510561690953651,
+              "rmse": 0.06241316143682491
+            }
+          },
+          "group_mae": {
+            "charge_e": 0.007309887787695178,
+            "dipole_eA": 0.03687483503196397,
+            "alpha_A3": 0.07279382007489091,
+            "isotropic_A3": 0.11985656858851951,
+            "traceless_A3": 0.04764623452543341
+          },
+          "max_net_charge_e": 2.220446049250313e-16,
+          "selected_common_test": {
+            "charge_e": {
+              "mae": 0.007307212269681401,
+              "rmse": 0.013202135409449792
+            },
+            "dipole_eA": {
+              "mae": 0.04125377447226459,
+              "rmse": 0.06689015789241126
+            },
+            "alpha_A3": {
+              "mae": 0.08138145097795552,
+              "rmse": 0.16166243668073696
+            },
+            "isotropic_A3": {
+              "mae": 0.1322931770862621,
+              "rmse": 0.2491657351577603
+            },
+            "traceless_A3": {
+              "mae": 0.04988941061109337,
+              "rmse": 0.07375786223391764
+            }
+          },
+          "last_common_test": {
+            "charge_e": {
+              "mae": 0.007269841128785081,
+              "rmse": 0.013059807417941695
+            },
+            "dipole_eA": {
+              "mae": 0.04250489571773325,
+              "rmse": 0.06674351027050072
+            },
+            "alpha_A3": {
+              "mae": 0.07762257660026298,
+              "rmse": 0.1563125684896414
+            },
+            "isotropic_A3": {
+              "mae": 0.12350667243439874,
+              "rmse": 0.24177117626213773
+            },
+            "traceless_A3": {
+              "mae": 0.048031532405265094,
+              "rmse": 0.07035044546721984
+            }
+          }
+        },
+        {
+          "selected_train": {
+            "charge_e": {
+              "mae": 0.005712685271433475,
+              "rmse": 0.007993618324177375
+            },
+            "dipole_eA": {
+              "mae": 0.018262668755779886,
+              "rmse": 0.025185411197377414
+            },
+            "alpha_A3": {
+              "mae": 0.04932566111584363,
+              "rmse": 0.07296030372252925
+            },
+            "isotropic_A3": {
+              "mae": 0.06676118422868041,
+              "rmse": 0.09288408430405391
+            },
+            "traceless_A3": {
+              "mae": 0.03714848605911545,
+              "rmse": 0.0494710846213845
+            }
+          },
+          "seed": 27,
+          "selected_epoch": 74,
+          "validation": {
+            "charge_e": {
+              "mae": 0.007698370950226406,
+              "rmse": 0.010848119291011748
+            },
+            "dipole_eA": {
+              "mae": 0.03107327896713304,
+              "rmse": 0.0457869451686637
+            },
+            "alpha_A3": {
+              "mae": 0.0694758569943336,
+              "rmse": 0.10006640900664876
+            },
+            "isotropic_A3": {
+              "mae": 0.10403346006717551,
+              "rmse": 0.1325169479633152
+            },
+            "traceless_A3": {
+              "mae": 0.04874401341842667,
+              "rmse": 0.0644957805776103
+            }
+          },
+          "selected_test": {
+            "charge_e": {
+              "mae": 0.007264744465316479,
+              "rmse": 0.010396872713209998
+            },
+            "dipole_eA": {
+              "mae": 0.03853659786921444,
+              "rmse": 0.054499067717703284
+            },
+            "alpha_A3": {
+              "mae": 0.07064851241199868,
+              "rmse": 0.1100110558032881
+            },
+            "isotropic_A3": {
+              "mae": 0.1080505285704117,
+              "rmse": 0.15170261390864828
+            },
+            "traceless_A3": {
+              "mae": 0.04792523950558911,
+              "rmse": 0.06656729459763781
+            }
+          },
+          "last_validation": {
+            "charge_e": {
+              "mae": 0.007051513497242078,
+              "rmse": 0.0101353003496786
+            },
+            "dipole_eA": {
+              "mae": 0.03394633305230849,
+              "rmse": 0.0493209387580378
+            },
+            "alpha_A3": {
+              "mae": 0.06833391961791481,
+              "rmse": 0.09958792916521063
+            },
+            "isotropic_A3": {
+              "mae": 0.10881763717176854,
+              "rmse": 0.1361380603826566
+            },
+            "traceless_A3": {
+              "mae": 0.04641200768437462,
+              "rmse": 0.06115470933485873
+            }
+          },
+          "last_test": {
+            "charge_e": {
+              "mae": 0.006857530082520135,
+              "rmse": 0.009852232765331264
+            },
+            "dipole_eA": {
+              "mae": 0.03682877359480292,
+              "rmse": 0.052745142755231504
+            },
+            "alpha_A3": {
+              "mae": 0.06651188274808456,
+              "rmse": 0.103967615652966
+            },
+            "isotropic_A3": {
+              "mae": 0.10026419695008008,
+              "rmse": 0.13953794414578108
+            },
+            "traceless_A3": {
+              "mae": 0.04621092540655712,
+              "rmse": 0.06571899131214524
+            }
+          },
+          "group_mae": {
+            "charge_e": 0.007314927882634651,
+            "dipole_eA": 0.03853659786921445,
+            "alpha_A3": 0.07064851241199868,
+            "isotropic_A3": 0.10805052857041171,
+            "traceless_A3": 0.0479252395055891
+          },
+          "max_net_charge_e": 3.3306690738754696e-16,
+          "selected_common_test": {
+            "charge_e": {
+              "mae": 0.007883097587297305,
+              "rmse": 0.01391312174098616
+            },
+            "dipole_eA": {
+              "mae": 0.04282783317238975,
+              "rmse": 0.0721634509461266
+            },
+            "alpha_A3": {
+              "mae": 0.07965298745061022,
+              "rmse": 0.1596338005720037
+            },
+            "isotropic_A3": {
+              "mae": 0.1342962663421377,
+              "rmse": 0.2480832234085544
+            },
+            "traceless_A3": {
+              "mae": 0.04700307518869708,
+              "rmse": 0.07048301241766936
+            }
+          },
+          "last_common_test": {
+            "charge_e": {
+              "mae": 0.007430695713753498,
+              "rmse": 0.01304965418950954
+            },
+            "dipole_eA": {
+              "mae": 0.040732597326562626,
+              "rmse": 0.0675861620658767
+            },
+            "alpha_A3": {
+              "mae": 0.07406769864471152,
+              "rmse": 0.14874991025781964
+            },
+            "isotropic_A3": {
+              "mae": 0.11811514206187526,
+              "rmse": 0.22836650358775487
+            },
+            "traceless_A3": {
+              "mae": 0.045416609712146686,
+              "rmse": 0.06886786247162541
+            }
+          }
+        }
+      ],
+      "selected_common_test": {
+        "charge_e": {
+          "mae": {
+            "mean": 0.007560839427662352,
+            "sd": 0.00029401298534659345
+          },
+          "rmse": {
+            "mean": 0.013540093544566834,
+            "sd": 0.0003567882044122184
+          }
+        },
+        "dipole_eA": {
+          "mae": {
+            "mean": 0.039786310026322096,
+            "sd": 0.003983420894976586
+          },
+          "rmse": {
+            "mean": 0.06645485739726263,
+            "sd": 0.005938221991945964
+          }
+        },
+        "alpha_A3": {
+          "mae": {
+            "mean": 0.07773113327826821,
+            "sd": 0.004902419919786222
+          },
+          "rmse": {
+            "mean": 0.15534556971044491,
+            "sd": 0.009240125331009262
+          }
+        },
+        "isotropic_A3": {
+          "mae": {
+            "mean": 0.1254682889989981,
+            "sd": 0.013592727422356947
+          },
+          "rmse": {
+            "mean": 0.23375991402444854,
+            "sd": 0.0257518709788829
+          }
+        },
+        "traceless_A3": {
+          "mae": {
+            "mean": 0.048980233722039655,
+            "sd": 0.0017141095755663818
+          },
+          "rmse": {
+            "mean": 0.0761152247724282,
+            "sd": 0.007110284140673685
+          }
+        }
+      },
+      "last_common_test": {
+        "charge_e": {
+          "mae": {
+            "mean": 0.007359838744398117,
+            "sd": 8.211773639544045e-05
+          },
+          "rmse": {
+            "mean": 0.013151523961996125,
+            "sd": 0.00016772751257869908
+          }
+        },
+        "dipole_eA": {
+          "mae": {
+            "mean": 0.039266290834193814,
+            "sd": 0.004169820582255264
+          },
+          "rmse": {
+            "mean": 0.06420038281392555,
+            "sd": 0.005151841086530997
+          }
+        },
+        "alpha_A3": {
+          "mae": {
+            "mean": 0.07328299177958673,
+            "sd": 0.00478048776597049
+          },
+          "rmse": {
+            "mean": 0.14856095970088232,
+            "sd": 0.007847790257437424
+          }
+        },
+        "isotropic_A3": {
+          "mae": {
+            "mean": 0.11460109080293501,
+            "sd": 0.011088399829946785
+          },
+          "rmse": {
+            "mean": 0.22301740192952121,
+            "sd": 0.02192333883443772
+          }
+        },
+        "traceless_A3": {
+          "mae": {
+            "mean": 0.04715035696259475,
+            "sd": 0.0015015372750316327
+          },
+          "rmse": {
+            "mean": 0.07345564728457406,
+            "sd": 0.006703435354743164
+          }
+        }
+      }
+    }
+  },
+  "common_test": {
+    "reference": "https://huggingface.co/datasets/FonaTech/E3-miu-GNN/resolve/d1390bb8f484a4d1dee6ff1d6a762813c1e8548d/canonical/neo_tiny_l1_l2_l3.h5",
+    "file_sha256": "5d3668abb3ce44780447e34d3d802b703c3d724b3f5e09272d05c5034a6ef7ec",
+    "identical_rows_by_partition": {
+      "train": 246,
+      "val": 24,
+      "test": 32
+    },
+    "groups": 17,
+    "standard_rows_in_tiny_order": [
+      23025,
+      23027,
+      23120,
+      23449,
+      23457,
+      24070,
+      24079,
+      24150,
+      24151,
+      24344,
+      24356,
+      24682,
+      24687,
+      24711,
+      24716,
+      24763,
+      24779,
+      24903,
+      24904,
+      25144,
+      25159,
+      25772,
+      25779,
+      25996,
+      25998,
+      26003,
+      26015,
+      26229,
+      26238,
+      26392,
+      26395,
+      26530
+    ]
+  },
+  "paired_group_definition": "E3-miu-GNN minus AtomicDielectricMACE. Average each group's MAE over the fitted seeds, then compare the paired groups. Omission keeps the weights fixed and drops one test group.",
+  "paired_groups": {
+    "charge_e": {
+      "groups": 21,
+      "lower_e3": 12,
+      "lower_mace": 9,
+      "equal": 0,
+      "mean": 0.000624622277276045,
+      "median": -0.00026844309474216305,
+      "omit_one_group_min_mean": -0.00038164854481666374,
+      "omit_one_group_max_mean": 0.0007484357834989826
+    },
+    "dipole_eA": {
+      "groups": 21,
+      "lower_e3": 12,
+      "lower_mace": 9,
+      "equal": 0,
+      "mean": 0.005887624211878641,
+      "median": -6.0919135672393016e-05,
+      "omit_one_group_min_mean": -0.00031421173290646295,
+      "omit_one_group_max_mean": 0.007251956215516523
+    },
+    "alpha_A3": {
+      "groups": 21,
+      "lower_e3": 15,
+      "lower_mace": 6,
+      "equal": 0,
+      "mean": -0.01122851243872168,
+      "median": -0.01064168068530888,
+      "omit_one_group_min_mean": -0.01297032765517723,
+      "omit_one_group_max_mean": -0.00788533359909656
+    },
+    "isotropic_A3": {
+      "groups": 21,
+      "lower_e3": 18,
+      "lower_mace": 3,
+      "equal": 0,
+      "mean": -0.051035440660273025,
+      "median": -0.03805555317902575,
+      "omit_one_group_min_mean": -0.054382621358662966,
+      "omit_one_group_max_mean": -0.043408175984224764
+    },
+    "traceless_A3": {
+      "groups": 21,
+      "lower_e3": 5,
+      "lower_mace": 16,
+      "equal": 0,
+      "mean": 0.00540149745617257,
+      "median": 0.004749796517253865,
+      "omit_one_group_min_mean": 0.004012297300667588,
+      "omit_one_group_max_mean": 0.006952120775915642
+    }
+  },
+  "dataset": "QM7-X in Neo Standard",
+  "source": "https://huggingface.co/datasets/FonaTech/E3-miu-GNN/resolve/d1390bb8f484a4d1dee6ff1d6a762813c1e8548d/canonical/neo_mixed_l1_l2_l3.h5",
+  "file_sha256": "8770ee2c21d36fb6f6d6ab6406b855d266c02c0d198073055ec45146ff9f9ae9",
+  "sizes": {
+    "train": {
+      "samples": 3320,
+      "groups": 166,
+      "atoms": 42080
+    },
+    "val": {
+      "samples": 320,
+      "groups": 16,
+      "atoms": 3980
+    },
+    "test": {
+      "samples": 420,
+      "groups": 21,
+      "atoms": 5280
+    }
+  },
+  "training": {
+    "optimizer": "Adam AMSGrad",
+    "schedule": "cosine by epoch",
+    "initial_lr": 0.003,
+    "minimum_lr": 3e-05,
+    "clip_norm": 10.0,
+    "batch_size": 16,
+    "epochs": 180,
+    "threads": 1
+  },
+  "dtype": "float64",
+  "channels": 32,
+  "cutoff_A": 5.0,
+  "depth": 2,
+  "bessel_functions": 8,
+  "numpy": "1.26.4",
+  "torch": "2.10.0",
+  "h5py": "3.16.0",
+  "controls": {
+    "elements": [
+      1,
+      6,
+      7,
+      8,
+      16,
+      17
+    ],
+    "charge": [
+      0.13608691972489873,
+      0.007350436780863976,
+      -0.0826078555579315,
+      -0.1264951856094222,
+      0.12982241800178715,
+      -0.06415673334021078
+    ],
+    "alpha": [
+      0.3215129113217638,
+      1.706212043081572,
+      1.1810076726106558,
+      0.6178660236209352,
+      2.6674413953253984,
+      2.108769776839398
+    ],
+    "scales": [
+      0.1423759708163097,
+      0.4548223323886599,
+      2.3812810569322043
+    ]
+  },
+  "zero_test": {
+    "charge_e": {
+      "mae": 0.0983370278409091,
+      "rmse": 0.13433397321717921
+    },
+    "dipole_eA": {
+      "mae": 0.33887737777777777,
+      "rmse": 0.44795813859855715
+    },
+    "alpha_A3": {
+      "mae": 5.164885670821035,
+      "rmse": 7.765151922093546
+    },
+    "isotropic_A3": {
+      "mae": 12.75294065612229,
+      "rmse": 12.799367583017789
+    },
+    "traceless_A3": {
+      "mae": 1.6513680994786901,
+      "rmse": 2.3852982059812886
+    },
+    "group_mae": {
+      "charge_e": 0.09773357838471053,
+      "dipole_eA": 0.33887737777777777,
+      "alpha_A3": 5.164885670821034,
+      "isotropic_A3": 12.752940656122288,
+      "traceless_A3": 1.6513680994786901
+    }
+  },
+  "elemental_test": {
+    "charge_e": {
+      "mae": 0.05222489106402658,
+      "rmse": 0.08399680901309846
+    },
+    "dipole_eA": {
+      "mae": 0.17202982879296858,
+      "rmse": 0.23458046225627335
+    },
+    "alpha_A3": {
+      "mae": 1.664086845928087,
+      "rmse": 2.399185315072354
+    },
+    "isotropic_A3": {
+      "mae": 0.35343062522050983,
+      "rmse": 0.4464615703549768
+    },
+    "traceless_A3": {
+      "mae": 1.6513680994786903,
+      "rmse": 2.3852982059812886
+    },
+    "group_mae": {
+      "charge_e": 0.051813398708157,
+      "dipole_eA": 0.17202982879296858,
+      "alpha_A3": 1.6640868459280869,
+      "isotropic_A3": 0.3534306252205099,
+      "traceless_A3": 1.6513680994786901
+    }
+  }
+}

@@ -24,8 +24,7 @@ def _epc_contract(out, bec, positions, rows, xp, *, target=None, tape=None, repl
         r = row.band
         n, k = len(row.masses), len(r.k)
         d = _physical_bands(r,out["H_realspace"].shape[1]*n)
-        born = _epc_neutral_born(bec[r.nodes] if row.born_input is None else
-                                  _barray(row.born_input, bec, xp), xp)
+        born = _epc_physical_born(row, bec[r.nodes], xp)
         charges.append(born)
         alpha = out["static_polarizability_reduced"][i]
         p = out["zero_gap_prob"][i]

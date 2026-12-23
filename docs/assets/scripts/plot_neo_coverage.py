@@ -100,7 +100,7 @@ def plot(totals, fractions, output: Path):
 
     fig.text(.015, .903, "a", weight="bold", color=NAVY, size=12)
     fig.text(.481, .903, "b", weight="bold", color=NAVY, size=12)
-    fig.text(.5, .038, "Canonical Neo collections, July 2026     ·     The count axis and the colour scale are logarithmic.",
+    fig.text(.5, .038, "Canonical Neo collections, July 2026     ·     The count axis and the color scale are logarithmic.",
              ha="center", color=NAVY, size=9)
     output.parent.mkdir(exist_ok=True, parents=True)
     fig.savefig(output, dpi=300, facecolor="white",

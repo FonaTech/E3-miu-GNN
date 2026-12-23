@@ -5,7 +5,7 @@ class UniversalOpticalKernel(torch.nn.Module):
 
     Static and interband RPA share positive Gram residues. BSE reweights
     those residues at independent poles. SHG has its own two-photon poles.
-    Interband damping has a retarded continuum threshold. Finite-resolution
+    Interband damping has a retarded continuum threshold. Conducting
     Drude poles add the intraband response along periodic directions.
     """
     _version = 12
@@ -364,7 +364,7 @@ class UniversalOpticalKernel(torch.nn.Module):
             if strength is None:
                 strength=prior["drude_weight"]*torch.exp(6.*torch.tanh(self.drude_scale(pooled)[:,0]/6.))
             gamma=.05+.25*torch.nn.functional.softplus(self.drude_gamma(pooled)[:,0])
-            drude=gamma,strength,max(self.bank.gamma_floor,.02),state.geometry.parallel
+            drude=gamma,strength,state.geometry.parallel
         return _linear_observation_views(eta,physical,axes,banks,prior["egap"],
             prior.get("ipa_zero_gap_prob",prior["p_metal"]),components["rank2"],
             components.get("reaction"),components.get("charge_vertices"),drude,
@@ -419,7 +419,7 @@ class UniversalOpticalKernel(torch.nn.Module):
             geo = state.geometry
             values = _ipa_blend(spectra, rows, geo.periodic_axes.detach().cpu().numpy().reshape(-1, 3),
                                 geo.measure(), geo.parallel, {k: getattr(self, k) for k in _IPA_PARAMETERS},
-                                {channel: grid}, self.ipa_mode, width, max(self.bank.gamma_floor, .02), torch,
+                                {channel: grid}, self.ipa_mode, width, 0., torch,
                                 components["pooled"], components["atom_count"],
                                 field_model=self.field_model, mixing_rule=self.mixing_rule,
                                 positions=state.positions, owner=state.node_batch,
@@ -456,7 +456,7 @@ class UniversalOpticalKernel(torch.nn.Module):
                                                        offset=components.get("inline_offset"))
         if channel in ("rpa", "bse"):
             real, imaginary = None,None
-            if regular:
+            if regular and channel != "bse":
                 real, imaginary = _causal_interband_kernel(centers, widths, dc, grid, edge, metal, torch)
             residues = components["rank2"]
             if channel == "bse":
@@ -464,15 +464,16 @@ class UniversalOpticalKernel(torch.nn.Module):
                 split = ((geometry.dimension > 0) & (geometry.dimension < 3))[:, None, None]
                 residues = _bse_residues(residues, self.bse_gain(pooled), self.bse_gain_perp(pooled),
                                          geometry.perpendicular * split, torch)
-                if capacity is not None:
-                    moment = _electronic_moment(centers, widths, dc, edge, metal, residues, torch)
-                    residues = residues*_oscillator_factor(moment, capacity, torch)[:,None,None,None]
+                eta = sensor = None
+                if bse_observation is not None:
+                    eta = grid.new_tensor(bse_observation).reshape(-1)
+                    sensor = grid if bse_frames is None else _bse_resonant_grid(
+                        grid, bse_frames, prior["qp_direct_gap_ev"], prior["direct_gap_ev"],
+                        prior["ipa_direct_gap_ev"], torch)
+                (real, imaginary), view, residues = _exciton_channel(
+                    centers, widths, dc, grid, edge, prior["e_binding"], metal, residues,
+                    capacity, torch, observation=eta, sensor=sensor)
             if channel == "bse" and bse_observation is not None:
-                eta = grid.new_tensor(bse_observation).reshape(-1)
-                sensor = grid if bse_frames is None else _bse_resonant_grid(
-                    grid, bse_frames, prior["qp_direct_gap_ev"], prior["direct_gap_ev"], prior["ipa_direct_gap_ev"], torch)
-                view = _bse_observed_kernel(centers, widths, dc, sensor, edge, metal,
-                                            (real, imaginary), eta, torch)
                 values = torch.einsum("bfpc,bpij->bfijc", torch.stack(view, dim=-1), residues)
                 observed_bse = self.project_spectrum(values, state.geometry)
             moments = None
@@ -498,17 +499,14 @@ class UniversalOpticalKernel(torch.nn.Module):
             if channel == "rpa" and return_interband:
                 interband = self.project_spectrum(torch.stack((real, imaginary), dim=-1), state.geometry)
             if channel == "rpa" and getattr(self, "enable_drude", True) and bool((state.geometry.dimension > 0).any()):
-                # The regularized conductor DC is defined at a fixed positive
-                # imaginary frequency. Sampling the same material more finely
-                # cannot change that frequency or the material relaxation rate.
-                resolution = max(self.bank.gamma_floor, .02)
+                # The unbroadened carrier term uses the regular part at DC.
                 gamma = .05 + .25 * torch.nn.functional.softplus(
                     self.drude_gamma(pooled)[:, 0])
                 weight = components.get("effective_drude")
                 if weight is None:
                     weight = prior["drude_weight"] * torch.exp(
                         6. * torch.tanh(self.drude_scale(pooled)[:, 0] / 6.))
-                dr, di = _retarded_drude(grid, gamma, weight, resolution)
+                dr, di = _retarded_drude(grid, gamma, weight)
                 parallel = state.geometry.parallel[:, None]
                 real = real + dr[:, :, None, None] * parallel
                 imaginary = imaginary + di[:, :, None, None] * parallel

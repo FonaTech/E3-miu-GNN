@@ -8,51 +8,13 @@ copyright or establish ownership of another person's contribution.
 
 ## Current license and scope
 
-Original project source code and original project documentation in this
-release are offered under the [E3-miu-GNN Research and Non-Commercial License,
-version 1.0](LICENSE), unless a file-specific or third-party notice applies.
-License reference: `LicenseRef-E3-miu-GNN-Research-NonCommercial-1.0`.
-This is a custom reference, not an SPDX-listed or OSI-approved license.
+The [E3-miu-GNN Research and Non-Commercial License v1.0](LICENSE) governs the project's original code and documentation. Its identifier is `LicenseRef-E3-miu-GNN-Research-NonCommercial-1.0`. The grant covers qualifying noncommercial research, teaching, study, evaluation, modification, and redistribution.
 
-The project is **source-available, not GNU GPL or OSI open-source software**.
-Qualifying non-commercial research, education, study, evaluation, modification,
-and sharing are permitted without a license fee. Commercial use requires
-prior written authorization from the relevant rightsholders. Enterprise
-internal R&D, commercial model training, hosted commercial services, paid
-consulting, and software sales are included in the commercial-use definition,
-even when no program copy is distributed.
-
-Preserve the attribution to **Yufeng Zhan and Guohua Hu** when distributing
-copies or substantial portions. Modified distributions must identify changes,
-provide complete corresponding source, and use the same license. See the
-operative [LICENSE](LICENSE) for the complete definitions and conditions;
-publication citation is requested, not an additional license condition.
-
-The license does **not** relicense datasets, model checkpoints, third-party
-software, or independent scientific results. It grants rights only to the
-extent each licensor is authorized to grant them.
+Distribute the license and this notice with the software. Preserve the attribution to **Yufeng Zhan and Guohua Hu**, copyright notices, and applicable third-party notices. Section 4 requires modified distributions to identify the changes, provide the corresponding source, and carry the same license.
 
 ## Commercial authorization
 
-To request the appropriate licensing contact, use the maintainers' published
-contact details on the [project repository](https://github.com/FonaTech/E3-miu-GNN)
-or open a [licensing inquiry](https://github.com/FonaTech/E3-miu-GNN/issues).
-Identify the intended user or organization, version, use, distribution or
-hosting model, and third-party components. Keep confidential information out
-of public issues. A request, silence, or an informal discussion is not
-authorization; obtain an express written agreement from all relevant
-rightsholders or their authorized representatives before commercial use.
-No commercial agreement or third-party permission is supplied by this notice.
-
-## Historical MIT grants
-
-The local license declaration changed on 17 September 2026. The previous
-MIT text and copyright notice are preserved verbatim in
-[MIT-HISTORICAL.txt](docs/licensing/MIT-HISTORICAL.txt). Valid earlier MIT
-grants and rights in material lawfully available under those grants are not
-revoked. The historical file is not a new offer to license all later code
-under MIT. See [the history record](docs/licensing/README.md) and the
-[Chinese licensing rationale](docs/LICENSE_RATIONALE.md).
+Commercial use requires prior written authorization from the relevant rightsholders. Section 1 covers corporate research, commercial model training, paid services, and software sales. Contact the maintainers through the [repository](https://github.com/FonaTech/E3-miu-GNN) or a [licensing inquiry](https://github.com/FonaTech/E3-miu-GNN/issues). Describe the intended use, parties, version, hosting arrangement, and external dependencies. Share confidential details privately.
 
 ## Dataset boundary
 
@@ -66,7 +28,7 @@ continues to apply. In particular:
 - The transformed `BEC/H2O`, `BEC/MAPbI3`, and `BEC/dimer` records remain
   blocked from public redistribution until archive-level rights are confirmed.
 
-The [source ledger](https://huggingface.co/datasets/FonaTech/E3-miu-GNN/blob/main/LICENSES_AND_ATTRIBUTION.md) gives the attribution and distribution conditions for each collection. The [dataset guide](docs/DATASETS.md) describes the corresponding physical quantities.
+The [source ledger](https://huggingface.co/datasets/FonaTech/E3-miu-GNN/blob/d1390bb8f484a4d1dee6ff1d6a762813c1e8548d/LICENSES_AND_ATTRIBUTION.md) gives the attribution and distribution conditions for each collection. The [dataset guide](docs/DATASETS.md) describes the corresponding physical quantities.
 
 ## Data, checkpoints, and output files
 
@@ -78,16 +40,4 @@ The root software license grants no additional rights to these materials.
 
 ## Dependencies
 
-Runtime libraries retain their own licenses. External imports do not
-automatically exempt a combined work from those licenses.
-
-In particular, [PyQt6 is offered under GPLv3 or Riverbank commercial terms,
-not LGPL](https://www.riverbankcomputing.com/software/pyqt/intro). A combination
-subject to GPL cannot also be distributed with this project's non-commercial
-restriction. Resolve the applicable permissions or replace incompatible
-components before distributing such a combination. A project commercial
-agreement cannot grant Riverbank's rights.
-
-## Research results
-
-The [numerical results](IMPLEMENTATION_STATUS.md) identify the system, precision and observable for each comparison. The [training guide](docs/TRAINING_AND_VALIDATION.md) gives the evaluation protocol for a specific dataset and checkpoint.
+Runtime libraries retain their respective licenses. [Riverbank distributes PyQt6](https://www.riverbankcomputing.com/software/pyqt/intro) under the GNU GPL v3 and a commercial license. A distribution incorporating PyQt6 requires terms compatible with both the library and the project. The project's noncommercial restriction precludes distribution of a combined work under the GNU GPL.

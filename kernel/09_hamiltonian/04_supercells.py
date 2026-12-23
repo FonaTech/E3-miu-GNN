@@ -685,6 +685,11 @@ def _coupled_image(model,batch,U,offsets):
               "total_charge":charge*ncell}
     if getattr(batch,"spins",None) is not None:
         values["spins"] = np.tile(_mlx_numpy_of(batch.spins).reshape(-1,3),(ncell,1))
+    branch = _polarization_inputs(batch, 1)
+    if branch is not None:
+        # The translated copy has the same local charge coordinates in the enlarged cell.
+        origins = _mlx_numpy_of(branch[0]).astype(np.float64)
+        values["polarization_origins"] = (origins[None] + offsets[:, None]).reshape(-1, 3) @ np.linalg.inv(U)
     record = Configuration(atomic_numbers=np.tile(z,ncell),positions=xyz,cell=U@L,
         pbc=tuple(map(bool,batch.pbc.reshape(-1))),properties=values,property_weights={})
     with _temporary_default_dtype(torch.float64):

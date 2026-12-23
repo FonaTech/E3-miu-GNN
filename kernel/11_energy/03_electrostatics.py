@@ -1,54 +1,121 @@
 
 
-def _smooth_stability_shift(matrix, active, floor, xp):
-    """Lift the active spectrum above its floor with a smooth lower bound.
+_STABILITY_CAPACITY = 1 << 24
 
-    Center the spectrum at the active trace mean and enclose it in a
-    Frobenius ball of radius R. The eigenvalues of B = (I - centered/R)/2
-    lie in [0, 1]. The Schatten 64-norm of B bounds its largest eigenvalue
-    from above, so mean + R * (1 - 2 * norm(B)) bounds the original minimum
-    from below. Matrix powers keep derivatives through degenerate eigenmodes.
-    Exclude padded degrees of freedom from both the trace and the norm.
+
+def _stability_loading(gap, valid, xp):
+    """A compact C3 majorant of max(gap, 0) with an exact inactive region."""
+    width = 1.e-3
+    t = xp.clip(0.5 * (gap / width + 1.), 0., 1.)
+    # Multiplication keeps the third derivative defined at t = 0 on Metal.
+    t2 = t * t
+    ramp = width * t2 * t2 * (5. + t * (2. * t - 6.))
+    return xp.where(valid, xp.where(gap >= width, gap, ramp), xp.zeros_like(gap))
+
+
+def _gaussian_stability_shift(hardness, active, floor, xp):
+    """Smooth chemical hardness bound on the fixed-charge tangent space.
+
+    Gaussian Coulomb forms are positive there, including a rank-one slab
+    correction or a constant reference for the wire or sheet zero mode.
+    A normalized log sum gives the same lower bound on repeated cells.
     """
-    epsilon = 1e-3
-    count = active.sum(-1)
-    if xp is mx:
-        diagonal = lambda x: mx.diagonal(x, axis1=-2, axis2=-1)
-        detach = mx.stop_gradient
-        max_diagonal = lambda x: diagonal(x).max(-1)
-        clamped_count = mx.maximum(count, 1.0)
-        # Native MLX float64 exp runs near float32 accuracy (see _mlx_exp).
-        exp = _mlx_exp
-    else:
-        diagonal = lambda x: torch.diagonal(x, dim1=-2, dim2=-1)
-        detach = torch.Tensor.detach
-        max_diagonal = lambda x: diagonal(x).amax(dim=-1)
-        clamped_count = count.clamp_min(1.0)
-        exp = torch.exp
-    mean = (diagonal(matrix) * active).sum(-1) / clamped_count
-    eye_options = {"dtype": matrix.dtype}
+    if hardness.shape[-1] > _STABILITY_CAPACITY:
+        raise ValueError("Dense stability analysis exceeded its spectral capacity")
+    if hardness.shape[-1] == 0:
+        return hardness.sum(-1)
+    ops = _ArrayOps(xp, hardness)
+    mask = active > 0.
+    count = ops.sum(mask * xp.ones_like(hardness), -1)
+    safe = xp.where(mask, hardness, float("inf"))
+    minimum = torch.amin(safe, dim=-1) if xp is torch else mx.min(safe, axis=-1)
+    # The shift of origin cancels analytically. Avoid derivatives of tied minima.
+    origin = ops.stop(xp.where(count > 0, minimum, xp.zeros_like(minimum)))
+    tau = 1.e-5
+    weights = ops.exp((origin[..., None] - safe) / tau)
+    moment = ops.sum(weights, -1) * float(_STABILITY_CAPACITY) / ops.floor(count, 1.)
+    lower = origin - tau * xp.log(ops.floor(moment, 1.))
+    return _stability_loading(floor - lower, count > 1, xp)
+
+
+def _smooth_stability_shift(matrix, active, floor, xp):
+    """Return a smooth scalar loading of the active symmetric matrix.
+
+    For d active coordinates and p a power of two, the normalized trace
+    (D tr(X^p)/d)^(1/p) bounds the spectral radius for d <= D. Both its
+    value and all derivatives along identical copies are independent of
+    replication. D = 2^24 is a fixed capacity, over a petabyte of FP32
+    storage for one dense square matrix. Padded rows contribute no modes.
+
+    A centered radius R bounds |lambda - m|. For S >= R the largest
+    eigenvalue of I - (A - m I)/S selects the lower edge. A compact C3 ramp leaves
+    well-conditioned matrices exactly unchanged. Differentiating the
+    loading when it is active keeps forces consistent with the energy.
+    """
+    capacity = _STABILITY_CAPACITY
+    size = matrix.shape[-1]
+    if size > capacity:
+        raise ValueError("Dense stability analysis exceeded its spectral capacity")
+    if size == 0:
+        return matrix.sum((-1, -2))
     if xp is torch:
-        eye_options["device"] = matrix.device
-    eye = xp.eye(matrix.shape[-1], **eye_options) * active[..., :, None]
-    centered = matrix - mean[..., None, None] * eye
-    radius = xp.sqrt((centered * centered).sum((-2, -1)) + epsilon ** 2)
-    power = 0.5 * (eye - centered / radius[..., None, None])
-    log_scale = xp.zeros_like(count)
-    for _ in range(6):
-        power = power @ power
-        # Factor out trace scale before taking high-order derivatives. This
-        # cancels analytically for any positive scale, so keep it constant in AD.
-        scale = detach(max_diagonal(power))
-        scale = xp.where(count > 0, scale, xp.ones_like(scale))
-        power = power / scale[..., None, None]
-        log_scale = 2.0 * log_scale + xp.log(scale)
-    trace = diagonal(power).sum(-1)
-    # The zero-mode case only occurs for an isolated atom in a padded QEq batch.
-    trace = xp.where(count > 0, trace, xp.ones_like(trace))
-    norm = exp((xp.log(trace) + log_scale) / 64.0)
-    lower = mean + radius * (1.0 - 2.0 * norm)
-    deficit = floor - lower
-    return 0.5 * (deficit + xp.sqrt(deficit * deficit + epsilon ** 2)) * (count > 0)
+        diagonal = lambda a: torch.diagonal(a, dim1=-2, dim2=-1)
+        stop = torch.Tensor.detach
+        eye = torch.eye(size, device=matrix.device, dtype=matrix.dtype)
+        mask = active.to(dtype=matrix.dtype)
+    else:
+        diagonal = lambda a: mx.diagonal(a, axis1=-2, axis2=-1)
+        stop = mx.stop_gradient
+        eye = mx.eye(size, dtype=matrix.dtype)
+        mask = active.astype(matrix.dtype)
+    count = mask.sum(-1)
+    valid = count > 0
+    d = xp.where(valid, count, xp.ones_like(count))
+    projector = eye * mask[..., :, None]
+    mean = (diagonal(matrix) * mask).sum(-1) / d
+    centered = matrix * mask[..., None, :] * mask[..., :, None] - mean[..., None, None] * projector
+
+    def bound(squared, levels):
+        # Every normalization is undone by a square root. Detaching only
+        # these cancelling scales avoids differentiating a max at a tie.
+        scale_list = []
+        for _ in range(1, levels):
+            scale = stop(diagonal(squared).sum(-1) / d)
+            scale = xp.where(valid, scale, xp.ones_like(scale))
+            scale_list.append(scale)
+            normed = squared / scale[..., None, None]
+            squared = normed @ normed
+        trace = diagonal(squared).sum(-1) / d
+        value = xp.sqrt(float(capacity) * xp.where(valid, trace, xp.ones_like(trace)))
+        for scale in reversed(scale_list):
+            value = xp.sqrt(value * scale)
+        return value
+
+    # The small positive diagonal makes the first radius differentiable
+    # at an isotropic matrix. It cancels in the exact lower-edge formula.
+    radius = bound(centered @ centered + 1.e-8 * projector, 4)
+    # A large positive Coulomb mode can coexist with an ordinary lower
+    # edge. Raise the moment order while keeping a finite smoothing scale
+    # at degeneracy. Carry only X - I to avoid subtracting two large roots.
+    levels = 24
+    tau = 1.e-8 + 2.e-3 * xp.abs(floor * xp.ones_like(radius))
+    scale = radius + float(1 << levels) * tau
+    residual = -centered / scale[..., None, None]
+    increments = []
+    for step in range(levels):
+        square = residual @ residual + 2. * residual
+        increment = diagonal(square).sum(-1) / d
+        increments.append(increment)
+        if step + 1 < levels:
+            residual = (square - increment[..., None, None] * projector) / (1. + increment)[..., None, None]
+    # sqrt(1+x) - 1 = x / (sqrt(1+x) + 1) preserves a small correction.
+    delta = float(capacity - 1)
+    for increment in reversed(increments):
+        product = delta + increment * (1. + delta)
+        delta = product / (xp.sqrt(1. + product) + 1.)
+    lower = mean - scale * delta
+    gap = floor - lower
+    return _stability_loading(gap, valid, xp)
 
 
 # Fourier weight of a normalized spherical Gaussian with standard deviation s
@@ -70,11 +137,12 @@ def _wire_rule(order):
 
 
 def _wire_ewald(pos, lattice, length, reference_length, widths, xp, *, alpha_override=None, mask=None):
-    """Neutral 1D Green function. Only the image indices and quadrature plan are discrete.
+    """Wire Green function with the same transverse zero as the open integral.
 
-    Split the Gaussian potential erf(beta*r)/r using a Gaussian of width
-    1/(sqrt(2)*alpha). Both widths determine the real-space truncation.
-    The n=0 mode fixes an additive constant, which drops out for neutral cells.
+    Split erf(beta*r)/r at alpha. The axial zero mode subtracts a fixed
+    transverse reference exp(-a_ref*k²), with a_ref = 1 Å². In the
+    real-space heat integral its upper limit is 1/(2 sqrt(a_ref)).
+    The residual constant cancels the split dependence for charged cells.
     """
     op = _ArrayOps(xp, pos)
     root_pi = math.sqrt(math.pi)
@@ -89,6 +157,8 @@ def _wire_ewald(pos, lattice, length, reference_length, widths, xp, *, alpha_ove
     dr = dr - images[...,None]*lattice
     z = op.sum(dr*axis,-1)
     rho2 = op.sum((dr-z[...,None]*axis)**2,-1)
+    # 2 integral from 1/(2 sqrt(a_ref)) to alpha of dt/t.
+    zero_reference = 2. * math.log(2. * alpha)
     scale = alpha*reference_length
     decay = scale if widths is None else min(scale, reference_length/(2.*_GAUSSIAN_QEQ_MAX_WIDTH))
     count = max(1, math.ceil(6.8/decay-.5))
@@ -130,7 +200,7 @@ def _wire_ewald(pos, lattice, length, reference_length, widths, xp, *, alpha_ove
         integral = (1.+em1) @ radial
         ein = xp.where(x <= 34., -op.sum(em1*weight,-1),
                        _WIRE_EWALD_GAMMA + xp.log(op.floor(x,1.)))
-        value = real + (2.*op.sum(integral*op.cos(z[sl,...,None]*wave),-1)-ein)/length
+        value = real + (2.*op.sum(integral*op.cos(z[sl,...,None]*wave),-1)-ein+zero_reference)/length
         pieces.append(value if valid is None else value*valid)
     return COULOMB_EV_ANGSTROM * op.sym(pieces[0] if len(pieces)==1 else op.concat(pieces))
 
@@ -140,13 +210,12 @@ def _gaussian_qeq_widths(atomic_numbers):
     return np.clip(covalent_radii[np.asarray(atomic_numbers, dtype=int)], _GAUSSIAN_QEQ_MIN_WIDTH, _GAUSSIAN_QEQ_MAX_WIDTH)
 
 
-def _gaussian_qeq_modes(cell):
+def _gaussian_qeq_modes(cell, limit=_GAUSSIAN_QEQ_K_MAX):
     lattice = np.asarray(cell, dtype=np.float64)
     # A 0D graph inside a mixed batch has a zero cell. Its reciprocal table is
     # never selected (the sheet mask is false), but it must still be buildable.
     if abs(float(np.linalg.det(lattice))) < 1e-10:
         lattice = np.eye(3)
-    limit = _GAUSSIAN_QEQ_K_MAX
     bounds = np.ceil(np.linalg.norm(lattice, axis=1) * limit / (2. * np.pi)).astype(int)
     modes = np.stack(np.meshgrid(*(np.arange(-n, n + 1) for n in bounds), indexing="ij"), axis=-1).reshape(-1, 3)
     half = ((modes[:, 0] > 0) | ((modes[:, 0] == 0) & (modes[:, 1] > 0))
@@ -154,6 +223,72 @@ def _gaussian_qeq_modes(cell):
     modes = modes[half]
     reciprocal = (2. * np.pi) * np.linalg.inv(lattice).T
     return modes[np.linalg.norm(modes @ reciprocal, axis=-1) <= limit]
+
+
+def _point_ewald_plan(positions, cell, sigma, wavelength):
+    """Integer images and one member of each reciprocal pair, before AD."""
+    from ase.neighborlist import primitive_neighbor_list
+
+    if not all(math.isfinite(x) and x > 0 for x in (sigma, wavelength)):
+        raise ValueError("Ewald width and reciprocal wavelength must be finite and positive")
+    lattice = np.asarray(cell, dtype=np.float64)
+    if abs(np.linalg.det(lattice)) < 1.e-10:
+        raise ValueError("Point Ewald summation requires a nonsingular cell")
+    coordinates = np.asarray(positions, dtype=np.float64)
+    # Both directed partners are present, including i == j for nonzero
+    # translations. A primitive cell can have several images of one pair.
+    i, j, shifts = primitive_neighbor_list(
+        "ijS", np.ones(3, dtype=bool), lattice, coordinates, 9. * sigma, self_interaction=False)
+    if len(i):
+        distances = np.linalg.norm(coordinates[j] - coordinates[i] + shifts @ lattice, axis=1)
+        if np.any(distances <= 1.e-10):
+            raise ValueError("Coincident point charges in the periodic cell")
+    limit = max(9. / sigma, 2. * math.pi / wavelength)
+    return i, j, shifts, _gaussian_qeq_modes(lattice, limit)
+
+
+def _point_ewald_matrix(positions, cell, sigma, plan, xp):
+    """Full Coulomb Hessian K for U = q^T K q / 2 with a uniform background."""
+    n = positions.shape[0]
+    dtype = positions.dtype
+    i, j, offsets, modes = plan
+    if xp is torch:
+        options = {"device": positions.device, "dtype": dtype}
+        index = lambda ids: torch.as_tensor(ids, device=positions.device, dtype=torch.long)
+        array = lambda values: torch.as_tensor(values, **options)
+        erfc, exp, cos, sin = torch.erfc, torch.exp, torch.cos, torch.sin
+        det = torch.linalg.det
+    else:
+        options = {"dtype": dtype}
+        index = lambda ids: mx.array(ids, dtype=mx.int32)
+        array = lambda values: mx.array(values, dtype=dtype)
+        erfc = lambda x: 1. - _mlx_erf(x)
+        exp, cos, sin, det = _mlx_exp, _mlx_cos, _mlx_sin, _mlx_det3
+
+    real = xp.zeros((n * n,), **options)
+    if len(i):
+        delta = positions[index(j)] - positions[index(i)] + array(offsets) @ cell
+        radius = xp.sqrt((delta * delta).sum(-1))
+        values = erfc(radius / (math.sqrt(2.) * sigma)) / radius
+        ij = index(i * n + j)
+        real = (real.index_add(0, ij, values) if xp is torch else real.at[ij].add(values))
+    inverse = _inv3_xp(cell, xp)
+    volume = xp.abs(det(cell))
+    kernel = real.reshape((n, n))
+    # Keep reciprocal intermediates bounded for large cells. Both members
+    # of a +/- k pair contribute the same cosine of the phase difference.
+    block = max(1, 2097152 // max(n, 1))
+    for start in range(0, len(modes), block):
+        k = array(modes[start:start + block]) @ ((2. * math.pi) * xp.swapaxes(inverse, -1, -2))
+        k2 = xp.sum(k * k, axis=-1)
+        amplitude = (8. * math.pi / volume) * exp(-.5 * sigma * sigma * k2) / k2
+        phase = positions @ xp.swapaxes(k, -1, -2)
+        for terms in (cos(phase), sin(phase)):
+            kernel = kernel + (terms * amplitude) @ xp.swapaxes(terms, -1, -2)
+    self_energy = (math.sqrt(2. / math.pi) / sigma) * xp.eye(n, **options)
+    background = (2. * math.pi * sigma ** 2) / volume
+    kernel = COULOMB_EV_ANGSTROM * (kernel - self_energy - background)
+    return .5 * (kernel + xp.swapaxes(kernel, -1, -2))
 
 
 def _gaussian_qeq_gram(xp, positions, reciprocal_vectors, widths, volumes, *, mask=None):
@@ -380,6 +515,18 @@ def _mlx_open_green(ctx,pos,cells,*,factor=None,charges=None,legacy=None):
     return tuple(mx.stack(ts) for ts in zip(*result))
 
 
+def _ew3dc_surface(z, height, volume, widths=None):
+    """Matrix for 2π k_e [M² − Q Σ q_i z_i² − Q² H²/12] / V."""
+    dz = z[:, None] - z[None, :]
+    separation2 = dz * dz
+    # A spherical Gaussian contributes its axial variance to the second
+    # moment of the charge distribution. The correction vanishes for Q = 0.
+    if widths is not None:
+        variance = widths * widths
+        separation2 = separation2 + (variance[:, None] + variance[None, :])
+    return -(2.0 * math.pi * COULOMB_EV_ANGSTROM / volume) * (separation2 + height * height / 6.0)
+
+
 class DifferentiableQEq(torch.nn.Module):
     """Charge equilibration with an exact graph-wise charge constraint."""
 
@@ -393,19 +540,12 @@ class DifferentiableQEq(torch.nn.Module):
         self.gaussian_pme = bool(cfg.qeq_gaussian_pme)
         self.gaussian_molecular = bool(cfg.qeq_gaussian_molecular)
         self.molecular_hardness_boost = max(0., float(cfg.qeq_molecular_hardness_min) - float(cfg.qeq_hardness_min))
-        if not math.isfinite(cfg.qeq_molecular_hardness_min) or cfg.qeq_molecular_hardness_min <= 0.:
-            raise ValueError("Molecular QEq hardness must be finite and positive.")
+        if not math.isfinite(cfg.qeq_molecular_hardness_min) or cfg.qeq_molecular_hardness_min < 0.:
+            raise ValueError("Molecular QEq hardness must be finite and nonnegative.")
         self.pme_lr_wavelength = float(cfg.qeq_pme_lr_wavelength)
         self.stability_floor = float(cfg.qeq_stability_floor)
         self.periodic_charge_displacement = bool(cfg.periodic_charge_displacement)
         self.ew3dc = bool(getattr(cfg, "qeq_ew3dc", True))
-
-    @staticmethod
-    def _half_pairs(dr: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        n = int(dr.shape[0])
-        idx = torch.triu_indices(n, n, offset=1, device=dr.device)
-        vectors = dr[idx[0], idx[1]]
-        return idx.T.contiguous(), vectors, torch.linalg.norm(vectors, dim=-1).clamp(min=1e-10)
 
     @staticmethod
     def _neutral_helmert_basis(
@@ -431,17 +571,17 @@ class DifferentiableQEq(torch.nn.Module):
         if getattr(self, "use_pme", False):
             lengths = torch.linalg.norm(cell, dim=-1)
             active = pbc.to(torch.bool) & (lengths > 1e-8)
+            if bool((pbc.to(torch.bool) & ~active).any().detach().cpu()):
+                raise ValueError("Each periodic Ewald axis requires a nonzero lattice vector")
             if int(active.sum().detach().cpu()) == 1:
                 return self._wire_ewald_kernel(pos, cell, active, atomic_numbers)
-        correction = self._ew3dc_rank1(pos, cell, pbc)
-        if correction is None:
-            return self._base_kernel(pos, cell, pbc, atomic_numbers)
-        # A sheet lives in a vacuum-padded cell. G(3) is evaluated over the
-        # full cell (all three lattice directions are periodic for the
-        # reciprocal sum); the rank-one term then removes the residual
-        # out-of-plane depolarization, which is the Yeh-Berkowitz identity.
-        base = self._base_kernel(pos, cell, torch.ones_like(pbc), atomic_numbers)
-        return base + correction
+            if int(active.sum().detach().cpu()) == 2:
+                if abs(float(torch.linalg.det(cell).detach().cpu())) < 1.e-10:
+                    raise ValueError("A vacuum-padded Ewald slab requires a cell with nonzero volume")
+                base = self._base_kernel(pos, cell, torch.ones_like(pbc), atomic_numbers)
+                correction = self._ew3dc_rank1(pos, cell, pbc, atomic_numbers)
+                return base if correction is None else base + correction
+        return self._base_kernel(pos, cell, pbc, atomic_numbers)
 
     def _wire_ewald_kernel(
         self,
@@ -470,13 +610,11 @@ class DifferentiableQEq(torch.nn.Module):
         return _wire_ewald(pos, lattice, length, float(length.detach().cpu()), widths, torch,
                            alpha_override=alpha_override)
 
-    def _ew3dc_rank1(self, pos: torch.Tensor, cell: torch.Tensor, pbc: torch.Tensor) -> Optional[torch.Tensor]:
-        """Yeh-Berkowitz slab kernel correction (4 pi k_e / V) z z^T.
+    def _ew3dc_rank1(self, pos: torch.Tensor, cell: torch.Tensor, pbc: torch.Tensor, atomic_numbers=None) -> Optional[torch.Tensor]:
+        """Slab surface and compensating background, Ballenegger et al., Eq. (29).
 
-        The correction is rank one and positive semidefinite. It removes the
-        spurious normal-field coupling of a periodically repeated slab and
-        leaves the in-plane minimum-image kernel untouched. Centering z makes
-        the term invariant under a rigid translation for a neutral cell.
+        The restriction to neutral variations is the Yeh–Berkowitz rank-one
+        form. Pair differences make the force on an uncharged site vanish.
         """
         if not getattr(self, "ew3dc", True):
             return None
@@ -500,9 +638,11 @@ class DifferentiableQEq(torch.nn.Module):
         volume = area * height
         if float(volume.detach().cpu()) < 1e-10:
             return None
-        z = (pos - torch.mean(pos, dim=0, keepdim=True)) @ normal
-        scale = 4.0 * math.pi * COULOMB_EV_ANGSTROM / volume
-        return scale * z[:, None] * z[None, :]
+        widths = None
+        if self.gaussian_pme:
+            widths = (pos.new_full((len(pos),), .8) if atomic_numbers is None else
+                      pos.new_tensor(_gaussian_qeq_widths(atomic_numbers.detach().cpu().numpy())))
+        return _ew3dc_surface(pos @ normal, height, volume, widths)
 
     def _base_kernel(self, pos: torch.Tensor, cell: torch.Tensor, pbc: torch.Tensor, atomic_numbers=None) -> torch.Tensor:
         molecular = self.gaussian_molecular and not bool(pbc.any().detach().cpu())
@@ -517,44 +657,15 @@ class DifferentiableQEq(torch.nn.Module):
             modes = torch.as_tensor(_gaussian_qeq_modes(cell.detach().cpu().double().numpy()), device=pos.device, dtype=pos.dtype)
             reciprocal = (2. * math.pi) * torch.linalg.inv(cell).T
             return _gaussian_qeq_gram(torch, pos, modes @ reciprocal, widths, torch.linalg.det(cell).abs())
-        dr, r2, _ = _torch_pair_moments(pos, cell, pbc, self.metric_sigma)
-        n = int(pos.shape[0])
+        if self.use_pme and bool(pbc.all().detach().cpu()):
+            plan = _point_ewald_plan(pos.detach().cpu().numpy(), cell.detach().cpu().numpy(),
+                                      self.pme_smearing, self.pme_lr_wavelength)
+            return _point_ewald_matrix(pos, cell, self.pme_smearing, plan, torch)
+        _, r2, _ = _torch_pair_moments(pos, cell, pbc, self.metric_sigma)
         direct = COULOMB_EV_ANGSTROM / torch.sqrt(r2 + self.smearing * self.smearing)
-        if not self.use_pme or not bool(torch.any(pbc).detach().cpu()):
-            # J(r)=ke/sqrt(r²+s²) has a finite charging self-energy
-            # J(0) q²/2. Dropping it makes even an isolated neutral pair
-            # concave when ke/r exceeds its learned chemical hardness.
-            # The spectral safety shift is not a physical hardness.
-            if self.metric_sigma is None:
-                direct = direct - torch.diag_embed(torch.diagonal(direct))
-            return direct
-        if not HAS_TORCHPME:
-            raise RuntimeError("enable_pme=True requires torch-pme")
         if self.metric_sigma is None:
-            pairs, _vectors, distances = self._half_pairs(dr)
-        else:
-            i, j = torch.triu_indices(n, n, offset=1, device=dr.device)
-            pairs = torch.stack((i, j), dim=1)
-            distances = r2[i, j].clamp_min(1.e-20).sqrt()
-        potential = torchpme.CoulombPotential(
-            smearing=self.pme_smearing,
-            prefactor=COULOMB_EV_ANGSTROM,
-        )
-        calculator = torchpme.EwaldCalculator(
-            potential,
-            lr_wavelength=self.pme_lr_wavelength,
-            full_neighbor_list=False,
-        ).to(device=pos.device, dtype=pos.dtype)
-        basis_charges = torch.eye(n, dtype=pos.dtype, device=pos.device)
-        response_kernel = calculator(
-            charges=basis_charges,
-            cell=cell,
-            positions=pos,
-            neighbor_indices=pairs,
-            neighbor_distances=distances,
-            periodic=pbc,
-        )
-        return 0.5 * (response_kernel + response_kernel.transpose(0, 1))
+            direct = direct - torch.diag_embed(torch.diagonal(direct))
+        return direct
 
     def forward(
         self,
@@ -566,6 +677,7 @@ class DifferentiableQEq(torch.nn.Module):
         field: torch.Tensor,
     ) -> Dict[str, torch.Tensor]:
         num_graphs = _batch_num_graphs(batch)
+        rel_all = _electric_charge_coordinates(batch, num_graphs, self.periodic_charge_displacement, qeq=True)
         q_out = torch.zeros_like(chi)
         potential_out = torch.zeros_like(chi)
         e_local: List[torch.Tensor] = []
@@ -585,27 +697,21 @@ class DifferentiableQEq(torch.nn.Module):
             molecular_gaussian = self.gaussian_molecular and not periodic
             if molecular_gaussian:
                 hard_g = hard_g + self.molecular_hardness_boost
-            if periodic:
-                # Periodic field coupling is supplied by the local polarization
-                # energy. A point-charge position needs a separate branch convention.
-                rel = (_charge_displacements(pos, cell, _charge_branch_images(pos, cell, pbc))
-                       if self.periodic_charge_displacement else torch.zeros_like(pos))
-            else:
-                rel = pos - torch.mean(pos, dim=0, keepdim=True)
+            rel = rel_all[mask]
             phi_ext = -torch.sum(rel * field[graph_index].view(1, 3), dim=-1)
             n = int(pos.shape[0])
-            base_hessian = kernel + torch.diag(hard_g)
             if n > 1:
                 neutral_basis = self._neutral_helmert_basis(
                     n, dtype=pos.dtype, device=pos.device
                 )
-                projected = neutral_basis.transpose(0, 1) @ base_hessian @ neutral_basis
-                projected = 0.5 * (projected + projected.transpose(-2, -1))
-                if molecular_gaussian or (periodic and self.open_green) or (self.use_pme and self.gaussian_pme and bool(pbc.all().detach().cpu())):
-                    # The Gram matrix is PSD, so the smallest chemical
-                    # hardness is an explicit lower bound on the Hessian.
-                    stability_shift = (self.stability_floor - hard_g.min()).clamp_min(0.)
+                if molecular_gaussian or (periodic and (self.open_green or (self.use_pme and self.gaussian_pme))):
+                    stability_shift = _gaussian_stability_shift(
+                        hard_g, torch.ones_like(hard_g), self.stability_floor, torch
+                    )
                 else:
+                    base_hessian = kernel + torch.diag(hard_g)
+                    projected = neutral_basis.transpose(0, 1) @ base_hessian @ neutral_basis
+                    projected = 0.5 * (projected + projected.transpose(-2, -1))
                     stability_shift = _smooth_stability_shift(
                         projected, torch.ones_like(torch.diagonal(projected)), self.stability_floor, torch
                     )

@@ -1,16 +1,12 @@
 # Reproducing the calculations
 
-**Yufeng Zhan and Guohua Hu**
+A numerical residual inherits the units of the quantity being compared. Its interpretation depends on the perturbation, the constraints on the remaining coordinates, and the precision of the calculation. For a fitted model, the choice of training population and the rule for selecting a checkpoint also determine the reported error.
 
-The [numerical tests](../IMPLEMENTATION_STATUS.md) compare atomic features under a change of frame and observables under independent physical perturbations. The cluster calculations below use fixed parameters and specified geometries to isolate the physical response from optimizer variation. The [training example](TRAINING_AND_VALIDATION.md#a-complete-calculation-on-a-small-dataset) fits a small argon model, while a [separate checkpoint example](../coupling/README.md) evaluates copper with supplied parameters.
-
-A test of mixed derivatives depends on the chosen geometry, model parameters, precision and perturbation size. A held-out error also depends on the source calculation, physical units, group assignment, target masks and model selection. Keeping each run in its own directory ties every measured discrepancy to the corresponding source and input files.
+[Software environment](#environment) · [Numerical tests](../IMPLEMENTATION_STATUS.md) · [Data archives](#dataset-validation) · [Argon fit](#validation-and-radial-forces-in-an-argon-cluster) · [Benchmark commands](BENCHMARKS.md#running-the-calculations) · [Figure calculations](#calculations-behind-the-figures)
 
 ## Environment
 
-The December 2026 reference calculations used an Apple M5 Max with 128 GiB of unified memory under macOS 26.4.1. The software environment paired Python 3.10.20 with PyTorch 2.10.0, PyTorch Geometric 2.7.0, NumPy 1.26.4 and SciPy 1.15.3. The calculations used the Atomic Simulation Environment (ASE) 3.28.0 and h5py 3.16.0. The Apple MLX comparison used MLX 0.32.4 with the matching Metal package.
-
-From the repository root, create an isolated environment with Python 3.10 or later on a Unix-like system. The [package definition](../pyproject.toml) lists separate data, physics, phonon, desktop and development dependencies. The `all` extra installs the packages needed for the calculations below, including pytest.
+Run the commands from the repository root in a Unix shell with Python 3.10 or later. The [package definition](../pyproject.toml) groups the archive readers, dispersion libraries, phonon tools, desktop application, and test dependencies in the `all` extra.
 
 ```bash
 python3 -m venv .venv
@@ -22,21 +18,17 @@ export MPLCONFIGDIR="$PWD/build/matplotlib"
 export E3MU_GRAPH_CACHE_DIR="$PWD/build/graph-cache"
 ```
 
-For a source checkout, `python3 -m pip install -r requirements.txt` installs the [listed dependencies](../requirements.txt) directly. Both dependency lists specify `torch-pme==0.5.0` for the particle mesh Ewald treatment of periodic electrostatics. They use `tad-dftd4==0.8.0` for molecular dispersion and `dftd4==4.2.0` for comparison with the D4 reference implementation.
+The reference environment used Python 3.10.20, PyTorch 2.10.0, PyTorch Geometric 2.7.0, NumPy 1.26.4, SciPy 1.15.3, and h5py 3.16.0. The Atomic Simulation Environment (ASE) supplies the structures, optimizers, and analytical pair potential used in the examples. The calculations use ASE 3.28.0 for structural relaxation and the [listed libraries](../requirements.txt) `tad-dftd4==0.8.0` and `dftd4==4.2.0` for [dispersion](PHYSICS.md#dft-d4-dispersion).
 
-Install MLX separately on Apple silicon for the [Metal comparison](MLX_BACKEND_AND_PARITY.md). Set the environment variable below before starting Python to disable TensorFloat-32 rounding on supported devices.
+The [copper relaxation](COUPLING.md#ase) needs only the core package and the supplied base potential. A run on the periodic four-atom cell records the initial and final forces together with the selected energy model.
 
 ```bash
-python3 -m pip install "mlx==0.32.4"
-export MLX_ENABLE_TF32=0
-export E3MU_MLX_FUSED=auto
+python3 examples/relax_cu4.py --out build/cu-relaxation.json
 ```
-
-The [automatic fusion rule](../kernel/12_mlx/10_engine.py#L116-L131) requires at least four eligible single-precision rows on a graphics processor with 64 GiB or more of system memory. The setting `0` disables grouping, while `1` requests it from two rows. Record this choice with timing and peak memory because simultaneous backward passes can change both.
 
 ### Recording the runtime
 
-The environment record identifies the numerical libraries, processor, thread count and precision settings used in a calculation.
+The Python process inherits the thread settings of its environment. The trainer also records the number of threads it uses after applying its own runtime settings. For a [comparison across devices](MLX_BACKEND_AND_PARITY.md), configure the optional backend before recording the environment.
 
 ```bash
 python3 --version
@@ -53,7 +45,7 @@ import sys
 import torch
 
 packages = ("numpy", "scipy", "torch", "torch-geometric", "ase", "h5py",
-            "torch-pme", "tad-dftd4", "dftd4", "mlx", "mlx-metal", "pytest")
+            "tad-dftd4", "dftd4", "mlx", "mlx-metal", "pytest")
 versions = {}
 for name in packages:
     try:
@@ -69,13 +61,9 @@ Path("build/environment.json").write_text(json.dumps(report, indent=2))
 print(report)
 ```
 
-The trainer applies its own policy to the initial CPU thread count and reports the effective count during training. Timing comparisons require both values, particularly when the launching process restricts the initial thread pool.
-
 ## Source integrity
 
-The [source map](SOURCE_MAP.md) links each topic under `kernel/` to its section of the executable [Socket-v6 runtime](../E3_miu_GNN.py). The [companion suite](../tests/test_kernel_regression.py) supplies the extended regression checks called by the runtime when the test file is present. These two Python files contain 87,940 and 19,403 lines respectively in the reference calculation.
-
-For a Git checkout, save the revision and working tree state before the experiment. If a calculation includes local edits, retain the patch and any untracked source files used for that calculation.
+The [source map](SOURCE_MAP.md) associates each topic in the [kernel index](../kernel/README.md) with a continuous section of the [executable kernel](../E3_miu_GNN.py). A checkout identifies the source revision and the changes present when a calculation began.
 
 ```bash
 git rev-parse HEAD > build/revision.txt
@@ -83,7 +71,7 @@ git status --porcelain=v1 > build/worktree.txt
 git diff HEAD --binary > build/source.patch
 ```
 
-For a downloaded release, verify [the file manifest](../SHA256SUMS.txt) from the root of the extracted directory. Each distributed file except the manifest has an entry containing its SHA-256 digest, two spaces and the relative filename. Splitting each entry at the first double space preserves any subsequent spaces in the model name.
+For a release archive, the [manifest](../SHA256SUMS.txt) lists a digest and relative path for each distributed file except the manifest itself. Splitting at the first double space preserves the spaces in checkpoint filenames.
 
 ```python
 from pathlib import Path
@@ -111,64 +99,37 @@ python3 -m py_compile E3_miu_GNN.py Datasets_Preparation.py \
 python3 tools/split_kernel.py --check
 ```
 
-The [source checker](../tools/split_kernel.py) verifies that the excerpts match their listed line ranges and reconstruct the complete runtime in order. The December source contains 132 excerpts across 17 topics. Rebuilding the concatenation gave the same SHA-256 digest as the runtime, `7a8d173672af93038cc4562dbb2f329331176be31e411468d87adea3c0ae6643`.
+The [partition checker](../tools/split_kernel.py) locates each function, class, and method and compares the ordered excerpts byte for byte with the kernel. The source index covers 2,918 definitions in 132 files across 17 topics.
 
 ## Symmetry and derivatives
+
+The [quick test](../kernel/15_execution/06_self_tests.py) starts with three noncollinear iron spins at fixed total charge in a uniform electric field. A common rotation of the positions, spins, and field preserves their relative orientations. Reflection distinguishes the polar transformation of the field and dipole from the axial transformation of the spins. Global spin reversal holds the field and geometry fixed.
 
 ```bash
 python3 E3_miu_GNN.py self-test --quick --seed 7 --output build/symmetry.json
 python3 -m pytest -q -s tests/test_euclidean_symmetry.py
 ```
 
-The [quick calculation](../kernel/15_execution/06_self_tests.py) rotates and reflects a neutral iron pair in a uniform electric field. The field transforms with the specimen, and the force and dipole transform as polar vectors. The spin and its conjugate effective field transform as axial vectors. Reversing both spins at fixed electric field then tests the distinct symmetry under time reversal.
+Displacing the first nucleus by ±10⁻⁵ Å along the first Cartesian direction gives a central estimate of the corresponding force component. A stress perturbation also changes the cell, so the lattice, coordinates, and periodic image vectors deform together at fixed neighbor indices. The test applies longitudinal strains of ±2 × 10⁻⁵ to a two-site cell with orthogonal edges of 6.0, 6.2, and 6.4 Å.
 
-The force check compares the analytic derivative with a central difference using displacements of ±10⁻⁵ Å. The stress check applies longitudinal strains of ±2 × 10⁻⁵ to both the positions and lattice vectors of a periodic cell. Divide the energy difference by the reference volume and the difference between the two strains. The reference CPU run passed all 16 quick checks in double precision.
-
-| Quick check | Measured maximum absolute discrepancy |
-| --- | ---: |
-| Total charge | 0 e |
-| Force from energy differences | 1.31 × 10⁻¹¹ eV Å⁻¹ |
-| Bulk normal stress from energy differences | 6.43 × 10⁻¹⁴ eV Å⁻³ |
-| Stress tensor symmetry | 0 eV Å⁻³ |
-
-*Table 1. Selected derivative and charge checks.* The quick test evaluates charge conservation, finite differences and stress symmetry in double precision.
-
-The [Euclidean tests](../tests/test_euclidean_symmetry.py) follow a bond through a periodic boundary. Its edge vector includes an image shift along the first cell vector. The test transforms the lattice with the coordinates and reconstructs the Cartesian tensors from the symmetric traceless basis. It repeats the calculation with feedback on and off at maximum angular orders two and three. A separate cluster test compares the force, dipole, polarizability, charge, energy and effective magnetic field.
+The [Euclidean tests](../tests/test_euclidean_symmetry.py) include a bond crossing a periodic boundary and reconstruct Cartesian tensors in each transformed cell. They repeat the transformation at maximum angular orders two and three with feedback active and inactive. The [residual tables](../IMPLEMENTATION_STATUS.md#spatial-symmetry-and-time-reversal) give the units and numerical results for the energy derivatives.
 
 ## Bond angle at fixed edge lengths
 
-Place two identical neighbors 3 Å from a central site at the origin and hold the first on the positive x axis. The second lies either on the positive y axis or on the negative x axis. The corresponding outer distances of 3√2 Å and 6 Å both exceed the 4 Å cut-off. Both graphs therefore have the same edges and central bond lengths.
-
-The double-precision CPU calculation uses PyTorch seed 37, two species, eight channels, five radial functions and two interactions. Keeping the model at its initial weights isolates the angular response without fitting a potential or introducing a direct edge between the outer sites.
+The [angular sweep](assets/scripts/measure_angular.py) places two identical neighbors 3 Å from a central site and varies the angle from 90° to 180° in half-degree steps. The outer atoms stay beyond the interaction range, so the central atom mediates their entire angular dependence. The calculation uses a 4 Å cutoff and two interaction blocks with eight channels and five radial functions. Seed 37 fixes the initial weights in double precision.
 
 ```bash
-python3 -m pytest -q -s tests/test_euclidean_symmetry.py::test_bond_angle_at_fixed_distances
-```
-
-After the first interaction, the central polar norm is 0.01653 for the right angle and zero for the straight chain. Opposite bonds cancel in the straight chain, while their rank-two contributions reinforce each other. The largest change in a central scalar after the second interaction is 1.85 × 10⁻⁵ in model units.
-
-The [angular sweep](assets/scripts/measure_angular.py) follows this change through 181 angles spaced by half a degree. Panel b of Figure 1 tracks the two angular contributions across the sweep. Panels c and d identify the interaction at which a scalar first distinguishes the geometries.
-
-```bash
+python3 -m pytest -q tests/test_euclidean_symmetry.py::test_bond_angle_at_fixed_distances
 python3 docs/assets/scripts/measure_angular.py --out-dir build/angle
 ```
 
-![Angular dependence of the vector and rank-two norms and their separate contributions to the scalar update at the central site.](assets/generated/angular-messages.png)
-
-*Figure 1. Angular messages at fixed bond length.* The first interaction separates directional features. The second transfers their information to the central scalars. In d a fixed input takes its value from the straight chain.
-
-The [stored arrays](assets/generated/angular-messages.json) give the first-layer norms before saturation. The program reverses the radial cap and samples the rank-two input before its final gain. Normalize the squared polar norm at 90° and the squared rank-two norm at 180°. The two sums of equal bond contributions then obey
-
-```math
-P_1(\theta)=1+\cos\theta,\qquad
-P_2(\theta)=\frac{1+3\cos^2\theta}{4}.
-```
-
-The maximum absolute discrepancy from either expression was 1.67 × 10⁻¹⁵. Substituting both straight-chain inputs in the second scalar update reduced the largest angular change to 2.22 × 10⁻¹⁶. Holding only the polar input fixed left a change of 3.04 × 10⁻⁸, isolating the rank-two contribution for this initialization.
+In the [stored arrays](assets/generated/angular-messages.json), `first_layer` contains directional norms and `second_layer_change` contains scalar changes relative to the straight chain. The `both_fixed` calculation supplies the second block with the two directional inputs of the straight geometry at every angle. The [angular analysis](WHY_E3_MIU_GNN.md#local-geometry-in-e3-miu-gnn-nequip-and-mace) relates the resulting curves to correlations among neighbors.
 
 ## Spin and displacement reciprocity
 
-The neutral cluster contains four iron sites in a nonperiodic cell of side 20 Å. The electric field is (0.01, −0.02, 0.005) V Å⁻¹. The table gives the Cartesian position and dimensionless spin of each site in the order used in the test.
+A neutral cluster of four iron sites occupies a nonperiodic cell of side 20 Å (Table 1). The electric field stays at (0.01, −0.02, 0.005) V/Å during the mechanical and magnetic perturbations.
+
+**Table 1. Initial positions and spin coordinates in the [four-site calculation](assets/scripts/measure_reciprocity.py).** Spins have dimensionless Cartesian components. Perturbing one component leaves the other two unchanged, so the calculation differentiates in Cartesian spin space.
 
 | Site | Position (Å) | Spin |
 | ---: | --- | --- |
@@ -177,60 +138,30 @@ The neutral cluster contains four iron sites in a nonperiodic cell of side 20 Å
 | 3 | (0.3, 1.8, −0.5) | (−0.5, 0.8, 0.2) |
 | 4 | (−0.1, 0.7, 2.1) | (0.1, 0.8, 0.3) |
 
-*Table 2. Initial geometry and spins of the iron cluster.* The Cartesian spin components are dimensionless and their lengths vary by site.
+The [test model](../tests/test_euclidean_symmetry.py) uses eight channels, four radial functions, two interaction blocks, and a 5 Å cutoff. Two feedback updates follow the initial site-charge calculation. Seed 37 fixes the initial state in double precision on the CPU. The final exchange, anisotropy, and antisymmetric exchange layers use weights evenly spaced between 0.01 and 0.08 and a bias of 0.03.
 
-The [cluster fixture](../tests/test_euclidean_symmetry.py) sets the PyTorch seed to 37 and uses double precision on the CPU. The model has eight channels, four radial functions, a 5 Å cutoff and two interaction blocks. It solves for site charges and applies two feedback updates. Fixed nonzero output weights activate exchange, single-ion anisotropy and the Dzyaloshinskii–Moriya interaction.
+The initial evaluation keeps the modulation weights on both spin descriptors at zero while retaining explicit magnetic interactions. Activating spin alignment changes only the weights on that descriptor, with values evenly spaced between −0.08 and 0.08 in each layer.
 
-The first calculation uses the [initial zero weights](../kernel/11_energy/10_coupled_model.py#L26-L30) on the two spin inputs to feature modulation. This retains charge and potential feedback together with the explicit spin energy. The second calculation changes only the column multiplying the neighboring spin alignment. The 24 weights in that column are equally spaced from −0.08 to 0.08 in each of the two interaction blocks.
-
-The exchange, anisotropy and chiral coupling heads have final weights spaced from 0.01 to 0.08 and biases of 0.03. The first perturbation adds ±10⁻⁵ to the y component of the second spin without renormalizing the resulting vector. The second moves the first atom by ±10⁻⁵ Å along x while holding all spin components fixed. The calculation solves the coupled system again at both ends of each displacement.
-
-```math
-\begin{aligned}
-A &= \frac{F_{1x}(S_{2y}+h_S)-F_{1x}(S_{2y}-h_S)}{2h_S},\\
-B &= \frac{H^{\mathrm{eff}}_{2y}(r_{1x}+h_r)-
-H^{\mathrm{eff}}_{2y}(r_{1x}-h_r)}{2h_r}.
-\end{aligned}
-```
-
-The force change under a spin perturbation and the field change under displacement estimate the same negative mixed derivative of energy. The test prints both central differences alongside their absolute discrepancy, allowing a comparison before rounding.
+At each endpoint the calculation rebuilds the neighbor graph, solves the charge problem, and evaluates the force and effective magnetic field. A perturbation of the second spin along the second axis probes the force on the first atom along the first axis. Exchanging the perturbation and measurement gives an independent estimate of the [mixed derivative](PHYSICS.md#mixed-magnetic-mechanical-and-electric-response).
 
 ```bash
-python3 -m pytest -q -s tests/test_euclidean_symmetry.py::test_mixed_spin_displacement_response
-```
-
-| Spin alignment input | A | B | Absolute difference |
-| --- | ---: | ---: | ---: |
-| Initial | 3.0839087978 × 10⁻⁵ | 3.0839088054 × 10⁻⁵ | 7.59 × 10⁻¹⁴ |
-| Active | −3.7211844616 × 10⁻⁴ | −3.7211844613 × 10⁻⁴ | 2.98 × 10⁻¹⁴ |
-
-*Table 3. Central differences in eV Å⁻¹ per unit spin.* The differences use the full-precision estimates from the [cluster calculation](../tests/test_euclidean_symmetry.py). Activating alignment changes the sign of this response while preserving reciprocity.
-
-### Full matrices and perturbation size
-
-Testing a single component leaves the remaining directions and their cross-couplings outside the comparison. The [matrix calculation](assets/scripts/measure_reciprocity.py) perturbs each of 12 position components, 12 spin components and three electric field components independently. The central differences use two forward calculations per coordinate with steps of 10⁻⁵ Å, 10⁻⁵ spin units and 10⁻⁵ V Å⁻¹.
-
-```bash
+python3 -m pytest -q tests/test_euclidean_symmetry.py::test_mixed_spin_displacement_response
 python3 docs/assets/scripts/measure_reciprocity.py --out-dir build/reciprocity
 ```
 
-Panel c of Figure 2 extends Table 3 to every pair of displacement and spin directions. Distance from the diagonal measures the reciprocity error, while the spread along it reflects the strength of the coupling. Panel d varies the steps for the particular entry in Table 3.
+### Full matrices and perturbation size
 
-![Charge redistribution and electric response of a four-site iron cluster, with a reciprocity plot and a sweep of finite-difference steps.](assets/generated/coupled-reciprocity.png)
+The program perturbs 12 position components, 12 spin components, and three field components in turn. Each central difference uses two evaluations with steps of 10⁻⁵ Å, 10⁻⁵ spin units, or 10⁻⁵ V/Å. Within each matrix of the [numerical record](assets/generated/coupled-reciprocity.json), a site contributes three consecutive components in the order x, y, z (Table 2).
 
-*Figure 2. Mixed response in a neutral iron cluster.* Panel a shows charge transfer after a single spin reversal. Panel b resolves the magnetic response by site and field direction. Panel c compares 144 derivative pairs per setting, and d uses active alignment.
+**Table 2. Array order for the mixed derivatives.** Each `reciprocal` array stores the transpose of the independently evaluated reverse derivative in the same row and column order as `direct`.
 
-The [numerical record](assets/generated/coupled-reciprocity.json) orders the response by site, then by Cartesian component x, y and z. For each block, the reverse calculation has already been transposed into the order of the direct derivative. The table gives the maximum absolute difference across each pair of matrices.
+| Block | Rows | Columns | Reciprocal measurement | Shape |
+| --- | --- | --- | --- | --- |
+| `F_S` | Force | Spin | Effective field under displacement | 12 × 12 |
+| `F_E` | Force | Electric field | Dipole under displacement | 12 × 3 |
+| `H_E` | Effective field | Electric field | Dipole under spin variation | 12 × 3 |
 
-| Recorded block | Derivative pair | Shape | Initial | Active alignment | Unit |
-| --- | --- | --- | ---: | ---: | --- |
-| `F_S` | Force with spin, effective field with position | 12 × 12 | 4.28 × 10⁻¹³ | 8.67 × 10⁻¹³ | eV Å⁻¹ per unit spin |
-| `F_E` | Force with electric field, dipole with position | 12 × 3 | 1.86 × 10⁻¹² | 1.39 × 10⁻¹² | e |
-| `H_E` | Effective field with electric field, dipole with spin | 12 × 3 | 0 | 1.06 × 10⁻¹² | e Å per unit spin |
-
-*Table 4. Reciprocity across the three input spaces.* The calculation uses double precision on the CPU. Each entry compares a different pair of differentiations of the same energy.
-
-The script below recomputes all six discrepancies from the stored matrices and confirms the kernel digest. The initial `H_E` matrix vanishes because the effective magnetic field is then independent of the electric field in this calculation. Activating alignment gives a maximum absolute component of 1.51 × 10⁻³ e Å per unit spin. This difference separates a vanishing coupling from agreement between two independent estimates of a finite coupling.
+Subtracting the stored arrays gives the [reported discrepancies](../IMPLEMENTATION_STATUS.md#mixed-magnetic-and-mechanical-response) for the two choices of modulation weights. The entry at `[0, 4]` in `F_S` contains the single pair of directions used in the sweep.
 
 ```python
 from pathlib import Path
@@ -246,111 +177,123 @@ for case in ("initial", "aligned"):
         a, b = np.asarray(block["direct"]), np.asarray(block["reciprocal"])
         assert a.shape == b.shape == tuple(block["shape"])
         residual = np.max(np.abs(a - b))
-        np.testing.assert_allclose(residual, block["max_abs_difference"])
+        np.testing.assert_allclose(residual, block["max_abs_difference"], rtol=1e-12)
         print(case, key, a.shape, residual, block["units"])
+    pair = d[case]["F_S"]
+    print(case, pair["direct"][0][4], pair["reciprocal"][0][4])
+    print([(row["step"], row["difference"]) for row in d[case]["step_scan"]])
 ```
 
-For a smooth scalar function, the leading truncation error of a central derivative is proportional to the square of the step. The sweep uses eleven steps from 10⁻² to 10⁻⁷, with matched numerical values for the spin and displacement increments. A tenfold reduction from 10⁻² to 10⁻³ lowered the discrepancy from 1.20 × 10⁻⁹ to 1.20 × 10⁻¹¹ eV Å⁻¹ per unit spin.
-
-At the smallest increments the two values being subtracted are nearly equal. The discrepancy grew from 2.98 × 10⁻¹⁴ at a step of 10⁻⁵ to 8.40 × 10⁻¹² at 10⁻⁷. The minimum in this sweep occurs at the step used for Table 3.
+For a smooth response the leading truncation error of a central difference scales with the square of the step. In the alignment calculation, reducing the increments from 10⁻² to 10⁻³ lowers the discrepancy from 1.20 × 10⁻⁹ to 1.20 × 10⁻¹¹ eV/Å per unit spin. At smaller increments subtracting nearly equal values makes roundoff more prominent. The eleven-point sweep reaches its smallest discrepancy at 3 × 10⁻⁵ in the respective coordinate units.
 
 ## Spin reversal at fixed geometry
 
-The [control calculation](COUPLING.md#isolating-the-effect-of-spin-alignment) reverses all three components of the second spin at fixed positions and applied field. The initial and active alignment settings use the same geometry, spins and model parameters apart from the specified input weights.
+Reversing only the second spin preserves its length and changes its alignment with neighboring spins. The [control calculation](COUPLING.md#isolating-the-effect-of-spin-alignment) records the signed change of each charge in `single_spin_flip_delta_q_e` for both settings. Summing those changes tests total charge conservation even when individual sites gain or lose charge.
 
 ```bash
-python3 -m pytest -q -s tests/test_euclidean_symmetry.py::test_spin_alignment_redistributes_charge
+python3 -m pytest -q tests/test_euclidean_symmetry.py::test_spin_alignment_redistributes_charge
 ```
 
-The initial model gives zero charge change at every site, whereas activating spin alignment changes all four individual charges. The signed charge on the second site increases by 1.78 × 10⁻⁵ e. The sum of all four changes is 4.61 × 10⁻¹⁹ e. Simultaneously reversing every spin preserves energy, forces, dipole and charges and reverses the effective field in this fixture.
-
-A rigid rotation acts on the applied electric field as well as the atoms and spins. The [matrix calculation](assets/scripts/measure_reciprocity.py#L83-L101) therefore includes the field contribution in the torque balance. With H the effective magnetic field, μ the electric dipole and i the site index, the residual is
-
-```math
-\boldsymbol{\tau}=
-\sum_i\left(\mathbf r_i\times\mathbf F_i
-+\mathbf S_i\times\mathbf H_i\right)
-+\boldsymbol{\mathcal E}\times\boldsymbol{\mu}.
-```
-
-The program stores all three contributions separately, together with the net force and the total torque. The largest absolute component of the torque sum was 2.44 × 10⁻¹⁸ eV in the calculation with active alignment. Omitting the electric field contribution would describe a rotation of the specimen in a fixed laboratory field.
+Under global spin reversal, `global_reversal_max_abs_residual` compares the energy, forces, dipole, and charges with their initial values and the effective field with its negative. A separate [torque balance](PHYSICS.md#virtual-work-and-torque-balance) includes the applied electric field in a common infinitesimal rotation. The rows of `torques_position_spin_field_eV` give the positional, spin, and field contributions whose sum appears in `net_torque_eV`.
 
 ## Internal relaxation of a harmonic sheet
 
-The [two-mode example](PHYSICS.md#how-two-polar-modes-cancel) prescribes a harmonic energy for two sites of equal mass in a 4 Å by 3 Å cell. The internal coordinates are the Cartesian displacement differences divided by √2. The center of mass stays fixed. For the chosen positive strain η and electric field along x, the cell energy in electronvolts is
+The [two-site cell](assets/scripts/measure_relaxation.py) has periodic vectors of length 4 and 3 Å along the first two axes. Equal masses give the normalized internal coordinate $`\mathbf u=(\Delta\mathbf r_1-\Delta\mathbf r_2)/\sqrt{2}`$. Its three components are orthogonal to the uniform translations.
 
-```math
-\begin{aligned}
-U={}&3\eta^2+\tfrac12(k u_x^2+2u_y^2+6u_z^2)\\
- &+\eta(u_x+u_y)-\mathcal E_x(u_x-u_y/2).
-\end{aligned}
-```
-
-The numerical values use ångströms for displacements, eV Å⁻² for k and V Å⁻¹ for the field. The coupling to the two sites sums to zero in every Cartesian direction. Changing the center of mass leaves the energy unchanged.
+The [harmonic model](PHYSICS.md#how-two-polar-modes-cancel) holds two curvatures at 2 and 6 eV/Å² while varying the first over 131 logarithmically spaced values from 0.5 to 16 eV/Å². Only the first two internal directions couple to both the strain and the applied field. The strain coupling is (1, 1, 0) eV/Å, and the mode charges for a field along the first axis are (1, −0.5, 0) e.
 
 ```bash
 python3 docs/assets/scripts/measure_relaxation.py --out-dir build/relaxation
 ```
 
-The [program](assets/scripts/measure_relaxation.py) samples 131 curvatures from 0.5 to 16 eV Å⁻² at equal intervals in their logarithm. It supplies the strain and electric loads as two columns of the [internal relaxation problem](../kernel/09_hamiltonian/05_force_constants.py#L308-L349). The first solution removes translations explicitly. The second projects each Hessian product and solves by conjugate gradients. The [ionic response](../kernel/09_hamiltonian/04_supercells.py#L462-L489) uses unit atomic masses and a filter threshold of 0.01 THz². All internal modes lie above this threshold.
+The dense solver removes the three translations explicitly, while the iterative solver projects them out of each Hessian product. An independent calculation introduces three Lagrange multipliers to constrain the center of mass. Solving at strains of ±10⁻⁴ gives the equilibrium dipole change per strain. Applied fields of ±10⁻⁴ V/Å yield the reciprocal change in the negative strain derivative of the energy.
 
-An independent constrained solve adds three Lagrange multipliers to the Cartesian force equations. Differences between the two equilibria at strains ±10⁻⁴ yield the induced dipole per unit strain. Fields of ±10⁻⁴ V Å⁻¹ give the reciprocal change in the negative strain derivative of the cell energy, using $`-\partial_{\mathcal E_x}(\partial_\eta U)`$. At 4 eV Å⁻² the contributions from the two active modes cancel.
+The [output](assets/generated/internal-relaxation.json) stores the loads and mode curvatures separately, so the analytical reference can be reconstructed without evaluating the network. For each mode, multiplying the two loads and dividing by the curvature gives its contribution to the mixed response, with the sign set by the electric work.
 
-| Quantity | Direct projection | Projected iteration | Constrained differences |
-| --- | ---: | ---: | ---: |
-| Softening of cell curvature (eV) | 4.44 × 10⁻¹⁶ | 8.88 × 10⁻¹⁶ | 8.88 × 10⁻¹⁶ |
-| Cell polarizability (Å³) | 7.11 × 10⁻¹⁵ | 7.11 × 10⁻¹⁵ | 1.42 × 10⁻¹⁴ |
-| Dipole per strain (e Å) | 4.44 × 10⁻¹⁶ | 4.44 × 10⁻¹⁶ | 4.44 × 10⁻¹⁶ |
+```python
+from pathlib import Path
+import json
+import numpy as np
 
-*Maximum absolute differences from the analytical solutions.* The [record](assets/generated/internal-relaxation.json) also gives the ionic tensor calculation and the reciprocal field perturbation. The reported quantities refer to one cell. Dividing the dipole derivative by the area yields its contribution to the sheet piezoelectric coefficient.
+d = json.loads(Path("build/relaxation/internal-relaxation.json").read_text())
+kx = np.asarray(d["curvature_x_ev_per_a2"])
+ky, kz = d["curvature_yz_ev_per_a2"]
+k = np.column_stack((kx, np.full_like(kx, ky), np.full_like(kx, kz)))
+strain = np.asarray(d["internal_strain_ev_per_a"])
+charge = np.asarray(d["mode_charge_e"])
+references = {
+    "softening_ev": (strain**2 / k).sum(axis=1),
+    "ionic_alpha_a3": (charge**2 / k).sum(axis=1) / d["alpha_conversion"],
+    "dipole_per_strain_ea": -(charge * strain / k).sum(axis=1),
+}
+for method in ("dense", "krylov", "constrained_differences"):
+    for key, reference in references.items():
+        response = np.asarray(d["response"][method][key])
+        print(method, key, np.max(np.abs(reference - response)))
+        np.testing.assert_allclose(reference, response, atol=1e-11, rtol=0)
+```
+
+At 4 eV/Å² the two signed contributions to the mixed response cancel. Squaring each charge preserves a finite ionic polarizability at the same curvature. The mode sum uses unit atomic masses and a frequency-squared cutoff of 0.01 THz², below all three internal modes.
 
 ## Electronic and acoustic dispersion in a chain
 
-A one-orbital chain supplies an analytic check of the lattice phase, overlap and mass convention. The [calculation](assets/scripts/measure_quantum.py) transforms three image blocks at 241 fractional wavevectors between −½ and ½. It also evaluates the dipolar interaction along a fixed longitudinal direction for bulk, sheet and wire geometries.
+The [chain calculation](assets/scripts/measure_quantum.py) Fourier transforms real-space blocks at lattice offsets −1, 0, and 1 for 241 fractional wave vectors between −½ and ½. Nearest neighbors have a hopping of −1 eV and an orbital overlap of 0.1. In this nonorthogonal basis a shift of the energy origin must move every eigenvalue by the same amount. A second evaluation adds 3 eV times the overlap matrix to the Hamiltonian at each wave vector.
 
 ```bash
 python3 docs/assets/scripts/measure_quantum.py --out-dir build/quantum
 ```
 
-Figure 3a isolates orbital overlap by holding the hopping fixed. Panel b normalizes the acoustic frequency so that its initial slope depends only on the fractional wavevector convention.
+The longitudinal spring stiffness is 1 eV/Å² and the atomic mass is one unified atomic mass unit. The [stored results](assets/generated/quantum-chain-and-screening.json) use the square root of stiffness over mass as the frequency unit. Each entry pairs a reference curve with an independent evaluation of the [electronic or vibrational eigenproblem](QUANTUM_BAND_AND_EPC.md).
 
-![A nonorthogonal electronic band, an acoustic branch, dimension-dependent polar amplitudes and carrier screening in a sheet.](assets/generated/quantum-chain-and-screening.png)
+```python
+from pathlib import Path
+import json
+import numpy as np
 
-*Figure 3. Chain dispersion and polar screening.* Solid curves show the analytic models and symbols show kernel evaluations. The upper row uses fractional wavevectors. The lower row uses Cartesian wave numbers in inverse ångströms.
-
-With hopping t = −1 eV and overlap s = 0.1, the electronic energy follows the generalized eigenproblem. The acoustic calculation uses a mass M of one atomic mass unit and a nearest-neighbor stiffness K of 1 eV Å⁻². The [electronic and vibrational derivation](QUANTUM_BAND_AND_EPC.md) gives the two reference curves.
-
-```math
-\begin{aligned}
-E(k)&=\frac{2t\cos(2\pi k)}{1+2s\cos(2\pi k)},\\
-\omega(q)\sqrt{M/K}&=2\lvert\sin(\pi q)\rvert .
-\end{aligned}
+d = json.loads(Path("build/quantum/quantum-chain-and-screening.json").read_text())
+chain = d["chain"]
+for name in ("orthogonal_ev", "band_ev", "change_ev", "acoustic_scaled"):
+    pair = chain[name]
+    error = np.abs(np.asarray(pair["model"]) - np.asarray(pair["kernel"]))
+    print(name, len(error), error.max())
+    np.testing.assert_allclose(error.max(), pair["max_abs"], rtol=1e-12)
+center = chain["fractional_wave_vector"].index(0.0)
+np.testing.assert_allclose(chain["acoustic_scaled"]["kernel"][center], 0.0, atol=1e-12)
 ```
 
-The [record](assets/generated/quantum-chain-and-screening.json) stores the calculated values alongside the analytic references at every sampled wave vector before subtraction. The largest discrepancies were 8.88 × 10⁻¹⁶ eV for band energy and 2.22 × 10⁻¹⁶ for scaled acoustic frequency. A separate 3 eV shift of the energy origin tests whether the Hamiltonian changes consistently with its overlap matrix.
+### Longitudinal and normal dipoles
 
-The polar calculation samples 161 wave numbers from 10⁻⁵ to 0.1 Å⁻¹ and normalizes each curve at the largest wave number. The long-wavelength dipole amplitude grows in the bulk, approaches a finite limit in a sheet and decreases in the wire. The last panel compares screened and unscreened sheet amplitudes at three carrier screening scales. Its ratio approaches unity as the wave number becomes large compared with the screening scale.
+The same program samples 161 longitudinal wave numbers between 10⁻⁵ and 0.1 Å⁻¹ for a bulk crystal, a sheet, and a wire. Their dipolar amplitudes use the largest sampled wave number as a common normalization point. An independent quadrature evaluates the modified Bessel function for a wire of radius 1.3 Å.
+
+The `sheet` record isolates the macroscopic electric contribution of two opposite unit charges in an area of 12 Å². For a wave vector along the first axis, the sites lie at heights ±0.70 Å or in a common plane. Comparing the [normal and longitudinal contributions](QUANTUM_BAND_AND_EPC.md#electronphonon-matrix-elements) tests the signs and the dependence on which side of the plane contains the electronic state.
+
+```python
+from pathlib import Path
+import json
+import numpy as np
+
+s = json.loads(Path("build/quantum/quantum-chain-and-screening.json").read_text())["sheet"]
+upper = np.asarray(s["upper_ev_per_a"]["kernel"])
+lower = np.asarray(s["lower_ev_per_a"]["kernel"])
+assert np.max(np.abs(upper)) > 0
+np.testing.assert_allclose(upper, -lower, atol=2e-13, rtol=2e-12)
+np.testing.assert_allclose(s["coplanar_ev_per_a"]["kernel"], 0, atol=2e-13)
+print(np.max(np.abs(s["coplanar_normal_ev_per_u_a2"]["kernel"])))
+```
+
+For coplanar sites the sampled normal interaction vertex vanishes by symmetry. The corresponding contribution to the dynamical matrix remains finite at nonzero wave vector.
 
 ## Regression suite and data flow
 
-The extended suite evaluates electrical, mechanical, optical, band, phonon and scattering observables and constructs temporary data for the integration tests. The first command lists the available functions and the second creates a numerical report of the checks. The third exercises the packaged command-line interface through pytest and includes the Euclidean symmetry tests.
+The [regression program](../tests/test_kernel_regression.py) evaluates electrical, mechanical, optical, electronic, and vibrational quantities and builds temporary archives for integrated data tests. The [pytest suite](../tests/) also exercises package entry points, checkpoint loading, and calculator behavior.
 
 ```bash
 python3 tests/test_kernel_regression.py --list
 python3 tests/test_kernel_regression.py --pipeline --seed 7 --output build/regression.json
-python3 -m pytest -q
+python3 -m pytest -q tests
 ```
 
-The tests in [test_release.py](../tests/test_release.py) call `self-test --data-pipeline` and check completeness, limits and agreement between input formats. The additional [Euclidean tests](../tests/test_euclidean_symmetry.py) exercise transformations, the angle control and the mixed derivatives above. All 13 pytest cases passed in the December reference run, with individual cases aggregating many scalar comparisons.
-
-| Recorded execution environment | Numerical checks passed | Data groups completed |
-| --- | ---: | ---: |
-| PyTorch on the CPU | 3,105 of 3,105 | 17 of 17 |
-| PyTorch with MLX available | 5,286 of 5,286 | 17 of 17 |
-
-*Table 5. [Recorded regression runs](../IMPLEMENTATION_STATUS.md#regression-coverage) on Apple M5 Max.* The second run includes the CPU checks. The available execution paths determine the total number of comparisons.
-
-The report pairs each value in `checks` with a bound in `thresholds` and a Boolean in `passed`. The entries `v3_min_eigenvalue` and `v4_exchange_splitting` have lower bounds in the reference report. The field `lower_bound_checks` selects the direction of each comparison.
+The numerical comparisons available in a run depend on the installed backends. Each value in `checks` has a corresponding limit in `thresholds` and a Boolean result in `passed`. The [reference report](assets/experiments/regression.json) uses lower bounds for the exchange splitting, antisymmetric exchange amplitude, and minimum overlap eigenvalue.
 
 ```python
 from pathlib import Path
@@ -369,86 +312,69 @@ for name, value in checks.items():
 print(len(checks), "checks", len(report["data_pipeline"]), "data groups")
 ```
 
-The `data_pipeline` group `canonical_extxyz_and_supplements` compares predictions for equivalent Hierarchical Data Format version 5 (HDF5) and extended XYZ records. Other groups exercise composite selectors, sparse masks, validation terms, optical derivatives and precision settings. A disagreement in group membership or units can alter a test result even when the underlying numerical prediction is unchanged.
+The `canonical_extxyz_and_supplements` group compares predictions for equivalent structures stored in extended XYZ and Hierarchical Data Format version 5 (HDF5). Other entries in `data_pipeline` report the behavior of composite selectors, label masks, optical derivatives, and model selection. These groups have [separate counts](../IMPLEMENTATION_STATUS.md#regression-coverage) from the scalar bounds checked above.
 
 ## Dataset validation
 
-The [data guide](DATASETS.md) identifies the archive, its physical units and the observations available at each periodic rank. For a small local test, first run the [argon example](TRAINING_AND_VALIDATION.md#a-complete-calculation-on-a-small-dataset) and its [HDF5 conversion](DATASETS.md#validation-commands). These examples create a complete archive from explicitly defined inputs without a separate dataset download.
+The [argon generator](../examples/argon.py) writes both `clusters.extxyz` and `argon.h5` from twelve tetrahedra with energies and forces. A second conversion to a new filename makes it possible to compare the archive written by the script with the standalone converter.
 
 ```bash
-file="$PWD/build/cluster-example/argon.h5"
-python3 Datasets_Preparation.py dataset-summary "$file" --output build/summary.json
-python3 Datasets_Preparation.py dataset-validate "$file" --output build/validation.json
+python3 examples/argon.py
+run="$PWD/build/cluster-example"
+python3 Datasets_Preparation.py dataset-extxyz \
+  "$run/clusters.extxyz" "$run/argon-cli.h5"
+python3 Datasets_Preparation.py dataset-summary "$run/argon.h5" \
+  --output "$run/summary.json"
+python3 Datasets_Preparation.py dataset-validate "$run/argon-cli.h5" \
+  --output "$run/validation.json"
 ```
 
-The local archive contains 48 atoms in twelve structures, each assigned to its own physical group. Eight groups enter training and two each enter validation and testing. This independent check reads string-valued identifiers from the canonical file and reports the number of active masks per partition.
+Consecutive atom pointers delimit each structure in the [canonical layout](DATASETS.md#canonical-ragged-hdf5). Comparing those pointers, the element sequence, and the coordinates checks the atom order before a componentwise force comparison. Each physical group must belong to one partition across the two representations.
 
 ```python
 from collections import Counter
 from pathlib import Path
 import h5py
+import numpy as np
 
-file = Path("build/cluster-example/argon.h5")
-with h5py.File(file) as f:
-    groups = f["metadata/group_id"].asstr()[:]
-    splits = f["metadata/split"].asstr()[:]
-    n = len(splits)
-    assert n == len(f["structures/atom_ptr"]) - 1
-    assert len(groups) == n
+run = Path("build/cluster-example")
+with h5py.File(run / "argon.h5") as a, h5py.File(run / "argon-cli.h5") as b:
+    for key in ("structures/atom_ptr", "structures/atomic_numbers", "structures/positions",
+                "metadata/group_id", "metadata/split", "masks/energy", "masks/forces",
+                "labels/energy", "labels/forces"):
+        np.testing.assert_array_equal(a[key][:], b[key][:])
+    splits = a["metadata/split"].asstr()[:]
+    groups = a["metadata/group_id"].asstr()[:]
     owners = {}
-    for group, split in zip(groups, splits):
-        assert group.strip() and split in {"train", "val", "test"}
-        assert owners.setdefault(group, split) == split
-    print("rows", Counter(splits), "groups", Counter(owners.values()))
-    for label in ("energy", "forces", "dipole"):
-        if "masks/" + label in f:
-            mask = f["masks/" + label][:].reshape(n, -1).any(axis=1)
-            print(label, Counter(splits[mask]))
+    for group, part in zip(groups, splits, strict=True):
+        assert group.strip() and part in {"train", "val", "test"}
+        assert owners.setdefault(group, part) == part
+    assert Counter(owners.values()) == {"train": 8, "val": 2, "test": 2}
+    assert a["structures/atom_ptr"][-1] == 48
+    for name in ("energy", "forces", "dipole"):
+        present = a["masks/" + name][:].reshape(len(splits), -1).any(axis=1)
+        print(name, Counter(splits[present]))
 ```
 
-A group identifier denotes the physical parent of related conformers, trajectory steps, spin states, field perturbations or strains. The calculation detects an identifier shared by two partitions, while different identifiers for the same parent require a cross-source comparison. Publish the original mapping and the group membership lists with each split to preserve this relationship.
+The [group identifier](DATASETS.md#partitioning-related-structures) can link conformers, successive trajectory frames, or responses to different fields. When two sources use different names for the same parent structure, a shared identifier preserves that relationship across the combined partition.
 
-### Published Neo collections
+## Neo Tiny
 
-The [dataset release](https://huggingface.co/datasets/FonaTech/E3-miu-GNN) identifies the sources and sampling policy for each tier. The [coverage calculation](#structure-counts-and-label-coverage) below requires only the manifest and coverage table. For work with the physical records, first check the [source terms](DATASETS.md#redistribution-boundary) for the selected collection. The Small, Standard and Large collections use the canonical structure layout.
+The [Neo collection](https://huggingface.co/datasets/FonaTech/E3-miu-GNN) includes both physical records and aggregate tables. The [coverage analysis](#structure-counts-and-label-coverage) uses the aggregate tables alone. The following commands select the Tiny archive for calculations requiring individual structures, subject to the [terms of each source](../NOTICE.md#dataset-boundary).
 
 ```bash
 python3 -m pip install huggingface_hub
 export NEO_ROOT="$PWD/build/Neo"
 rev="d1390bb8f484a4d1dee6ff1d6a762813c1e8548d"
-hf download FonaTech/E3-miu-GNN \
-  canonical/neo_small_l1_l2_l3.h5 \
-  canonical/neo_mixed_l1_l2_l3.h5 \
-  canonical/neo_large_l1_l2_l3.h5 \
+hf download FonaTech/E3-miu-GNN canonical/neo_tiny_l1_l2_l3.h5 \
   --revision "$rev" --repo-type dataset --local-dir "$NEO_ROOT"
+tiny="$NEO_ROOT/canonical/neo_tiny_l1_l2_l3.h5"
+python3 Datasets_Preparation.py dataset-summary "$tiny" --output build/tiny-summary.json
 ```
-
-Use `dataset-summary` and `dataset-validate` to recover the sample counts and check the active labels in each canonical file. The [ordered nesting check](DATASETS.md#validation-commands) accepts repeated `--tier` arguments. With the three downloads above, the first two selections give the Small to Standard comparison.
-
-```bash
-neo="$NEO_ROOT/canonical"
-python3 Datasets_Preparation.py dataset-tier-audit \
-  --tier "small=$neo/neo_small_l1_l2_l3.h5" \
-  --tier "standard=$neo/neo_mixed_l1_l2_l3.h5" \
-  --output build/nesting.json
-```
-
-The seven [Neo tiers](DATASETS.md#neo-collections) use two schemas for different sampling procedures. Tiny, Small, Standard and Large use `e3mu-hdf5-v1`, while SE, Plus and Max use `e3mu-composite-hdf5-v1`. Their embedded canonical response collection and packed Open Materials 2024 data have separate selectors. Use `dataset-composite-validate` to verify their sources and record the selector policy, which a flattened archive would lose.
-
-For a [wavefunction alignment](TRAINING_AND_VALIDATION.md#wavefunction-alignment-objective) experiment, retain the paired reference matrices and their sample identifiers. Record the orbital or Wannier subspace, ordering, phases, alignment of degenerate states, energy zero, spin channel, wavevector convention and electronic-structure method. Confirm that the two masks coincide in both training and validation and that the stored `wavefunction_dim` matches the matrices.
 
 ### Physical groups in Neo Tiny
 
-The [source inventory](../datasets/README.md) counts structures by their originating calculation. The group identifier binds related observations across those sources. To reproduce the inventory, select the Tiny file from the [Neo collection](https://huggingface.co/datasets/FonaTech/E3-miu-GNN).
-
-```bash
-export NEO_ROOT="$PWD/build/Neo"
-hf download FonaTech/E3-miu-GNN canonical/neo_tiny_l1_l2_l3.h5 \
-  --revision d1390bb8f484a4d1dee6ff1d6a762813c1e8548d \
-  --repo-type dataset --local-dir "$NEO_ROOT"
-```
-
-The rows below give the number of structures and atoms followed by the training, validation and test counts. Subtracting consecutive atom pointers gives the size of each structure.
+Reproducing the [source inventory](../datasets/README.md#source-populations) requires separate counts of structures, atoms, and distinct physical groups for each originating calculation. Intersecting the two sets of water identifiers gives the number of groups shared across field conditions.
 
 ```python
 import os
@@ -472,18 +398,18 @@ for key, part in zip(group, split, strict=True):
 for name in sorted(set(source)):
     mask = source == name
     counts = [(split[mask] == p).sum() for p in names]
-    print(name, mask.sum(), atoms[mask].sum(), *counts)
+    print(name, mask.sum(), atoms[mask].sum(), len(set(group[mask])), *counts)
 
 zero = set(group[source == "SCFNN/zero-field"])
 finite = set(group[source == "SCFNN/finite-field"])
 print(len(owner), len(zero & finite))
 ```
 
-The final pair gives 5,017 distinct groups and 127 shared between field conditions. Each water group contributes once to the count of independent groups even if its members appear in both source populations.
+The final line gives 5,017 distinct groups, of which 127 occur in both water sources. The [model comparison](../models/README.md#reproduction) uses the same archive to select the validation cells associated with two crystalline sources.
 
 ### Finite-field response of periodic water
 
-Use the [Tiny archive](#physical-groups-in-neo-tiny) to pair the periodic water configurations from [Gao and Remsing](https://zenodo.org/records/5521328). The [calculation](assets/scripts/measure_water_response.py) checks the field and dipole masks, partition, lattice vectors, atomic numbers and positions of each pair. It uses the stored order of the nuclei.
+For the periodic cells of [Gao and Remsing](https://zenodo.org/records/5521328), [pair the observations](assets/scripts/measure_water_response.py) by group and verify the field and dipole masks at both endpoints. Members of a pair have the same partition, lattice, ordered species, and nuclear coordinates.
 
 ```bash
 python3 docs/assets/scripts/measure_water_response.py \
@@ -491,31 +417,45 @@ python3 docs/assets/scripts/measure_water_response.py \
   --out-dir build/water
 ```
 
-The [figure](assets/generated/paired-water-response.png) uses one period of each reduced coordinate. The code maps the difference into $`[-1/2,1/2)`$ and transforms the result back to a Cartesian dipole. As an independent check, it adds two periods along the first cell vector, subtracts one along the second and adds three along the third. Solving the transposed lattice system recovers the same reduced change to within an absolute tolerance of $`10^{-13}`$.
+For each pair, the program expresses the dipole difference in the lattice basis and wraps each component to the interval $`[-1/2,1/2)`$. The [paired records](assets/generated/paired-water-response.json) preserve the field strength and the branch choice. The [water analysis](DATASETS.md#dipole-changes-in-periodic-water) relates the resulting finite increments to an electronic response at fixed nuclei. The [water fits](BENCHMARKS.md#finite-field-response-of-periodic-water) compare axial and transverse increments in each held-out cell.
 
-For each configuration divide the change in the longitudinal cell dipole by the applied field. The [summary](assets/generated/paired-water-response.json) uses linear interpolation between neighboring ordered values for the quartiles. At 0.10 V/Å the 54 secants have a median of 6.935 e Å²/V and an interquartile interval of 6.804–7.078 e Å²/V. At 0.20 V/Å the 73 secants have a median of 6.923 e Å²/V and an interval of 6.769–7.128 e Å²/V. The [branch construction](PAPER.md#paired-dipoles-in-periodic-water) connects these intervals to the dipole derivative at fixed nuclear positions.
+### Published Neo collections
+
+For [Small, Standard, and Large](DATASETS.md#sampling-and-split-counts), the canonical schema supports the same inspection and validation commands as Tiny. An optional comparison between Small and Standard uses their ordered physical selections.
+
+```bash
+hf download FonaTech/E3-miu-GNN \
+  canonical/neo_small_l1_l2_l3.h5 canonical/neo_mixed_l1_l2_l3.h5 \
+  --revision "$rev" --repo-type dataset --local-dir "$NEO_ROOT"
+neo="$NEO_ROOT/canonical"
+python3 Datasets_Preparation.py dataset-tier-audit \
+  --tier "small=$neo/neo_small_l1_l2_l3.h5" \
+  --tier "standard=$neo/neo_mixed_l1_l2_l3.h5" \
+  --output build/nesting.json
+```
+
+The [composite collections](DATASETS.md#composite-packed-tiers) use separate selectors for the packed Open Materials 2024 structures and the embedded response data. For SE, Plus, and Max, `dataset-composite-validate` checks source digests as well as the composite structure. The training mode and selector policy together determine the observations sampled during an epoch.
 
 ## Minimal training checks
 
-The short fit keeps the physical groups of the [argon example](TRAINING_AND_VALIDATION.md#a-complete-calculation-on-a-small-dataset). It uses one interaction block, two structures per batch and a force coefficient of 10. Two epochs suffice to follow a gradient from the forces into the saved parameters and evaluate the selected state.
+A two-epoch calculation on the [local argon archive](#dataset-validation) exercises the gradient of the force loss and the selection of a saved state. The model processes two structures per batch using one interaction block, eight channels, and four radial functions.
 
 ```bash
 run="$PWD/build/cluster-example"
 export E3MU_GRAPH_CACHE_DIR="$run/graphs"
 python3 E3_miu_GNN.py train --dataset "$run/argon.h5" \
-  --mode base --device cpu --epochs 2 --batch-size 2 \
+  --mode base --device cpu --cpu-threads 1 --epochs 2 --batch-size 2 \
   --channels 8 --interactions 1 --radial-basis 4 \
   --w-energy 1 --w-forces 10 --seed 7 --no-sevennet \
   --no-epoch-plots --out-ckpt "$run/base-short.pt"
 python3 E3_miu_GNN.py evaluate "$run/base-short.pt" "$run/argon.h5" \
-  --mode base --split test --device cpu --output "$run/base-short-test.json"
+  --mode base --split test --device cpu --cpu-threads 1 \
+  --output "$run/base-short-test.json"
 ```
-
-The measured CPU run selected epoch two, with two test energies and 24 observed force components. The training and evaluation commands above use the same device, execution mode and canonical archive. On a Mac with PyTorch Metal Performance Shaders (MPS), repeat with `--device mps` in both commands and `--dtype float32` in training. Choose a separate checkpoint and output filename for that run.
 
 ## Evaluation
 
-The `evaluate` command reads the selected state and its inference precision. Validation determines the epoch. For the two test clusters, four atoms per cluster give twelve force components each. The mean absolute errors per cluster and per atom therefore differ by exactly a factor of four for energy.
+The [selection rule](TRAINING_AND_VALIDATION.md#how-the-trainer-selects-a-checkpoint) chooses an epoch using validation observations. Each of the two test structures contains four atoms, so the mean absolute energy error per cluster is four times the error per atom. The 24 Cartesian force components contribute individually to the force error.
 
 ```python
 from pathlib import Path
@@ -538,24 +478,45 @@ for name in ("energy", "energy_per_atom", "forces"):
     print(name, metrics[name]["mae"], metrics[name]["unit"])
 ```
 
-The two-epoch CPU calculation gave a mean absolute error of 0.67253 eV per cluster, equivalent to 0.16813 eV per atom. The mean absolute component error in the forces was 0.01369 eV Å⁻¹. For systems with different atom counts, averaging the per-atom errors weights each structure equally after dividing by its own size.
-
-The [selection procedure](TRAINING_AND_VALIDATION.md#how-the-trainer-selects-a-checkpoint) reports the training objective and the normalized validation score separately. For energy, distinguish the residual per structure from the residual divided by the atom count. For force and dipole, retain both the component error and the number of observed components. For a metal classifier, report the class counts and decision rates obtained with the [calibration fitted on training predictions](MULTISOURCE_AND_CALIBRATION.md#selecting-a-metal-threshold-on-the-training-split).
+With unequal structure sizes, dividing each energy residual by its own atom count before averaging gives equal weight to every structure. A component average over forces assigns greater weight to larger structures. The [model cards](../models/README.md#energies-and-forces-in-crystalline-environments) apply those two conventions to a common set of crystals.
 
 ## Validation and radial forces in an argon cluster
 
-Run the [50-epoch extended XYZ fit](TRAINING_AND_VALIDATION.md#a-complete-calculation-on-a-small-dataset) with the twelve argon structures. The [radial calculation](assets/scripts/measure_cluster.py) reads the validation histories and the two epoch checkpoints. It selects the minima of the validation loss and normalized validation score before evaluating the first test geometry, `cluster-10`.
+The complete [argon calculation](TRAINING_AND_VALIDATION.md#a-complete-calculation-on-a-small-dataset) fits a potential for 180 epochs, then repeats shorter fits with two learning schedules in both file formats. Two further stages add synthetic charges on all twelve structures and dipoles on six. A fresh run directory keeps the states for the long fit and each control together.
 
 ```bash
+python3 examples/argon.py --run-dir build/argon-reproduction --fit --controls --response
 python3 docs/assets/scripts/measure_cluster.py \
-  --run-dir build/cluster-example --out-dir build/cluster-selection
+  --run-dir build/argon-reproduction --out-dir build/cluster-selection
 ```
 
-Each atom moves along its displacement from the center. The concatenated direction has unit norm. The [scan](assets/generated/cluster-selection.json) contains 81 equally spaced amplitudes from −0.10 to 0.30 Å. At every amplitude the analytic pair sum and its derivative agree with the Atomic Simulation Environment (ASE) calculation within 10⁻¹³ eV and 10⁻¹³ eV/Å. The program also evaluates the [stationary point](TRAINING_AND_VALIDATION.md#the-energy-minimum-and-the-radial-force) from the initial six distances.
+The two interaction blocks of the long fit use 16 channels and 12 Bessel radial functions. With a cosine schedule starting at 0.004, the fit weights the energy and force losses by 1 and 100, respectively.
 
-The fit uses single precision. For the derivative comparison the program converts the saved parameters to double precision and evaluates the energy on the CPU. A symmetric displacement of 10⁻⁴ Å about the initial geometry gives a second estimate of the projected force. The absolute differences were 3.27 × 10⁻¹¹ eV/Å at epoch 16 and 4.35 × 10⁻¹¹ eV/Å at epoch 48.
+To isolate the effect of the learning schedule, the [control calculations](TRAINING_AND_VALIDATION.md#the-energy-minimum-and-the-radial-force) use a smaller model with eight channels and four radial functions. Each control starts at 0.001 and runs for 50 epochs. All fits use seed 7, one CPU thread, and batches of four structures.
 
-The [figure](assets/generated/cluster-selection.png) can also be drawn from the numerical record alone.
+The [radial calculation](assets/scripts/measure_cluster.py) selects the minimum validation score in each run. It then evaluates the long fit and the constant-rate control along a uniform expansion of `cluster-10`. The displacement has unit norm in the twelve-dimensional coordinate space, and all six pairs remain inside the 5 Å cutoff. Their initial distances determine the exact stationary point of the reference Lennard–Jones potential along this path.
+
+A scan over 81 amplitudes between −0.10 and 0.30 Å locates each change from positive to negative radial force. The program bisects each interval and records the result in `minima_angstrom`. At the initial geometry, a central difference with step 10⁻⁴ Å checks the force projected along the expansion direction. Both model evaluations use the selected single-precision parameters converted to double precision.
+
+```python
+from pathlib import Path
+import json
+import numpy as np
+
+data = json.loads(Path("build/cluster-selection/cluster-selection.json").read_text())
+for schedule, pair in data["controls"].items():
+    print(schedule, pair["xyz"], pair["h5"])
+v = data["validation"]
+assert int(np.argmin(v["validation_score"])) + 1 == v["score_epoch"]
+ref = data["scan"]["reference"]
+radius = ref["radius_angstrom"]
+q = radius * ((2 * ref["sum12"] / ref["sum6"])**(1 / 6) - 1)
+np.testing.assert_allclose(q, ref["equilibrium_angstrom"], atol=1e-12, rtol=0)
+for name, row in data["scan"].items():
+    print(name, row["minima_angstrom"], row["difference_eV_per_angstrom"])
+```
+
+The [numerical record](assets/generated/cluster-selection.json) includes the validation histories, force curves, and metrics for the two held-out clusters. With the record as input, the plotting program reconstructs the panels directly from the stored arrays.
 
 ```bash
 python3 docs/assets/scripts/measure_cluster.py \
@@ -565,35 +526,29 @@ python3 docs/assets/scripts/measure_cluster.py \
 
 ## GUI workflow
 
+The graphical user interface (GUI) and command line use the same trainer. To compare their selected checkpoints, hold the partition, seed, model, and learning-rate schedule fixed.
+
 ```bash
 python3 E3_miu_GNN.py gui
 ```
 
-After selecting an archive in PyQt6, let the interface scan periodicity and active labels before choosing the physical modules. The controls describe their required inputs and solver dependencies. The desktop and command-line interfaces use the same trainer, so their selected architecture, weights and group counts can be compared directly. The [Auto Research workflow](TRAINING_AND_VALIDATION.md#auto-research) retains a candidate for review before **Apply Best** transfers it to the configuration.
+Select `build/cluster-example/argon.h5` under **Data** and choose **L1 Base**. The **MAE History** view shows the mean absolute error of each target alongside the training and validation objectives. For the [50-epoch controls](#validation-and-radial-forces-in-an-argon-cluster), use the model dimensions and batch size given above. Set the starting rate to 0.001, seed to 7, and exponential moving average decay to 0.9.
 
-The [argon HDF5 calculation](DATASETS.md#validation-commands) supplies an example with a fixed split. Select `argon.h5` and **L1 Base**, then run 50 epochs on the CPU with seed 7. Use eight channels, two interactions, four radial basis functions, a batch size of four and exponential averaging with decay 0.9. Choose **MAE History** under **Live Analysis**.
+In the [control runs](assets/generated/cluster-selection.json), a constant learning rate selects epoch 48 in both formats. Warmup followed by cosine decay selects epoch 34 in both formats. The choice of schedule accounts for the difference between the two validation histories.
 
-![Energy and force errors in the desktop display after training a two-interaction model on the argon clusters.](assets/gui/qt-research-studio.png)
-
-*Learning curves for the twelve argon structures.* The training and validation objectives appear at left in the plot area. The right plot divides the mean absolute error (MAE) of each validation observable by its task scale. The colors distinguish the energy per atom from the Cartesian force components.
-
-The force and energy errors reached their minima at epochs 4 and 34, respectively. The combined score selected epoch 34 at 0.05885. The final display gives the score of 0.07447 at epoch 50.
-
-The desktop interface stores preferences in `~/.dual_layer_field_gui.defaults.json`, so export a separate configuration for each calculation. On systems with Tkinter, `gui-tk` opens a second interface that accepts the same `e3mu-gui-config-v6` representation.
+The desktop application saves preferences in `~/.dual_layer_field_gui.defaults.json`. Export the `e3mu-gui-config-v6` settings alongside the run history to retain the actual training choices. The Tkinter interface reads the same configuration through `python3 E3_miu_GNN.py gui-tk`.
 
 ## Determinism and graph construction
 
-The training seed affects initialization, subset selection and batch order, while Auto Research records a separate search seed. Explicit canonical partitions follow metadata and remain fixed when the training seed changes. The primary and independent-particle gap classes, charge conditioning and source offsets all depend on which rows enter the training population. Keep the same training population when isolating the effect of initialization across different seeds.
+The training seed affects initialization and batch order. The [sampling policy](TRAINING_AND_VALIDATION.md#sources-and-target-coverage) can also select a subset of the available structures, while [Auto Research](TRAINING_AND_VALIDATION.md#auto-research) uses a separate search seed. To measure sensitivity to initialization, keep the sampled group identifiers, partition, and reference energies fixed across runs.
 
-The [nonperiodic graph builder](../kernel/01_foundations/04_graphs.py#L28-L58) tests pair distances directly for at most 512 atoms or when the SciPy spatial tree is unavailable. For larger systems a k-dimensional tree supplies candidate pairs, which a double-precision comparison retains only strictly inside the cut-off. Periodic structures use the [periodic neighbor builder](../kernel/01_foundations/04_graphs.py#L594-L619), which stores the Cartesian lattice shifts along with the directed edge indices.
+For isolated structures the [neighbor search](../kernel/01_foundations/04_graphs.py) compares squared distances directly through 512 atoms or whenever the SciPy spatial tree is unavailable. For larger structures the tree supplies candidate pairs, and a double-precision distance comparison retains only pairs strictly inside the cutoff.
 
-Record the cell convention, periodic axes, cut-off, graph implementation and cache policy. When comparing two builds, compare edge tuples with their shifts before interpreting a change in the energy derivative. A bond exactly at the cut-off can change membership under a displacement. Record any change in membership across the two finite displacements.
+Each periodic edge identifies two atoms and a lattice translation. A strain transforms the translation along with the lattice, even at fixed atom indices. Near a [neighbor shell crossing](../models/README.md#a-neighbor-shell-at-the-cutoff), comparing the endpoint graphs reveals which contacts enter or leave the cutoff during a finite difference.
 
 ### Counting neighbors and periodic images
 
-The [argon example](DATASETS.md#validation-commands) gives a direct check on the counting convention. Each atom in a four-atom cluster has three neighbors within 5 Å, and the graph stores both directions of every bond. The eight training and two validation structures contribute 120 directed edges, excluding the two test structures from the cache.
-
-Run this calculation after writing `build/cluster-example/argon.h5`. To examine a different canonical archive, set `E3MU_AUDIT_FILE` to its path before running the same command.
+Each argon atom has three neighbors within 5 Å, and every pair contributes two directed edges. The following calculation builds the graph cache for the training and validation sets. Set `E3MU_AUDIT_FILE` to a different canonical archive to compare its periodic images under the same neighbor rule.
 
 ```bash
 python3 - <<'PY'
@@ -616,35 +571,35 @@ with h5py.File(cache) as f:
 PY
 ```
 
-The argon run gives 10 structures, 40 atoms and zero shifts. The [host memory experiment](TRAINING_AND_VALIDATION.md#host-storage-and-topology-reuse) uses 4,971 training and validation structures containing 332,336 atoms. A total of 5,542,544 of the 13,495,436 directed edges connect atoms in different periodic images. Counting each distinct nonzero shift once per structure reduces the number of stored shift vectors to 78,758.
+The argon cache contains 10 structures, 40 atoms, and 120 directed edges, all with zero lattice shift. In a crystal multiple edges can share a translation, so the number of stored shift vectors can be smaller than the number of shifted edges. The [memory experiment](TRAINING_AND_VALIDATION.md#host-storage-and-topology-reuse) measures the storage and loading costs of this representation.
 
 ## Apple backends and precision
 
-The derivative checks use double precision on the CPU, whereas PyTorch MPS executes the training examples in single precision. Figure 4 traces both the PyTorch calculation and the Apple MLX path back to their common weights. The forward comparison tests the observables at fixed parameters. The reverse comparison measures how these observables change when the parameters vary.
+PyTorch Metal Performance Shaders (MPS) and Apple MLX provide distinct execution paths on Apple silicon. For an MPS version of the [short fit](#minimal-training-checks), set `--device mps` in training and evaluation, select `--dtype float32` for training, and choose new output paths. The molecular D4 term uses double-precision reference tables on the CPU, with derivatives carried through the device transfer.
 
-![The same weights and structures enter two execution paths. Solid arrows link forward operations and dashed arrows return gradients.](assets/proposal/mlx-metal-dual-backend.png)
+Install MLX separately for the [paired backend calculations](MLX_BACKEND_AND_PARITY.md) and set the precision controls before launching Python.
 
-*Figure 4. Matched calculations in PyTorch and Apple MLX.* The lower path returns a vector–Jacobian product (VJP) to the optimizer. Each pair of outputs or parameter gradients has its own comparison.
+```bash
+python3 -m pip install "mlx==0.32.4"
+export MLX_ENABLE_TF32=0
+export E3MU_MLX_FUSED=auto
+```
 
-Fitting to forces requires mixed energy derivatives in the position and parameter coordinates. The [backend guide](MLX_BACKEND_AND_PARITY.md) defines the tensor normalization. The largest [single-precision discrepancy](TRAINING_AND_VALIDATION.md#agreement-between-pytorch-and-mlx) for the coupled model was 2.51 × 10⁻⁶ in the forward outputs and 2.34 × 10⁻³ in the parameter gradients.
+Automatic fusion groups at least four eligible single-precision rows on a graphics processor with 64 GiB or more of system memory. Setting `E3MU_MLX_FUSED=0` runs the rows separately, while `1` permits fusion starting at two rows. The [engine](../kernel/12_mlx/10_engine.py) retains the simultaneous reverse calculations in memory during a fused update.
 
-On MPS the [charge solve](../kernel/11_energy/03_electrostatics.py#L593-L642) separates the required total charge from the neutral fluctuations. A Helmert basis spans the neutral subspace in which a Cholesky factorization solves the stabilized positive-definite system. Depending on the electrostatic kernel, the shift uses a lower bound from the atomic hardness or a [smooth bound on the projected spectrum](../kernel/11_energy/03_electrostatics.py#L3-L39). The residual measures stationarity in the shifted system.
-
-The [molecular D4 calculation](../kernel/11_energy/06_dispersion.py#L206-L221) transfers its inputs to the CPU on MPS because the reference tables use double precision. The transfer preserves the differentiation path, while the periodic two-body calculation uses a separate implementation. The transfer time covers this operation. Global fallback can move additional operations to the CPU.
-
-For workloads with force or Born effective charge supervision, retain edge counts with memory measurements. The [memory comparison](TRAINING_AND_VALIDATION.md#memory-behavior) separates process residency, active tensors, driver allocation and reclaimable cache. Numerical tolerances and archived versions allow comparisons across devices whose reduction orders differ.
+Training on forces requires a mixed derivative of the energy in position and parameter space. Both implementations evaluate this derivative on the same graph with identical weights, loss terms, and numerical precision. The [backend records](assets/generated/figure_provenance.json) include the largest absolute and relative gradient differences and the norms used to aggregate errors across tensors.
 
 ## Checkpoints and artifacts
 
-A native checkpoint stores the model configuration, element table, atomic energy references and state dictionaries. The current training path adds [selection metadata](../kernel/15_execution/03_training_loop.py#L3685-L3737), effective loss weights, active modules, split summaries and numerical recoveries. The input configuration and the list of group identifiers specify the membership of each partition.
+The [native checkpoint](API.md#checkpoint-inspection) contains the element table, reference energies, model configuration, and parameter tensors. Training also records the selected epoch, active modules, effective loss weights, and split summaries. The group membership lists preserve the identity of the structures represented by each summary.
 
-The [native loader](../kernel/11_energy/08_field_model.py#L134-L167) attempts a weights-only load, while the [warm-start path](../kernel/11_energy/09_checkpoints.py#L267-L269) also allows legacy full-object loading. Use checkpoints from a trusted source and verify their digests before a warm start. For an older model that lacks the orbital head, retain its original settings to reproduce the original outputs. Enabling a new readout initializes its additional parameters and requires paired training labels.
+The [epoch directory](TRAINING_AND_VALIDATION.md#live-artifacts) holds the metric histories, solver diagnostics, memory measurements, and any saved intermediate states. Keeping the histories with the selected checkpoint allows the validation score to be recomputed for each epoch. An [older checkpoint](API.md#recovering-the-state-of-an-earlier-checkpoint) may initialize additional readouts when loaded with a new configuration. For a transfer experiment, record the loaded parameters and the observations used to fit each new readout.
 
-The [epoch directory](TRAINING_AND_VALIDATION.md#live-artifacts) holds metric histories, solver diagnostics, memory observations, optional plots and per-epoch states. Keep the history with the model so the selection score can be recomputed at each epoch. The [SevenNet TorchScript export](../kernel/12_mlx/11_torchscript.py#L320) carries the short-range ground potential, whereas coupled electrical and magnetic calculations require the native model and its physical modules.
+The [SevenNet-compatible export](API.md#sevennet-compatible-export) carries the short-range potential for energy and force predictions. Coupled electric and magnetic calculations use the native checkpoint with the active interactions and applied fields specified in the [simulation setup](COUPLING.md#selecting-the-physical-interactions).
 
 ## Calculations behind the figures
 
-The [generator](assets/scripts/generate_kernel_figures.py) computes the quantities in Table 6 and plots them in the output directory. The [numerical results](assets/generated/figure_provenance.json) include the seeds and measured values before rounding. On a machine with MLX, the first figure includes comparisons of forward outputs and parameter gradients.
+The [figure program](assets/scripts/generate_kernel_figures.py) evaluates the numerical models in Table 3 and records their inputs, source digests, and unrounded outputs. On Apple silicon with MLX installed, it also compares forward results and parameter gradients with PyTorch.
 
 ```bash
 export MLX_ENABLE_TF32=0
@@ -653,20 +608,20 @@ python3 docs/assets/scripts/generate_kernel_figures.py \
   --out-dir build/verification-figures
 ```
 
-| Figure | Calculation and source |
-| --- | --- |
-| [Physical tests](assets/generated/physics-self-tests.png) | `run_physics_self_tests` at seed 7, a charged 2 × 2 replica, sheet stress, inversion, static permutation symmetry, optical closure and backend comparisons |
-| [Optical response](assets/generated/optical-causal-kernel-and-dyson.png) | The threshold, causal interband kernel, oscillator factor, material screening and sub-gap absorption penalty |
-| [Second-harmonic generation](assets/generated/shg-bond-and-sectors.png) | Bond response in 2H and 1T sheets, frequency products, tensor projections and the static limit |
-| [Energy references](assets/generated/multisource-alignment-and-charge.png) | `_solve_reference_offset_table` on synthetic sources, a charge-conditioned supercell and the derivatives of transformed labels |
-| [Mechanical response](assets/generated/dimensional-mechanics-and-calibration.png) | Vacuum heights from 12 to 32 Å, Mandel stiffness eigenvalues and a training-set metal threshold |
-| [Source and modules](assets/generated/kernel-architecture-scale.png) | Source counts in 17 topics and the execution dependencies of 11 registered modules |
+**Table 3. Calculations in the [figure record](assets/generated/figure_provenance.json).** Each figure has a separate entry under `figures`. The programs for the angle, magnetic perturbations, lattice relaxation, polar modes, and argon fits write their own records beside the plots.
 
-*Table 6. Numerical and structural figures from the kernel generator.* The [angle sweep](#bond-angle-at-fixed-edge-lengths), [radial deformation](#validation-and-radial-forces-in-an-argon-cluster), [reciprocity test](#full-matrices-and-perturbation-size), [chain calculation](#electronic-and-acoustic-dispersion-in-a-chain), [internal relaxation](#internal-relaxation-of-a-harmonic-sheet), [water pairs](#finite-field-response-of-periodic-water) and [coverage analysis](#structure-counts-and-label-coverage) each use a dedicated calculation.
+| Figure | Record key | Quantities evaluated |
+| --- | --- | --- |
+| [Physical tests](assets/generated/physics-self-tests.png) | `physics_self_tests` | Rotations, reflection, spin reversal, charge conservation, cell replication, energy derivatives, optical limits, and backend differences |
+| [Optical screening](assets/generated/optical-causal-kernel-and-dyson.png) | `optical_causal_dyson` | Continuum edges, oscillator weights, screened spectra, and subgap absorption |
+| [Second harmonics](assets/generated/shg-bond-and-sectors.png) | `shg_bond_sectors` | Responses of model sheets, frequency dependence, static symmetry, and tensor projections |
+| [Energy references](assets/generated/multisource-alignment-and-charge.png) | `multisource_charge` | Composition offsets, charge conditioning, and energy changes under replication |
+| [Mechanics and calibration](assets/generated/dimensional-mechanics-and-calibration.png) | `dimensional_calibration` | Vacuum dependence, stiffness eigenvalues of distorted sheets, and a training-set classification threshold |
+| [Architecture](assets/generated/kernel-architecture-scale.png) | `architecture_scale` | Source sizes, required dependencies, and conditional execution order |
 
-The [source index](../kernel/README.md) gives the line ranges for the architecture count. Its second panel reads the [execution plan](../kernel/04_geometry/03_registry.py#L245) and its conditional ordering rules directly from the model. The extra row for induced dipoles belongs to the static response interface. The optional `--baseline` argument supplies a comparison source with the matching section markers.
+A separate induction step within the static electric response brings the [execution plan](ARCHITECTURE.md#execution-by-physical-dependency) to twelve operations for eleven registered modules. The architecture record distinguishes inputs required by an operation from those that only set the order of execution.
 
-The numerical record links each panel to its generating functions and counts the paired backend measurements. The option `--reuse-mlx-parity` reads those measurements from the output directory when regenerating a plot.
+The `--reuse-mlx-parity` option reads the backend measurements already present in the output directory. The field `reused_mlx_parity` identifies this choice in the new record.
 
 ```python
 import hashlib
@@ -685,48 +640,79 @@ rows = data["figures"]["physics_self_tests"]["panel_b_mlx_parity"]
 print(len(rows), "backend comparisons", "reused", data["reused_mlx_parity"])
 ```
 
-## Structure counts and label coverage
+### Test errors and elapsed time
 
-The [coverage figure](DATASETS.md#observations-by-target) uses the four canonical Neo collections from the July 2026 release. The [plotting program](assets/scripts/plot_neo_coverage.py) reads the number of structures and the observed count for each label from the published tables.
+The [experiment driver](BENCHMARKS.md#running-the-calculations) assigns the same structures to both models in each comparison. Validation histories track the choice of weights over 600 epochs, while the test errors use the weights selected by the joint validation objective. The [timing series](MLX_BACKEND_AND_PARITY.md#computational-cost-and-scaling) keeps the graph and weights fixed across devices. All three plots can be regenerated directly from the distributed numerical records.
 
 ```bash
-repo="https://huggingface.co/datasets/FonaTech/E3-miu-GNN"
-rev="d1390bb8f484a4d1dee6ff1d6a762813c1e8548d"
-mkdir -p build/verification-figures
-curl --fail --location "$repo/resolve/$rev/RELEASE_MANIFEST.json" -o build/RELEASE_MANIFEST.json
-curl --fail --location "$repo/resolve/$rev/viewer/label_coverage.parquet" -o build/label_coverage.parquet
-python3 docs/assets/scripts/plot_neo_coverage.py \
-  --manifest build/RELEASE_MANIFEST.json --coverage build/label_coverage.parquet \
-  --output build/verification-figures/dataset-tiers.png
+python3 docs/assets/scripts/plot_benchmarks.py \
+  --output build/benchmark-errors.png
+python3 docs/assets/scripts/plot_validation.py \
+  --input tools/benchmarks/rmd17-matched.json \
+  --out build/validation-forces.png
+python3 docs/assets/scripts/plot_scaling.py \
+  --input docs/assets/experiments/scaling.json \
+  --out build/backend-scaling.png
 ```
 
-The [release manifest](https://huggingface.co/datasets/FonaTech/E3-miu-GNN/blob/d1390bb8f484a4d1dee6ff1d6a762813c1e8548d/RELEASE_MANIFEST.json) and [coverage table](https://huggingface.co/datasets/FonaTech/E3-miu-GNN/blob/d1390bb8f484a4d1dee6ff1d6a762813c1e8548d/viewer/label_coverage.parquet) supply the counts directly. Each fraction uses the number of structures in the corresponding canonical file.
+## Structure counts and label coverage
 
-For a target t and a collection of N structures, the plotted fraction is the sum of its structure masks divided by N. A crystal with a Born tensor for every atom contributes one observation to this count. A componentwise error calculation gives that same crystal a contribution for every observed tensor entry.
+Across the seven Neo collections, the [coverage program](assets/scripts/measure_neo_coverage.py) combines information from the source registry, summary tables, and build reports. It uses the same archive revision as the [Tiny download](#neo-tiny). The following calculation requires only aggregate metadata and writes the complete table for the eleven modules.
 
-For example, the 662 structures with Born effective charges in Standard represent 1.43% of its 46,414 rows. The same count in Large represents 0.108% of 613,267 structures, independent of the number of resolved atomic tensors in each structure. The [coverage table](DATASETS.md#observations-by-target) gives the unrounded integer counts behind the figure.
+```bash
+python3 docs/assets/scripts/measure_neo_coverage.py --fetch \
+  --output build/neo-coverage.json
+python3 docs/assets/scripts/plot_neo_coverage.py \
+  --manifest build/neo-metadata/RELEASE_MANIFEST.json \
+  --coverage build/neo-metadata/viewer/label_coverage.parquet \
+  --output build/dataset-tiers.png
+```
+
+With a local Tiny file, the additional `--tiny` argument checks the source counts, group assignments, and intersections of observation masks. The following command reuses the downloaded tables.
+
+```bash
+python3 docs/assets/scripts/measure_neo_coverage.py \
+  --tiny "$NEO_ROOT/canonical/neo_tiny_l1_l2_l3.h5" \
+  --output build/neo-coverage-checked.json
+```
+
+The [inventory](assets/generated/neo-coverage.json) counts each structure once for every module with at least one corresponding target. A crystal with both stress and Born effective charges contributes to two modules. Adding a piezoelectric tensor leaves the count for `electrostatics_qeq` unchanged because the Born charges already qualify the crystal for that module.
+
+```python
+from pathlib import Path
+import json
+
+counts = json.loads(Path("build/neo-coverage.json").read_text())["tiers"]
+for name in ("tiny", "small", "standard", "large", "se", "plus", "max"):
+    row = counts[name]
+    born = row["public_bec"] + row["restricted_bec"]
+    print(name, row["structures"], born, row["stress_bec_piezoelectric"])
+    assert len(row["socket_unions"]) == 11
+```
+
+The [coverage fractions](DATASETS.md#observations-by-target) use all structures in the corresponding collection as the denominator. For a loss or error estimate, the relevant population consists of the observed components in the selected partition.
 
 ## Dataset release reproducibility
 
-Define each training population by its source, physical parents and sample identifiers. After filtering or merging groups, retain the selection code, its seed and the mapping from samples to parents. Recompute label coverage separately for training, validation and testing. The [dataset notice](../NOTICE.md#dataset-boundary) and [source attribution ledger](https://huggingface.co/datasets/FonaTech/E3-miu-GNN/blob/main/LICENSES_AND_ATTRIBUTION.md) give the terms for the constituent collections.
+The original sample identifiers, selection code, and mapping to physical groups determine which observations enter each partition. Preserve this mapping across conversions and recompute label coverage after filtering. The [archive tests](../tests/test_hdf5_export.py) check the correspondence between physical groups, energy references, sparse optical targets, and the files produced by conversion.
+
+For [aligned electronic matrices](DATASETS.md#optional-wavefunction-alignment), a sample identifier also links the operator to a reference eigenbasis. Retain the orbital ordering, phases, treatment of degenerate states, spin channel, energy zero, wave vector convention, and electronic-structure method. The paired observation masks and `wavefunction_dim` determine which matrices enter the comparison.
 
 ## Publication checklist
 
-The denominator of an error depends on the measurement. A mean over force components gives more weight to large structures than an equal average of the errors per structure. Recording the active masks and both population counts makes the weighting explicit.
+Forces, response tensors, and classification scores each use a different population of observations. Recording the partition and the aggregation rule makes the denominator of each reported error explicit (Table 4).
+
+**Table 4. Records needed to reproduce a reported calculation.** The physical system and the normalization of each residual determine how an independent calculation can be compared with the reported one.
 
 | Record | Contents |
 | --- | --- |
-| Software | Revision, local changes, source digest, environment, execution device, thread counts and precision controls |
-| Physics tests | Quick report, full regression report, data groups, derivative steps and physical units |
-| Dataset | Source references, schema, parent mapping, fixed splits, masks and element coverage |
-| Model | Initial checkpoint, configured and effective weights, active sockets, seed, energy zeros, charge convention and calibration |
-| Selection | Epoch, target scope, each normalized contribution, validation counts and reasons for any exclusions |
-| Held-out evaluation | Raw errors, units, aggregation per component or per structure, baselines and observed counts |
-| Solver diagnostics | Charge and polarization residuals, stability shifts, modulation residuals and paired reference states |
-| Performance | Batch and edge counts, preparation time, cache state, peak and post-cleanup memory, device and timing protocol |
+| Software | [Revision and source digest](#source-integrity), local changes, package versions, device, precision, and thread counts |
+| Physical tests | Quick and extended reports, active backends, perturbation sizes, geometry, and field conditions |
+| Data | [Source terms](../NOTICE.md#dataset-boundary), archive revision, sample identifiers, parent groups, partitions, masks, and element coverage |
+| Model | Initial weights, interaction order, cutoff, energy zero, total charge, spin convention, active modules, and effective loss coefficients |
+| Selection | Epoch, validation scope, normalized contributions to the score, observed counts, and [training-set calibration](MULTISOURCE_AND_CALIBRATION.md#selecting-a-metal-threshold-on-the-training-split) |
+| Evaluation | Held-out population, baseline model, residuals in physical units, component counts, and aggregation by atom or structure |
+| Solvers | Charge and polarization residuals, stability corrections, feedback updates, and boundary conditions |
+| Performance | Structures and edges per batch, preparation time, cache state, synchronization, timing interval, and peak memory |
 
-*Table 7. Records for reproducing a reported calculation.* The selection and observation masks specify the population behind each reported error.
-
-For electronic operators, the orbital gauge fixes the sign and phase convention of the matrix elements. The paired masks identify which matrices share that convention. For a force or response derivative, the observation mask specifies the geometries at which the derivative enters the loss directly.
-
-The [citation metadata](../CITATION.cff) identify **Yufeng Zhan and Guohua Hu** as the software authors. The [project license](../LICENSE) and [notice](../NOTICE.md) specify the conditions for use, attribution and distribution. The [license history](licensing/README.md) preserves the earlier MIT grant, and the [licensing rationale](LICENSE_RATIONALE.md) describes the terms for the graphical interface.
+The [software citation](../CITATION.cff) identifies the authors and repository. The revision, checkpoint digest, and dataset partition identify the calculation performed with that software.

@@ -11,7 +11,13 @@ def _mlx_mixed_terms(ctx: _MLXCtx, pos0, strain, spins, external_field, flags: _
     field_static = bool(spec.film_zero_field and flags.use_domain and spec.qeq is not None)
     reference_field = mx.zeros_like(field) if field_static else field
     one_graph = mx.ones((B,), dtype=dtype)
-    act_d = act_p = act_x = one_graph
+    act_d = act_p = one_graph
+    if not flags.use_dispersion or ctx.d4_bridge is None:
+        act_x = mx.zeros_like(one_graph)
+    elif ctx.d4_bridge.module.periodic:
+        act_x = one_graph
+    else:
+        act_x = mx.array(np.logical_not(X.graph_any_pbc), dtype=dtype)
     act_s = one_graph if flags.use_spin else mx.zeros_like(one_graph)
     film_condition = None
     film_activity = None
@@ -20,7 +26,7 @@ def _mlx_mixed_terms(ctx: _MLXCtx, pos0, strain, spins, external_field, flags: _
         film_activity = mx.take(mx.maximum(act_d, act_s), X.batch, axis=0)[:, None]
     n_steps = max(1, int(spec.coupling_iterations))
     coupled = spec.enable_film and flags.use_response_terms and (flags.use_domain or flags.use_spin)
-    # Freeze only parameters in the early fixed-point iterations. Derivatives
+    # Freeze only parameters in the early feedback steps. Derivatives
     # of those iterations with respect to field, strain and positions remain exact.
     lagged = (replace(ctx, P={name: mx.stop_gradient(value) for name, value in ctx.P.items()})
               if coupled and flags.phantom_feedback and n_steps > 1 else ctx)
@@ -114,17 +120,16 @@ def _mlx_mixed_terms(ctx: _MLXCtx, pos0, strain, spins, external_field, flags: _
 
     pol, d4 = spec.socket_plan.response_energy(solve_pol, solve_d4)
     induced = pol["induced_dipoles"]
-    center = X.graph_seg.mean(pos)
-    rel = _mlx_minimal_image_rel(ctx, pos, cells, center)
     mu_permanent = X.graph_seg.sum(atomic_dipoles)
-    mu_charge = X.graph_seg.sum(rel * charges[:, None])
-    if not spec.periodic_charge_displacement:
-        mu_charge = mu_charge * (~X.gpbc)[:, None]
+    mu_charge = None
+    if flags.use_response_terms and (spec.qeq is None or not flags.use_domain):
+        rel = _mlx_electric_charge_coordinates(ctx, pos, cells)
+        mu_charge = X.graph_seg.sum(rel * charges[:, None])
     e_response = zero_graph
     if flags.use_response_terms:
         electric_activity = mx.maximum(act_d, act_p)
         e_response = _permanent_field_energy(mu_permanent,field,electric_activity,pol["energy"],mx,
-                                              mu_charge if spec.qeq is None or not flags.use_domain else None)
+                                              mu_charge)
 
     e_qeq = domain["energy_local"] if flags.use_domain else zero_graph
     e_pme = domain["energy_coulomb"] if flags.use_domain else zero_graph
@@ -395,14 +400,21 @@ class _MLXD4Bridge:
         hartree = self.HARTREE
         mxd = ctx.dtype
 
-        def energy_torch(pos_t: torch.Tensor, q_t: torch.Tensor) -> torch.Tensor:
+        def packed_torch(pos_t: torch.Tensor, q_t: torch.Tensor) -> torch.Tensor:
+            # Packing all three outputs gives MLX the VJP of each supervised
+            # observable, including the derivative with respect to site charge.
             rows = [torch.zeros((), dtype=tdt) for _ in range(n_graphs)]
+            site = torch.zeros_like(q_t)
+            polar = torch.zeros_like(q_t)
             for g, idx in zip(graph_ids, groups):
                 index = torch.as_tensor(idx, dtype=torch.long)
-                q_g = q_t[index]
-                e_atom = tad_dftd4.dftd4(numbers[index], pos_t[index] / bohr, torch.sum(q_g), params, q=q_g)
-                rows[g] = (torch.sum(e_atom) * hartree).to(tdt)
-            return torch.stack(rows)
+                energy, c6, alpha = _molecular_d4_values(
+                    numbers[index], pos_t[index] / bohr, q_t[index], params, g
+                )
+                rows[g] = (energy * hartree).to(tdt)
+                site[index] = (c6 * hartree * bohr ** 6).to(tdt)
+                polar[index] = alpha.to(tdt) * bohr ** 3
+            return torch.cat((torch.stack(rows), site, polar))
 
         def tt(array: mx.array) -> torch.Tensor:
             return torch.from_numpy(np.array(array)).to(tdt)
@@ -417,14 +429,14 @@ class _MLXD4Bridge:
             with torch.enable_grad():
                 p = tt(pos_a).requires_grad_(True)
                 q = tt(q_a).requires_grad_(True)
-                energy = energy_torch(p, q)
-                gp, gq = torch.autograd.grad(energy, [p, q], grad_outputs=tt(cot_a), allow_unused=True)
+                packed = packed_torch(p, q)
+                gp, gq = torch.autograd.grad(packed, [p, q], grad_outputs=tt(cot_a), allow_unused=True)
             return tm(gp, pos_a), tm(gq, q_a)
 
         def d4_grad_vjp_torch(pos, q, cot, pos_vector, charge_vector, *, create_graph):
-            energy = energy_torch(pos, q)
+            packed = packed_torch(pos, q)
             gp, gq = torch.autograd.grad(
-                energy, (pos, q), grad_outputs=cot, create_graph=True, allow_unused=True
+                packed, (pos, q), grad_outputs=cot, create_graph=True, allow_unused=True
             )
             total = torch.sum(gp * pos_vector) if gp is not None else pos.new_zeros(())
             if gq is not None:
@@ -457,37 +469,22 @@ class _MLXD4Bridge:
             return d4_hvp(*primals, *cotangents)
 
         @mx.custom_function
-        def d4_energy(pos_a, q_a):
+        def d4_outputs(pos_a, q_a):
             with torch.no_grad():
-                return mx.array(energy_torch(tt(pos_a), tt(q_a)).numpy(), dtype=mxd)
+                return mx.array(packed_torch(tt(pos_a), tt(q_a)).numpy(), dtype=mxd)
 
-        @d4_energy.vjp
-        def _d4_energy_vjp(primals, cotangent, output):
+        @d4_outputs.vjp
+        def _d4_outputs_vjp(primals, cotangent, output):
             pos_a, q_a = primals
             cot = cotangent[0] if isinstance(cotangent, (list, tuple)) else cotangent
             return d4_grad(pos_a, q_a, cot)
 
-        energy = d4_energy(pos, charges)
-        c6_const = np.zeros((X.n_atoms,), dtype=np.float64)
-        alpha_const = np.zeros((X.n_atoms,), dtype=np.float64)
-        pos_host = np.array(mx.stop_gradient(pos)).astype(np.float64)
-        q_host = np.array(mx.stop_gradient(charges)).astype(np.float64)
-        for idx in groups:
-            try:
-                index = torch.as_tensor(idx, dtype=torch.long)
-                p_g = torch.as_tensor(pos_host[idx], dtype=tdt) / bohr
-                q_sum = torch.as_tensor(q_host[idx].sum(), dtype=tdt)
-                _cn, _qref, c6, alpha = tad_dftd4.get_properties(numbers[index], p_g, q_sum)
-                diag = torch.diagonal(c6, dim1=-2, dim2=-1) * hartree * bohr ** 6
-                c6_const[idx] = diag.to(tdt).detach().numpy()
-                alpha_const[idx] = (alpha.to(tdt) * bohr ** 3).detach().numpy()
-            except Exception:
-                pass
-        np_dt = _mlx_np_dtype(mxd)
+        values = d4_outputs(pos, charges)
+        split = n_graphs + X.n_atoms
         return dict(
-            energy=energy,
-            atomic_c6=mx.array(c6_const.astype(np_dt), dtype=mxd) * c6_scale,
-            atomic_polarizability=mx.array(alpha_const.astype(np_dt), dtype=mxd),
+            energy=values[:n_graphs],
+            atomic_c6=values[n_graphs:split] * c6_scale,
+            atomic_polarizability=values[split:],
         )
 
 
@@ -518,6 +515,3 @@ def _mlx_sheet_stress_from_gradient(gradient: mx.array, X: _MLXGraphInputs) -> m
 
 def _mlx_wire_stress_from_gradient(gradient: mx.array, X: _MLXGraphInputs) -> mx.array:
     return _l1_wire_stress(gradient, X.wire_length, X.wire_eligible, mx)
-
-
-_MLX_CHARGE_BEC_BLOCK = 12  # scalar VJPs, same ceiling as four three-axis seeds

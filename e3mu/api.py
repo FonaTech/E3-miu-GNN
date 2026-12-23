@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
+import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Union
@@ -95,6 +95,8 @@ def _model_outputs(model: torch.nn.Module, recommended_mode: str) -> Dict[str, A
                 "shg_spectrum",
             ]
         )
+    active = set(getattr(model, "active_sockets", ()) or ())
+    spin = bool(getattr(cfg, "enable_spin", False) and "spin_hamiltonian" in active)
     recommended = ["energy", "forces"]
     metadata = getattr(model, "checkpoint_metadata", {})
     loss_weights = metadata.get("loss_weights", {}) if isinstance(metadata, Mapping) else {}
@@ -103,25 +105,25 @@ def _model_outputs(model: torch.nn.Module, recommended_mode: str) -> Dict[str, A
             recommended.append("stress")
     except (TypeError, ValueError):
         pass
-    try:
-        if isinstance(loss_weights, Mapping) and float(loss_weights.get("w_piezoelectric", 0.0)) > 0.0:
-            recommended.append("piezoelectric")
-        if isinstance(loss_weights, Mapping) and float(loss_weights.get("w_magnetoelastic", 0.0)) > 0.0:
-            recommended.append("magnetoelastic_stress")
-    except (TypeError, ValueError):
-        pass
     if recommended_mode == "full_coupled":
+        try:
+            if isinstance(loss_weights, Mapping) and float(loss_weights.get("w_piezoelectric", 0.0)) > 0.0:
+                recommended.append("piezoelectric")
+            if spin and isinstance(loss_weights, Mapping) and float(loss_weights.get("w_magnetoelastic", 0.0)) > 0.0:
+                recommended.append("magnetoelastic_stress")
+        except (TypeError, ValueError):
+            pass
         recommended.extend(["dipole", "polarizability", "bec"])
-        if bool(getattr(cfg, "enable_qeq", False) or getattr(cfg, "enable_pme", False)):
+        if "electrostatics_qeq" in active and getattr(model, "qeq", None) is not None:
             recommended.append("charges")
         if bool(getattr(cfg, "enable_deq", False)):
             recommended.extend(["atomic_dipoles", "atomic_polarizability"])
-        if bool(getattr(cfg, "enable_d4", False)):
+        if getattr(cfg, "enable_d4", False) and "d4_dispersion" in active:
             recommended.append("c6")
-        if bool(getattr(cfg, "enable_spin", False)):
+        if spin:
             recommended.extend(["Jij", "Di", "magnetic_moments", "effective_field"])
-        if bool(getattr(cfg, "enable_dmi", False)):
-            recommended.append("DMIij")
+            if getattr(cfg, "enable_dmi", False):
+                recommended.append("DMIij")
     return {
         "potential": sorted(set(potential)),
         "recommended": sorted(set(recommended)),
@@ -166,7 +168,7 @@ def inspect_checkpoint(
     ]
     if mode == "ground_only":
         limitations.append(
-            "The checkpoint metadata recommends ground_only inference; response and spin heads "
+            "The selected ground_only surface returns mechanical predictions. Response and spin heads "
             "must not be treated as validated predictions."
         )
     public_metadata_keys = (
@@ -201,6 +203,7 @@ def inspect_checkpoint(
             "cutoff_A": float(getattr(cfg, "r_max", 0.0) or 0.0),
             "dtype": str(getattr(cfg, "dtype", "float32")),
             "configured_physics": configured_physics,
+            "active_sockets": sorted(getattr(model, "active_sockets", ()) or ()),
         },
         "inference": {
             "recommended_mode": mode,
@@ -287,6 +290,50 @@ def predict(
             selected[name] = calculator.results[name]
         else:
             selected[name] = calculator.last_outputs[name]
+    rank = int(np.count_nonzero(structure.pbc))
+    alpha_unit = str(getattr(calculator._source_model.cfg, "polarizability_unit", "angstrom3"))
+    reduced = ("angstrom^3", "angstrom^2", "angstrom", "dimensionless")[rank]
+    stiffness = ("eV", "eV/Angstrom", "eV/Angstrom^2", "eV/Angstrom^3")[rank]
+    extra_units = {
+        **dict.fromkeys(("energy_short", "energy_qeq", "energy_pme", "energy_d4", "energy_spin",
+                         "energy_response", "free_energy", "orbital_hamiltonian", "Jij", "Di", "DMIij",
+                         "J_effective", "Di_effective", "DMI_effective", "optical_prior_egap",
+                         "optical_prior_exciton", "optical_binding", "band_gap"), "eV"),
+        **dict.fromkeys(("domain_activity", "polarization_activity", "dispersion_activity", "spin_activity",
+                         "deq_stability_shift", "zero_gap_logit", "zero_gap_prob", "ipa_zero_gap_logit",
+                         "ipa_zero_gap_prob", "gap_threshold_used"), "dimensionless"),
+        **dict.fromkeys((key for key in selected if key.endswith("_ev")), "eV"),
+        "drude_weight": "eV^2*Angstrom^3",
+        "deq_iterations": "count",
+        "deq_residual": "sqrt(eV)",
+        "qeq_stability_shift": "eV/e^2",
+        "qeq_residual": "maximum of stationarity error (eV/e) and charge error (e)",
+        "coupling_residual_electric": "e",
+        "coupling_residual_spin": "mu_B",
+        "coupling_residual": "maximum of charge change (e) and moment change (mu_B)",
+        "ionic_physical_reduced": reduced,
+        "ionic_probed": "boolean",
+        "ionic_stable": "boolean",
+        "ionic_min_thz2": "THz^2",
+        "ionic_unstable_modes": "count",
+        "charges": "e",
+        "atomic_dipoles": "e*Angstrom",
+        "induced_dipoles": "e*Angstrom",
+        "atomic_polarizability": alpha_unit,
+        "c6": "eV*Angstrom^6",
+        "magnetic_moments": "mu_B",
+        "effective_field": "eV/spin",
+        "spin_pair_index": "dimensionless",
+        "elastic_tensor": stiffness,
+        "elastic_voigt": stiffness,
+        "stiffness_sheet": "N/m",
+        "binding_energy_areal": "meV/Angstrom^2",
+        "optical_prior_metal": "dimensionless",
+        "alpha_static": "angstrom^3",
+        "static_polarizability_reduced": reduced,
+        "ionic_polarizability_reduced": reduced,
+        "relaxed_polarizability_reduced": reduced,
+    }
     return {
         "schema": PREDICTION_SCHEMA,
         "ok": True,
@@ -296,6 +343,9 @@ def predict(
             "energy": "eV",
             "forces": "eV/Angstrom",
             "stress": "eV/Angstrom^3 (ASE Voigt order: xx, yy, zz, yz, xz, xy)",
+            "stress_sheet": "N/m (full symmetric 3x3 tensor)",
+            "stress_wire": "eV/Angstrom (full symmetric 3x3 tensor)",
+            "bec": "e (derivative with respect to the input field)",
             "stress_l1": "eV/Angstrom^3 (full symmetric 3x3 tensor)",
             "stress_l2": "eV/Angstrom^3 (full symmetric 3x3 tensor)",
             "stress_l3": "eV/Angstrom^3 (full symmetric 3x3 tensor)",
@@ -303,9 +353,8 @@ def predict(
             "magnetoelastic_stress": "eV/Angstrom^3 (target minus reference spin state)",
             "piezoelectric": "C/m^2 (axes: polarization_i, strain_j, strain_k)",
             "dipole": "e*Angstrom",
-            "polarizability": str(
-                getattr(calculator._source_model.cfg, "polarizability_unit", "angstrom3")
-            ),
+            "polarizability": alpha_unit,
+            **{name: extra_units[name] for name in selected if name in extra_units},
             "electric_field": "V/Angstrom",
         },
         "results": to_jsonable(selected),
@@ -443,12 +492,9 @@ def export_sevennet(
     path = Path(checkpoint).expanduser().resolve()
     manifest = inspect_checkpoint(path)
     backend = get_backend()
-    backend.export_sevennet_torchscript(str(path), log)
-    generated = path.with_name(f"{path.stem}_compat_sevennet.pt")
-    target = Path(output).expanduser().resolve() if output else generated
-    if target != generated:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(generated, target)
+    target = (path.with_name(f"{path.stem}_compat_sevennet.pt") if output is None
+              else Path(output).expanduser().resolve())
+    backend.export_sevennet_torchscript(str(path), log, output=str(target))
     return {
         "schema": "e3mu-sevennet-export-v1",
         "ok": True,
@@ -505,18 +551,13 @@ def execute_task(task: Mapping[str, Any]) -> Dict[str, Any]:
 def write_json(path: Union[str, Path], payload: Any, *, pretty: bool = True) -> str:
     destination = Path(path).expanduser().resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_suffix(destination.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(
-            to_jsonable(payload),
-            indent=2 if pretty else None,
-            sort_keys=bool(pretty),
-            allow_nan=False,
-        )
-        + "\n",
-        encoding="utf-8",
+    encoded = json.dumps(
+        to_jsonable(payload), indent=2 if pretty else None, sort_keys=bool(pretty), allow_nan=False,
     )
-    temporary.replace(destination)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as folder:
+        temporary = Path(folder) / destination.name
+        temporary.write_text(encoded + "\n", encoding="utf-8")
+        temporary.replace(destination)
     return str(destination)
 
 

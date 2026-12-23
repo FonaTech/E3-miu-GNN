@@ -297,8 +297,6 @@ def _desktop_model(values, capability, saved=None):
         model.rbf_type = "gaussian"
     if model.enable_waloss and not model.waloss_dim:
         model.waloss_dim = int(capability.get("wavefunction_dim", 0) or 0)
-    if model.enable_pme and not HAS_TORCHPME:
-        raise RuntimeError("PME requires torch-pme.")
     largest = max(map(int, capability.get("elements", ())), default=1)
     if model.enable_continuous_chem and model.chem_max_z < largest:
         raise ValueError(f"chem_max_z must cover dataset max Z={largest}.")

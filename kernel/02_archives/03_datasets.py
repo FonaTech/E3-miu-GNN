@@ -70,7 +70,7 @@ def build_composite_topology_cache(
 #
 # A sheet with pbc.sum() == 2 whose non-periodic lattice row is zero has
 # det(cell) = 0. Minimum-image QEq and the 1D wire Ewald never read that
-# volume, but 3D PME and the EW3DC slab correction divide by it. The opt-in
+# volume, but 3D Ewald and the EW3DC slab correction divide by it. The opt-in
 # padding below replaces only that row, during data preprocessing, with
 #     n = (a1 x a2) / |a1 x a2| * (slab normal span + padding),
 # where a1, a2 are the periodic rows in cyclic order, so det(cell) > 0 and
@@ -80,12 +80,12 @@ def build_composite_topology_cache(
 ZERO_VACUUM_DET_TOL = 1e-10
 ZERO_VACUUM_PAD_LABEL = "Auto-pad 2D sheets with perpendicular vacuum"
 ZERO_VACUUM_PME_NOTICE = (
-    "Detected {count} zero-vacuum 2D structures. PME/EW3DC requires a cell with nonzero volume. "
-    f"PME is off by default. Select '{ZERO_VACUUM_PAD_LABEL}' before enabling PME."
+    "Detected {count} zero-vacuum 2D structures. Ewald summation with EW3DC requires a cell with nonzero volume. "
+    f"Ewald is off by default. Select '{ZERO_VACUUM_PAD_LABEL}' before enabling Ewald."
 )
 ZERO_VACUUM_PME_BLOCK = (
     "Detected {count} zero-vacuum 2D structures with enable_pme=True and auto_pad_2d_vacuum=False. "
-    f"PME/EW3DC requires a cell with nonzero volume. Select '{ZERO_VACUUM_PAD_LABEL}' or disable PME."
+    f"Ewald summation with EW3DC requires a cell with nonzero volume. Select '{ZERO_VACUUM_PAD_LABEL}' or disable Ewald."
 )
 
 
@@ -133,7 +133,7 @@ def _pad_zero_vacuum_graph(graph: Any, padding: float, *, copy_graph: bool) -> T
 
 
 def _apply_vacuum_policy(dataset: Any, graphs: List[Any]) -> List[Any]:
-    """Pad zero-vacuum sheets, or reject them when PME runs without padding."""
+    """Pad zero-vacuum sheets, or reject them when Ewald runs without padding."""
     padding = getattr(dataset, "vacuum_padding", None)
     if padding is not None:
         return [_pad_zero_vacuum_graph(graph, float(padding), copy_graph=False)[0]
@@ -178,7 +178,7 @@ def _count_zero_vacuum_sheets_hdf5(path: str, indices: Optional[Sequence[int]] =
 def _zero_vacuum_preflight(cfg: Any, log: Callable[[str], None], *,
                            stream_plan: Any = None,
                            configs: Optional[Sequence[Any]] = None) -> Optional[float]:
-    """Validate the PME/vacuum policy and return the padding thickness or None.
+    """Validate the Ewald/vacuum policy and return the padding thickness or None.
 
     Without ``auto_pad_2d_vacuum`` a zero-vacuum sheet together with
     ``enable_pme`` stops the run here, before any model or graph exists. With

@@ -391,7 +391,9 @@ def _interband_coefficients(centers, widths, dc, edge, metal, xp):
     """Intrinsic causal pole coefficients, including the high-frequency numerator."""
     raw = .15*edge
     sigma = xp.where(raw < .04, .04, xp.where(raw > .35, .35, raw))
-    lower = xp.where(edge > sigma, edge - sigma, 0.) ** 2
+    # The dispersion of continuum thresholds starts at the specified
+    # gap. Observation broadening is applied on the complex frequency.
+    lower = edge * edge
     upper = (edge + sigma) ** 2
     span = (upper - lower)[:, None]
     shift_dc = _averaged_sqrt_edge(upper[:, None], span, xp)
@@ -399,7 +401,12 @@ def _interband_coefficients(centers, widths, dc, edge, metal, xp):
     # Keep the stated damping at each pole as its continuum opens. Without
     # this normalization a near-edge pole can become narrower than the grid.
     velocity_at_pole = _averaged_sqrt_edge(centers ** 2 - lower[:, None], span, xp)
-    pole_damping = p * centers + (1. - p) * velocity_at_pole
+    # A soft pole may approach the threshold closer than one lifetime.
+    # Bound its normalization by the velocity one linewidth above the
+    # edge so the strength stays finite in that limit.
+    reference = _averaged_sqrt_edge(2.*edge[:, None]*widths + widths*widths, span, xp)
+    velocity = xp.sqrt(velocity_at_pole*velocity_at_pole + reference*reference)
+    pole_damping = p * centers + (1. - p) * velocity
     damping = 2. * widths / (centers * pole_damping)
     base = 1. + (widths / centers) ** 2
     numerator = dc * (base + damping * (1. - p) * shift_dc)
@@ -413,25 +420,42 @@ def _electronic_moment(centers, widths, dc, edge, metal, residues, xp):
 
 
 def _oscillator_factor(moment, capacity, xp):
-    """Smooth all-electron upper envelope, in eV² Å³ per cell.
+    """Common amplitude factor for a tensor oscillator budget.
 
-    C = N_e e² hbar²/m_e. Missing core and high-energy transitions need
-    not exhaust this nonrelativistic sum. For positive M, Tr(M^8) >=
-    lambda_max(M)^8. Scale all amplitudes together by
-    C / (C^8 + Tr(M^8))^(1/8). Normalize first to avoid large powers.
-    The factor is invariant to orthogonal basis changes and replication,
-    with no eigenvector derivatives at a degeneracy. The two quadratures,
-    the DC limit and the carrier pole must use the same factor.
+    In three dimensions lambda_max(B) <= b + sqrt(2/3)||B - b I||_F
+    where b = tr(B)/3. Apply this bound to (M + C I)^256 and undo
+    eight normalized squarings. Equal principal moments saturate the
+    isotropic bound, even at degeneracy. The offset prevents division
+    by zero at vanishing moment. All operations are homogeneous.
     """
-    trace = moment[:,0,0]+moment[:,1,1]+moment[:,2,2]
-    size = capacity+trace
-    size = xp.where(size>0.,size,1.)
-    t = capacity/size
-    m = moment/size[:,None,None]
-    u,m2 = t*t,m@m
-    u,m4 = u*u,m2@m2
-    value = u*u+xp.sum(m4*m4,axis=(-2,-1))
-    return t/xp.sqrt(xp.sqrt(xp.sqrt(xp.where(value>0.,value,1.))))
+    trace = moment[:, 0, 0] + moment[:, 1, 1] + moment[:, 2, 2]
+    scale = capacity + trace
+    valid = scale > 0.
+    scale = xp.where(valid, scale, xp.ones_like(scale))
+    t = capacity / scale
+    eye = _barray(np.eye(3), moment, xp)
+    a = moment / scale[:, None, None] + xp.where(valid, t, 1.)[:, None, None]*eye
+    stop = torch.Tensor.detach if xp is torch else mx.stop_gradient
+    factors = []
+    for _ in range(8):
+        a = a @ a
+        mean = (a[:, 0, 0] + a[:, 1, 1] + a[:, 2, 2])/3.
+        weight = stop(mean)
+        a = a / weight[:, None, None]
+        factors.append(weight)
+    mean = mean/weight
+    delta = a - mean[:, None, None]*eye
+    upper = mean + xp.sqrt((2./3.)*xp.sum(delta*delta, axis=(-2, -1)) + 1.e-14)
+    for weight in reversed(factors):
+        upper = xp.sqrt(upper*weight)
+    # Compact C3 rounding of max(C, lambda_max) near the budget.
+    gap = upper - 2.*t
+    width = 1.e-5
+    h = xp.clip(.5*(gap/width + 1.), 0., 1.)
+    h2 = h*h
+    excess = xp.where(gap >= width, gap, width*h2*h2*(5. + h*(2.*h - 6.)))
+    denominator = t + excess
+    return t / xp.where(denominator > 0., denominator, 1.)
 
 
 def _electron_capacity(z, charge, like, reduce, xp):

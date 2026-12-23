@@ -1,6 +1,6 @@
 
 
-def _elastic_cg(action, rhs, *, max_iter, rtol, witness=None):
+def _elastic_cg(action, rhs, *, max_iter, rtol, witness=None, rotation=None):
     """Projected CG on Cartesian internal modes. Only O(N) Krylov storage.
 
     action applies the force-constant matrix by directional differentiation.
@@ -9,7 +9,9 @@ def _elastic_cg(action, rhs, *, max_iter, rtol, witness=None):
     """
     if max_iter < 1 or int(max_iter) != max_iter or not 0. < rtol < 1.:
         raise ValueError("Invalid elastic CG iteration budget or tolerance")
-    b = _elastic_project(rhs.detach().to(device="cpu", dtype=torch.float64).reshape(-1))
+    def project(v):
+        return _elastic_project(v, rotation)
+    b = project(rhs.detach().cpu().double().reshape(-1))
     if not torch.isfinite(b).all():
         raise FloatingPointError("Nonfinite elastic right hand side")
     x = torch.zeros_like(b)
@@ -20,7 +22,7 @@ def _elastic_cg(action, rhs, *, max_iter, rtol, witness=None):
     rr = r @ r
     high = 0.
     for k in range(1, int(max_iter) + 1):
-        ap = _elastic_project(action(p).detach())
+        ap = project(action(p).detach())
         if not torch.isfinite(ap).all():
             raise FloatingPointError("Nonfinite elastic Hessian-vector product")
         pap = p @ ap
@@ -31,10 +33,10 @@ def _elastic_cg(action, rhs, *, max_iter, rtol, witness=None):
                 witness.append((p/p.norm()).detach())
             return None, "unstable_or_soft", k, float(r.norm()) / scale
         alpha = rr / pap
-        x = _elastic_project(x + alpha * p)
-        r = _elastic_project(r - alpha * ap)
+        x = project(x + alpha * p)
+        r = project(r - alpha * ap)
         if float(r.norm()) <= rtol * scale or k == max_iter:
-            r = b - _elastic_project(action(x).detach())
+            r = b - project(action(x).detach())
             relative = float(r.norm()) / scale
             if not math.isfinite(relative):
                 raise FloatingPointError("Nonfinite elastic CG residual")
@@ -44,7 +46,7 @@ def _elastic_cg(action, rhs, *, max_iter, rtol, witness=None):
             rr, p = r @ r, r
             continue
         updated = r @ r
-        p = _elastic_project(r + (updated / rr) * p)
+        p = project(r + (updated / rr) * p)
         rr = updated
     if witness is not None and x.norm() > 0:
         witness.append((x/x.norm()).detach())
@@ -77,7 +79,8 @@ def _elastic_relaxed_hvp(evaluate, stress_values, pos, cell, periodic, mandel, c
     displacement pair needs a parameter graph. The adjoint accounts for
     du = H^-1 (db - dH u), including derivatives of the force constants.
     """
-    b = _elastic_force_tangent(strained_forces, transforms, h)
+    rotation = _wire_rotation(pos, periodic)
+    b = _elastic_project(_elastic_force_tangent(strained_forces, transforms, h), rotation)
 
     def matvec(v):
         points = _elastic_hvp_points(pos, v, h)
@@ -85,13 +88,13 @@ def _elastic_relaxed_hvp(evaluate, stress_values, pos, cell, periodic, mandel, c
             return torch.zeros_like(v)
         plus, minus, dh = points
         result = evaluate([(plus, cell), (minus, cell)], forces=True, track=False)
-        forces = result["forces"].detach().to(device="cpu", dtype=torch.float64)
+        forces = result["forces"].detach().cpu().double()
         fp, fm = forces.reshape(2, -1)
         return (fm - fp) / (2.*dh)
 
     def solve(rhs, phase):
         x, status, iters, residual = _elastic_cg(
-            matvec, rhs, max_iter=cfg.elastic_cg_max_iter, rtol=cfg.elastic_cg_rtol, witness=witness)
+            matvec, rhs, max_iter=cfg.elastic_cg_max_iter, rtol=cfg.elastic_cg_rtol, witness=witness, rotation=rotation)
         stats["cg_" + phase + "_iterations"] = iters
         stats["cg_" + phase + "_residual"] = residual
         return x, status
@@ -109,8 +112,8 @@ def _elastic_relaxed_hvp(evaluate, stress_values, pos, cell, periodic, mandel, c
     else:
         plus, minus, dh = points
         moved = evaluate([(plus, cell), (minus, cell)], forces=True, stress=True)
-        fp, fm = moved["forces"].to(device="cpu", dtype=torch.float64).reshape(2, -1)
-        hu = _elastic_project((fm - fp) / (2.*dh))
+        fp, fm = moved["forces"].cpu().double().reshape(2, -1)
+        hu = _elastic_project((fm - fp) / (2.*dh), rotation)
         sp, sm = stress_values(moved)
         increment = torch.einsum("aij,ij->a", mandel, (sp - sm) / (2.*dh))
 
@@ -134,7 +137,7 @@ def _elastic_relaxed_hvp(evaluate, stress_values, pos, cell, periodic, mandel, c
             direction = torch.einsum("a,aij->ij", g / size, mandel).numpy()
             matrices = [_green_deformation(direction, sign*h) for sign in (1, -1)]
             pair = evaluate([(pos @ F.T, cell @ F.T) for F in matrices], forces=True, track=False)
-            force = pair["forces"].detach().to(device="cpu", dtype=torch.float64)
+            force = pair["forces"].detach().cpu().double()
             rhs = -_elastic_force_tangent(force, matrices, h) * (size / measure)
             y, reason = solve(rhs, "adjoint")
             if y is None:
@@ -210,7 +213,6 @@ def _elastic_internal_minima(values, pos, cell, periodic, transforms, initial_fo
     n = len(pos)
     radius = float(cfg.elastic_relax_radius)
     dense = n <= cfg.elastic_relax_max_atoms
-    U = torch.from_numpy(_internal_displacements(n)) if dense else None
     step = min(1.e-4, h*.2)
     points = [(pos@F.T, cell@F.T) for F in transforms]
     origins = [p.copy() for p, _ in points]
@@ -220,12 +222,14 @@ def _elastic_internal_minima(values, pos, cell, periodic, transforms, initial_fo
     force_tol = min(1.e-7, h*1.e-5)
     def solver(j):
         xyz, lattice = points[j]
+        axes = periodic @ transforms[j].T
         def keep(v):
             if witness is not None:
                 inv = torch.from_numpy(np.linalg.inv(transforms[j]))
                 witness.append((v.reshape(-1, 3)@inv.T).reshape(-1).detach())
         broken = [] if witness is not None else None
         if dense:
+            U = torch.from_numpy(_internal_displacements(n, xyz, axes))
             samples = [(xyz+sign*step*v.reshape(xyz.shape), lattice)
                        for v in U.numpy().T for sign in (1, -1)]
             forces = torch.cat([values(samples[a:a+8]) for a in range(0, len(samples), 8)])
@@ -252,7 +256,8 @@ def _elastic_internal_minima(values, pos, cell, periodic, transforms, initial_fo
                     keep(broken[-1])
                 return None
         def solve(v):
-            y, _, steps, residual = _elastic_cg(action, v, max_iter=cfg.elastic_cg_max_iter, rtol=cfg.elastic_cg_rtol, witness=broken)
+            y, _, steps, residual = _elastic_cg(action, v, max_iter=cfg.elastic_cg_max_iter, rtol=cfg.elastic_cg_rtol, witness=broken,
+                                                rotation=_wire_rotation(xyz, axes))
             if y is None and broken:
                 keep(broken[-1])
             stats["recenter_cg_iterations"] = stats.get("recenter_cg_iterations", 0)+steps
@@ -271,7 +276,7 @@ def _elastic_internal_minima(values, pos, cell, periodic, transforms, initial_fo
             if solves[j] is not None:
                 continue
             error = float(free[j].norm(dim=1).max())
-            reuse = dense and cached[j] is not None and force_tol < error < .4*previous[j] and it % 4
+            reuse = dense and len(periodic) != 1 and cached[j] is not None and force_tol < error < .4*previous[j] and it % 4
             solve = cached[j] if reuse else solver(j)
             cached[j], previous[j] = solve, error
             if solve is None:
@@ -315,7 +320,7 @@ def _elastic_stationary_tangent(evaluate, stress_values, pos, cell, periodic, ma
     radius = float(cfg.elastic_relax_radius)
     def values(group):
         out = evaluate(group, forces=True, track=False)
-        f = out["forces"].detach().to(device="cpu", dtype=torch.float64).reshape(len(group), n, 3)
+        f = out["forces"].detach().cpu().double().reshape(len(group), n, 3)
         if not bool(torch.isfinite(f).all()):
             raise FloatingPointError("Nonfinite internal relaxation forces")
         return f
@@ -330,7 +335,7 @@ def _elastic_stationary_tangent(evaluate, stress_values, pos, cell, periodic, ma
     if np.linalg.norm(delta[0]-delta[1], axis=1).max() > 2.*math.sqrt(h)*radius:
         return None, None, "recenter_branch"
     out = evaluate(points, stress=True, forces=True)
-    forces = out["forces"].to(device="cpu", dtype=torch.float64).reshape(2, -1)
+    forces = out["forces"].cpu().double().reshape(2, -1)
     tractions = []
     for F, stress in zip(transforms, stress_values(out)):
         inv = torch.from_numpy(np.linalg.inv(F))
@@ -501,7 +506,7 @@ def _stiffness_label_is_stable(target: torch.Tensor, observed: torch.Tensor) -> 
     """Verify an observed 2D Mandel stiffness matrix is physically stable (PSD & symmetric)."""
     if not bool(observed.any()):
         return False
-    t = target.detach().to(dtype=torch.float64, device="cpu").reshape(3, 3)
+    t = target.detach().cpu().double().reshape(3, 3)
     obs = observed.detach().to(device="cpu").bool().reshape(3, 3)
     if not bool(torch.isfinite(t[obs]).all()):
         return False
@@ -573,7 +578,7 @@ def _elastic_directional_loss(model, graph, cfg, rng, *, stats=None, probe_cache
                      compute_dipole=False, compute_polarizability=False, compute_effective_field=False)
 
     def host(tensor):
-        return tensor.to(device="cpu", dtype=torch.float64)
+        return tensor.cpu().double()
 
     soft_observed = _elastic_gamma_evidence(g) if not d or ion == "relaxed" else None
     if soft_observed is not None and n > 1:
@@ -636,7 +641,7 @@ def _elastic_directional_loss(model, graph, cfg, rng, *, stats=None, probe_cache
         observed = getattr(g, "stiffness_sheet_mask", None)
         if (d == 2 and cfg.w_stiffness_sheet > 0. and observed is not None and
                 bool(observed.all()) and rng.random() < .5):
-            ref = g.stiffness_sheet.reshape(len(basis), len(basis)).double().cpu().numpy()
+            ref = g.stiffness_sheet.reshape(len(basis), len(basis)).cpu().double().numpy()
             coeff = _elastic_principal_direction(ref, coeff)
             stats["principal_direction"] = 1.
         direction = np.einsum("a,aij->ij", coeff, basis)
@@ -692,7 +697,7 @@ def _elastic_directional_loss(model, graph, cfg, rng, *, stats=None, probe_cache
                 # For an off-equilibrium start the measured strain-force
                 # response gives a one-dimensional Rayleigh-Ritz subspace.
                 b = _elastic_force_tangent(host(out["forces"])[n:], transforms, h)
-                trial = _elastic_project(witness[-1] if witness else b.detach())
+                trial = _elastic_project(witness[-1] if witness else b.detach(), _wire_rotation(pos, periodic))
                 norm = float(trial.norm())
                 if norm > 1.e-12:
                     v = trial/norm
@@ -739,7 +744,7 @@ def _elastic_directional_loss(model, graph, cfg, rng, *, stats=None, probe_cache
             # Maxwell reciprocity gives all strain columns of Lambda from
             # the stresses on the SAME displacement probes used for K.
             # No additional strain directions or third-order AD needed.
-            modes = _internal_displacements(n)
+            modes = _internal_displacements(n, pos, periodic)
             U = torch.from_numpy(modes)
             points = [(pos + sign*h*v.reshape(pos.shape), cell)
                       for v in modes.T for sign in (1, -1)]

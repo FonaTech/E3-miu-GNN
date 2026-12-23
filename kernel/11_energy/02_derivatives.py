@@ -195,31 +195,6 @@ def _metric_image_bytes(sites, periodic_rows, flags, sigma):
     return image, present, width2
 
 
-def _charge_flow_frames(pos, cells, axes, counts, sigma):
-    """Frozen local gauges for the charge Jacobian, common to Torch and MLX.
-
-    These are displacements, never distances for a scalar kernel. At an
-    inversion centre the mean of a pair of opposite images vanishes, even
-    though each Coulomb interaction is at a finite separation.
-    """
-    start = 0
-    frames = []
-    for cell, pbc, count in zip(cells, axes, counts):
-        p = np.asarray(pos[start:start+count], dtype=float)
-        start += count
-        if not np.any(pbc):
-            frames.append(np.zeros((count, count, 3)))
-            continue
-        offsets, present, width2 = _metric_image_plan(p, cell, pbc, sigma)
-        dr = p[:, None, None]-p[None, :, None]-offsets@cell
-        if dr.shape[-2] == 1:
-            frames.append(-dr[..., 0, :])
-        else:
-            weight = _image_partition(dr, present, width2, np)
-            frames.append(-np.sum(weight[..., None]*dr, axis=-2))
-    return frames
-
-
 def _metric_pair_moments(delta, cell, images, present, width2, xp, *, tensor):
     """First and second moments of one periodic pair, with live strain AD.
 
@@ -263,6 +238,87 @@ def _charge_branch_images(pos, cell, pbc):
 
 def _charge_displacements(pos, cell, image):
     return pos - pos[..., :1, :] - image @ cell
+
+
+def _polarization_inputs(batch, num_graphs):
+    """Validate the packed site references and per-graph choice of polarization branch."""
+    origins = getattr(batch, "polarization_origins", None)
+    mask = getattr(batch, "has_polarization_origins", None)
+    if origins is None and mask is None:
+        return None
+    pos = batch.positions
+    if mask is None:
+        mask = torch.ones(num_graphs, dtype=torch.bool, device=pos.device)
+    else:
+        mask = torch.as_tensor(mask, device=pos.device).reshape(-1)
+        if mask.dtype != torch.bool or mask.numel() != num_graphs:
+            raise ValueError("has_polarization_origins requires a Boolean flag for every graph")
+    if origins is None:
+        if bool(mask.any()):
+            raise ValueError("A selected polarization branch requires polarization_origins")
+        return None
+    origins = torch.as_tensor(origins, device=pos.device)
+    if origins.shape != pos.shape or origins.is_complex() or origins.dtype == torch.bool:
+        raise ValueError("polarization_origins must have the same (N, 3) shape as positions and real entries")
+    origins = origins.detach().to(pos)
+    if not bool(mask.any()):
+        if bool((origins != 0).any()):
+            raise ValueError("Nonzero polarization_origins require an active branch")
+        return None
+    _, pbc = _batch_cell_pbc(batch, num_graphs)
+    active = (pbc & mask[:, None])[batch.batch]
+    if not bool(torch.isfinite(origins).all()) or bool(((origins != 0) & ~active).any()):
+        raise ValueError("polarization_origins must be finite and zero on inactive rows and nonperiodic axes")
+    return origins, mask
+
+
+def _charge_coordinates(pos, cells, flags, branch, mean, expand, xp, legacy=None):
+    """Coordinates conjugate to a uniform field on the selected branch.
+
+    For fractional origins o and a row cell H, the chosen representative is
+    R - o H. Co-deforming H keeps the origins on their lattice under strain.
+    Centering removes the uniform charge Q/N from the internal dipole.
+    Without a branch, only the projection normal to the periodic span is
+    single valued. The independent atomic dipoles remain three-dimensional.
+    """
+    if branch is not None:
+        origins, explicit = branch
+        pos = pos - xp.einsum("ni,nij->nj", origins, expand(cells))
+    rel = pos - expand(mean(pos))
+    if legacy is not None:
+        natural = legacy
+    elif not any(any(row) for row in flags):
+        return rel
+    elif all(all(row) for row in flags):
+        natural = xp.zeros_like(rel)
+    else:
+        parallel = _lattice_frames(cells, flags, xp)[0]
+        natural = rel - xp.einsum("ni,nij->nj", rel, expand(parallel))
+    if branch is None:
+        return natural
+    return xp.where(expand(explicit)[:, None], rel, natural)
+
+
+def _electric_charge_coordinates(batch, num_graphs, legacy, *, qeq=False):
+    pos, ids = batch.positions, batch.batch
+    cells, pbc = _batch_cell_pbc(batch, num_graphs)
+    cells = cells.to(pos)
+    branch = _polarization_inputs(batch, num_graphs)
+    flags = pbc.detach().cpu().tolist()
+    def mean(values):
+        return scatter_mean(values, ids, dim_size=num_graphs)
+    old = None
+    if legacy and qeq:
+        old = pos - mean(pos)[ids]
+        for graph, axes in enumerate(flags):
+            if any(axes):
+                select = ids == graph
+                images = _charge_branch_images(pos[select], cells[graph], pbc[graph])
+                old[select] = _charge_displacements(pos[select], cells[graph], images)
+    elif legacy:
+        old = minimal_image_relative_positions(positions=pos, center=mean(pos), batch=ids,
+                                               cell=cells, pbc=pbc, num_graphs=num_graphs)
+    return _charge_coordinates(pos, cells, flags, branch, mean, lambda x: x[ids], torch, old)
 
 
 def _minimum_image_pair_matrix(
@@ -514,120 +570,17 @@ def _stress_from_energy_component(
     return _l1_volume_stress(gradient, state.volumes, state.stress_eligible, torch)
 
 
-def _charge_tangents_torch(q, batch, geometry, frames, *, born, piezo, training):
-    """Block-diagonal charge Jacobian contractions without one backward per cell.
-
-    Differentiate each scalar charge once, sharing seeds between independent
-    graphs. Contract all three frozen Cartesian local frames after the VJP,
-    including sites in other tiles of the same graph.
-    """
-    n, ng = q.numel(), len(frames)
-    atoms = batch.batch
-    pbc = batch.pbc.reshape(ng, 3).any(-1)
-    neutral = (q-scatter_mean(q, atoms, dim_size=ng)[atoms])*pbc[atoms]
-    effective, moment = None, None
-    if born:
-        effective = neutral[:, None, None]*torch.eye(3, dtype=q.dtype, device=q.device)
-        counts = np.array([len(x) for x in frames])
-        active = _mlx_numpy_of(pbc).astype(bool)
-        top = int(np.max(counts[active], initial=0))
-        if q.requires_grad and top > 1:
-            slots = np.arange(n)-np.repeat(counts.cumsum()-counts, counts)
-            tile = min(_MLX_CHARGE_BEC_BLOCK, top)
-            flow = torch.zeros_like(effective)
-            for start in range(0, top, tile):
-                end = min(start+tile, top)
-                seeds = (slots[None] == np.arange(start, end)[:, None])
-                grad = torch.autograd.grad(q, geometry.base_positions,
-                    q.new_tensor(seeds), is_grads_batched=True,
-                    create_graph=training, retain_graph=True, allow_unused=True)[0]
-                if grad is None:
-                    break
-                # Z[i,a,b] = q[i] delta[a,b] + sum_j F[i,j,a] dq[j]/dR[i,b].
-                # A Cartesian field VJP for every (i,a) repeats a scalar
-                # derivative three times. No N x N Jacobian need be retained.
-                coeff = np.zeros((n, 3, end-start))
-                first = 0
-                for frame in frames:
-                    size = len(frame)
-                    if start < size:
-                        coeff[first:first+size, :, :min(size,end)-start] = frame[:, start:end].swapaxes(1, 2)
-                    first += size
-                flow = flow + torch.bmm(q.new_tensor(coeff), grad.transpose(0, 1))
-            effective = effective + flow-scatter_mean(flow, atoms, dim_size=ng)[atoms]
-    if piezo:
-        ref = q.new_tensor(np.concatenate([v.mean(0) for v in frames]))
-        strain = geometry.strain
-        sym = .5*(strain+strain.transpose(-1, -2))
-        affine = torch.bmm(ref[:, None, :], sym[atoms])[:, 0]
-        moment = scatter_sum(neutral[:, None]*(ref+affine), atoms, dim_size=ng)
-    return effective, moment
-
-
-def _periodic_charge_flow_torch(charges, batch, geometry, *, born, piezo, training, metric_sigma=None):
-    """Local MIC charge-flow tangents, with the total-charge mode projected out."""
-    n_graphs = _batch_num_graphs(batch)
-    born_rows, piezo_rows = [], []
-    if metric_sigma is not None:
-        frames = _charge_flow_frames(
-            _mlx_numpy_of(batch.positions), _mlx_numpy_of(batch.cell).reshape(-1, 3, 3),
-            _mlx_numpy_of(batch.pbc).reshape(-1, 3), np.diff(_mlx_numpy_of(batch.ptr)), metric_sigma)
-        return _charge_tangents_torch(charges, batch, geometry, frames, born=born, piezo=piezo, training=training)
-    for graph in range(n_graphs):
-        mask = batch.batch == graph
-        q = charges[mask]
-        cell, pbc = _graph_cell_pbc(batch, graph, n_graphs)
-        periodic = bool(pbc.any().detach().cpu())
-        if not periodic:
-            if born:
-                born_rows.append(charges.new_zeros(len(q), 3, 3))
-            if piezo:
-                piezo_rows.append(charges.new_zeros(3))
-            continue
-        position = batch.positions[mask]
-        local = -_minimum_image_pair_matrix(position.detach(), cell.detach(), pbc)
-        q0 = q - q.mean()
-        if born:
-            contribution = []
-            for axis in range(3):
-                weights = local[..., axis]
-                if q.requires_grad:
-                    vjp = torch.autograd.grad(q, geometry.base_positions, weights, is_grads_batched=True,
-                                              create_graph=training, retain_graph=True, allow_unused=True)[0]
-                else:
-                    vjp = None
-                if vjp is None:
-                    contribution.append(torch.zeros_like(position))
-                else:
-                    index = torch.arange(len(q), device=position.device)
-                    contribution.append(vjp[:, mask][index, index])
-            eye = torch.eye(3, dtype=q.dtype, device=q.device)
-            flow = torch.stack(contribution, dim=1)
-            flow = flow - flow.mean(dim=0, keepdim=True)
-            born_rows.append(flow + q0[:, None, None] * eye)
-        if piezo:
-            # Average local gauges for a permutation-invariant strain tangent.
-            reference = local.mean(dim=0)
-            strain = geometry.strain[graph]
-            affine = reference @ (0.5 * (strain + strain.T))
-            piezo_rows.append(((q0[:, None] * (reference + affine)).sum(dim=0)))
-    return (torch.cat(born_rows) if born else None,
-            torch.stack(piezo_rows) if piezo else None)
-
-
 def _piezoelectric_from_dipole(
     dipole: torch.Tensor,
     state: _DifferentiableGeometryState,
     *,
     training: bool,
 ) -> torch.Tensor:
-    """Derive VASP-compatible clamped-ion electromechanical response.
+    """Return the clamped-ion mixed derivative with axes [graph, field, strain, strain].
 
-    The result has axes ``[graph, polarization_i, strain_j, strain_k]`` and is
-    reported in C/m^2. VASP's ``PIEZOELECTRIC TENSOR for field`` is the mixed
-    electric-enthalpy derivative ``(1 / V0) d(mu_i) / d(strain_jk)``. This is
-    the energy-conjugate (often called improper) clamped-ion tensor, not a
-    finite-strain derivative that additionally differentiates ``1 / V``.
+    At fixed input field the symmetric strain derivative of the dipole is
+    divided by the reference volume and converted to C/m². Only bulk graphs
+    contribute to this volume-normalized observable.
     """
     graph_count = int(state.volumes.numel())
     zero = torch.zeros(
@@ -656,6 +609,23 @@ def _piezoelectric_from_dipole(
     tensor = tensor / state.volumes.clamp(min=1e-10).view(-1, 1, 1, 1)
     tensor = tensor * float(E_PER_ANGSTROM2_TO_C_PER_M2)
     return tensor * state.stress_eligible.to(tensor.dtype).view(-1, 1, 1, 1)
+
+
+def proper_piezoelectric(piezoelectric: torch.Tensor, polarization: torch.Tensor,
+                         *, field_scale: float = 1.) -> torch.Tensor:
+    """Convert the bulk reference-volume moment derivative to a proper tensor.
+
+    Use the zero-field polarization in C/m² from the same insulating branch,
+    with axes [..., field]. The returned axes are [..., field, strain, strain]
+    and shear entries refer to symmetric tensor strain.
+    """
+    if piezoelectric.shape[-3:] != (3, 3, 3) or polarization.shape != piezoelectric.shape[:-2]:
+        raise ValueError("Expected matching bulk [...,3,3,3] response and [...,3] polarization")
+    if not math.isfinite(field_scale) or field_scale == 0.:
+        raise ValueError("field_scale must be finite and nonzero")
+    identity = torch.eye(3, dtype=piezoelectric.dtype, device=piezoelectric.device)
+    affine = identity[..., None] * polarization.to(piezoelectric)[..., None, None, :]
+    return piezoelectric / field_scale - .5 * (affine + affine.transpose(-1, -2))
 
 
 def _conservative_geometry_derivatives(

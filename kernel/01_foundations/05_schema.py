@@ -499,6 +499,14 @@ def _hdf5_structure_index(handle):
         column = handle.get(f"structures/{name}")
         if not isinstance(column, h5py.Dataset) or column.shape != shape:
             raise ValueError(f"structures/{name} must have shape {shape} for this atom_ptr")
+    if "structures/polarization_origins" in handle or "structures/has_polarization_origins" in handle:
+        origins = handle.get("structures/polarization_origins")
+        active = handle.get("structures/has_polarization_origins")
+        if (not isinstance(origins, h5py.Dataset) or origins.shape != (atoms, 3)
+                or origins.dtype.kind not in "iuf"):
+            raise ValueError(f"structures/polarization_origins requires a real array of shape ({atoms}, 3)")
+        if not isinstance(active, h5py.Dataset) or active.shape != (count,) or active.dtype.kind != "b":
+            raise ValueError("structures/has_polarization_origins requires a Boolean flag per structure")
     metadata = handle["metadata"]
     invalid = []
     for name in HDF5_METADATA_FIELDS:
@@ -540,3 +548,56 @@ def _apply_hdf5_weights(weights, columns, index):
     for name, column in columns.items():
         if weights.get(name, 0.) > 0.:
             weights[name] = float(column[index])
+
+
+def _read_polarization_origins(structures, row, start, end, props):
+    if "has_polarization_origins" in structures and structures["has_polarization_origins"][row]:
+        props["polarization_origins"] = _validate_polarization_origins(
+            structures["polarization_origins"][start:end], end - start, structures["pbc"][row]
+        )
+
+
+DEEPSPIN_NIO_MOMENT = 1.2737  # mu_B
+DEEPSPIN_NIO_RADIUS = 0.4  # Å
+DEEPSPIN_NIO_SOURCE = "github:yangtengleo/DeepSPIN@526ade353906f21cf4d8cb32db3d53ce83e1ed53"
+
+# Fingerprints of the 100 original Neo rows in force.raw order. The source
+# and the old numeric values must both match. Repacking or taking a subset
+# preserves the units, even if the archive no longer has its root metadata.
+# SHA-256 prefixes cover [0.4 * force[32:48], zeros((16, 3))] as <f4.
+_NIO_V1_FIELDS = frozenset((
+    "0db45d90dcee5451", "1c12a6ff5e87a043", "e0861b32d144394f", "ade23ad726cc8dae", "438c2f017b1ee501",
+    "2043a92e17003079", "4f835959622030d7", "21286105750dca79", "5faf61a3a7bfffb8", "d050e27fc8136ea5",
+    "ee8d31f2cbbaf80b", "e0dea6cc288a7aa4", "a4e8c5977640f1a9", "c3624c0b69ed9a19", "2b35852ae616c058",
+    "e249ad8a92b2257b", "752b156357105ead", "48ea708def1499e1", "468121be0fbe7731", "674d875c1f8d78f1",
+    "1ad9f888b6335be4", "8f2b3ff645d5a6b1", "08e2b5ba0c7b6dba", "1405d6ba25f7fb04", "765ba6edbb7d9b08",
+    "baebe404ac56c881", "33c2961d8696b357", "67c5dee1debb3b97", "dcd239ac76739366", "87fa495769548b5a",
+    "0e736be5f79dd8d0", "12c7b6c7eeaf8c94", "17656db604131082", "ae2668e67508e5f2", "02b3d3493340e78b",
+    "cdbb5421eb0a1296", "fb07f17834782a00", "910aeaaf686632fb", "0aeac00aebbc327a", "526751ed4d22a8a3",
+    "934038a267f8923b", "7e4f952c6d6737c8", "43c4dade4c7e44b3", "509b46b532967920", "4a339d5f668e7b3a",
+    "6f73af0f2c9d9cb1", "5ef2a4ba8768eba1", "73c8e4fb27e22530", "9291ec3b53bb6464", "205c9a7aae2d14f9",
+    "673506630ba90ca8", "6a36a8374d93e848", "d709439dbb5552ec", "384d9746e38f4fe6", "d608ac8301f5b804",
+    "1bb3960a59506139", "77ead1da62cde559", "c9d1960cb2da91ee", "c209f36f3cc8bcf9", "595b6bf8f9c1ed03",
+    "c80d8f78a70dedda", "ac55d6e546d0f689", "c4546a56629be813", "dbda834df790ebff", "f7903262acaad0d9",
+    "5ddf474c9c62451c", "90666bc8ce2ce1d7", "fa572634f6b47314", "43dcb8ea953f37ad", "9a91c2c8f0dc8d9b",
+    "d58107b337b6262a", "22341a9bc2021e3f", "5e4a2f1b02e5b417", "bebce578b00411fa", "575f2209f7e029aa",
+    "9f9d9cc763a22451", "1dacc6053e892ca5", "5cd8da8c2a1bf51a", "e72604f2fe3eed54", "9fc1cfb69a03fa7f",
+    "ab7bf684f805a2e3", "8a091ed32fe2b85f", "fb94dd5f108e9c21", "3ff1b7c385bb47fb", "bb9d4d54c821ba61",
+    "46917db3b0d2aadd", "fe711d5415e71830", "313bcb90af7d8725", "a8a5e649748079dc", "521769b941b9db1b",
+    "b28468627dafa453", "933bb2a599a75587", "43d52a3db4e5ac27", "76a41d1483eadeaf", "bbdfb9393e63d3db",
+    "cfb2a89283616084", "837585736d742dbf", "2eeee74872c97024", "556bd3c545502c88", "1499d33734da5686",
+))
+
+
+def _normalize_spin_derivative(props):
+    """Read the original NiO archive in eV per unit spin without changing the file."""
+    if (props.get("source") != "DeepSPIN-NiO" or
+            props.get("provenance_id") != DEEPSPIN_NIO_SOURCE or
+            "effective_field" not in props):
+        return
+    values = np.asarray(props["effective_field"])
+    if values.shape != (32, 3):
+        return
+    key = hashlib.sha256(values.astype("<f4").tobytes()).hexdigest()[:16]
+    if key in _NIO_V1_FIELDS:
+        props["effective_field"] = values / DEEPSPIN_NIO_RADIUS * DEEPSPIN_NIO_MOMENT

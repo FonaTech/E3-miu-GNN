@@ -711,7 +711,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
             ("e3mu_use_l3", "L=3 tensor"),
             ("enable_continuous_chem", "Continuous chemistry"),
             ("enable_qeq", "QEq"),
-            ("enable_pme", "PME / Ewald"),
+            ("enable_pme", "Ewald"),
             ("enable_deq", "DEQ polarization"),
             ("enable_d4", "D4 dispersion"),
             ("enable_spin", "Spin J / Di / DMI"),
@@ -777,24 +777,23 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
                 ("qeq_smearing", "QEq smearing", None),
                 ("qeq_hardness_min", "Hardness minimum", None),
                 ("qeq_molecular_hardness_min", "Molecular hardness minimum (eV)", None),
-                ("qeq_pme_smearing", "PME smearing", None),
-                ("qeq_pme_lr_wavelength", "PME wavelength", None),
+                ("qeq_pme_smearing", "Ewald smearing", None),
+                ("qeq_pme_lr_wavelength", "Ewald wavelength", None),
                 ("qeq_stability_floor", "QEq stability floor", None),
-                ("deq_max_iter", "DEQ max iterations", None),
-                ("deq_tol", "DEQ tolerance", None),
                 ("deq_damping", "DEQ damping", None),
                 ("deq_alpha_max", "DEQ alpha max", None),
                 ("d4_functional", "D4 functional", ("pbe", "pbe0", "b3lyp")),
                 ("spin_cutoff", "Spin cutoff", None),
                 ("waloss_dim", "Aligned orbital dimension (0=auto)", None),
                 ("coupling_iterations", "Coupling iterations", None),
-                ("coupling_tol", "Coupling tolerance", None),
             ),
         )
         electric_options = QtWidgets.QHBoxLayout()
         electric_options.addWidget(self._make_toggle_tile("qeq_gaussian_molecular", "Gaussian molecular QEq"))
         electric_options.addWidget(self._make_toggle_tile("film_zero_field", "Zero-field reference"))
         solver.body_layout.addLayout(electric_options)
+        solver.body_layout.addWidget(self._make_toggle_tile(
+            "deq_permanent_interactions", "Permanent charge–dipole and dipole–dipole interactions"))
         layout.addWidget(solver)
 
     def _populate_search_page(self, layout: QtWidgets.QVBoxLayout) -> None:
@@ -1525,7 +1524,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
             self._refresh_search_table()
 
         try:
-            if key in {"qeq_gaussian_molecular", "film_zero_field", "qeq_molecular_hardness_min",
+            if key in {"qeq_gaussian_molecular", "film_zero_field", "qeq_molecular_hardness_min", "deq_permanent_interactions",
                        "weight_decay", "ema_decay"}:
                 self._invalidate_auto_result("Training or physics settings changed")
                 self._refresh_architecture_state()
@@ -1545,7 +1544,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
                 "qeq_hardness_min", "qeq_pme_smearing",
                 "qeq_pme_lr_wavelength", "qeq_stability_floor",
                 "deq_alpha_max", "d4_functional", "spin_cutoff",
-                "coupling_iterations", "coupling_tol", "chem_aug_prob",
+                "coupling_iterations", "chem_aug_prob",
                 "chem_aug_noise_std", "chem_aug_mix_max", "auto_level",
                 "auto_trials", "auto_trial_epochs", "auto_subset",
             }
@@ -1851,7 +1850,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
         if pme_notice:
             availability["enable_pme"] = (False, pme_notice)
         if manifest is not None and not current["enable_qeq"]:
-            availability["enable_pme"] = (False, "PME requires the charge equilibration socket.")
+            availability["enable_pme"] = (False, "Ewald requires the charge equilibration socket.")
         values = {key: bool(current.get(key, False)) and availability.get(key, (True, ""))[0]
                   for key in self.backend.ARCHITECTURE_SWITCH_PARAMETERS}
         self._architecture_disabled_reasons.clear()
@@ -1873,7 +1872,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
         forced: Dict[str, str] = {}
         if bool(values.get("enable_pme")):
             self.set_value("enable_qeq", True, remember=False)
-            forced["enable_qeq"] = "PME solves long-range electrostatics inside QEq."
+            forced["enable_qeq"] = "Ewald solves long-range electrostatics inside QEq."
         if bool(values.get("e3mu_use_l3")) or bool(values.get("enable_film")):
             self.set_value("e3mu_use_parity", True, remember=False)
             forced["e3mu_use_parity"] = "L=3 and FiLM require the parity-aware backbone."
@@ -2114,7 +2113,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
             f"L1 {int(values.get('ground', 0)):,}  |  "
             f"L2 {int(values.get('response', 0)):,}  |  "
             f"L3/physics {int(values.get('physics', 0)):,}  |  "
-            f"{int(values.get('elements', 0))} element types"
+            f"{int(values.get('elements', 0))} element type{'s' if int(values.get('elements', 0)) != 1 else ''}"
         )
 
     def _active_socket_ids(self) -> Tuple[str, ...]:
@@ -4593,7 +4592,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
         self._config_passthrough = copy.deepcopy(migrated)
         self._imported_train_payload = self.backend._extract_train_config_payload(migrated)
         for field_name in ("weight_decay", "ema_decay", "qeq_molecular_hardness_min",
-                           "qeq_gaussian_molecular", "film_zero_field"):
+                           "qeq_gaussian_molecular", "film_zero_field", "deq_permanent_interactions"):
             values.setdefault(field_name, GUI_DEFAULTS[field_name])
         raw_search_space = migrated.get("auto_research_space")
         if raw_search_space is None:

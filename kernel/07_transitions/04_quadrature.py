@@ -221,7 +221,7 @@ def _equilibrium_shg_space(batch):
 def _equilibrium_shg(out,space,xp):
     """Same fixed linear observable and adjoint for every pole and frequency."""
     if space is None:return out
-    for k in ("shg_spectrum","target_shg_ipa"):
+    for k in ("shg_spectrum","shg_observable_spectrum","target_shg_ipa"):
         x=out.get(k)
         if x is None or not x.shape[1]:continue
         a=xp.swapaxes(x.reshape(x.shape[0],x.shape[1],27,2),2,3)

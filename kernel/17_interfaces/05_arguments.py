@@ -94,6 +94,8 @@ def _m2d_add_cli(subparsers):
     predict = subparsers.add_parser("predict", aliases=["predict-2d"],
                                    help="Export 0D–3D tensors and spectra to JSON or NPZ")
     predict.add_argument("checkpoint")
+    predict.add_argument("--model-mode", choices=("auto", "ground_only", "full_coupled"), default="auto",
+                         help="Use the trained surface, the base potential, or all active sockets.")
     _add_gap_threshold_arguments(predict)
     source = predict.add_mutually_exclusive_group(required=True)
     source.add_argument("--structure", help="An ASE-readable geometry such as extXYZ, CIF or POSCAR")
@@ -105,7 +107,9 @@ def _m2d_add_cli(subparsers):
     predict.add_argument("--energy-reference")
     predict.add_argument("--allow-unseen-elements", action="store_true")
     predict.add_argument("--observable", action="append",
-                         choices=tuple(k for k in _M2D_WEIGHTS if k != "stress_3d")+("ipa",)+_BAND_EXPORTS+_EPC_EXPORTS)
+                         choices=tuple(k for k in _M2D_WEIGHTS if k != "stress_3d")+("ipa",)+_BAND_EXPORTS+_EPC_EXPORTS,
+                         help="Repeat for each tensor. electronic, ionic and relaxed select the corresponding "
+                              "reduced polarizabilities, and exciton_binding selects optical_binding in eV.")
     path_group = predict.add_mutually_exclusive_group()
     path_group.add_argument("--k-path", type=int, help="Number of k points from Gamma to the first zone face")
     path_group.add_argument("--k-point", type=float, nargs=3, action="append", help="Fractional k point, repeatable")
@@ -259,7 +263,7 @@ def _m2d_archive_report(path, companion=None):
 # DatasetManifest.inspect() is the single dataset probe for unified HDF5,
 # Mixed-2D archives and extXYZ. SocketRouter intersects one manifest with
 # the SocketUISpec of every registered socket and derives the three UI
-# states, the effective loss weights and the PME/vacuum policy. The GUI reads
+# states, the effective loss weights and the Ewald/vacuum policy. The GUI reads
 # only these two objects; it holds no per-dataset-family branch.
 # =========================================================================
 

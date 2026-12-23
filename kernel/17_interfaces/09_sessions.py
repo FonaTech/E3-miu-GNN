@@ -193,7 +193,7 @@ class GuiSessionController:
         """Update the manifest and recompute every socket state."""
         self.manifest = manifest
         self.recompute()
-        # A zero-vacuum import forbids PME until the user opts into padding.
+        # A zero-vacuum import forbids Ewald until the user opts into padding.
         if manifest is not None and getattr(manifest, "zero_vacuum_sheet_count", 0) > 0:
             if not bool(self.values.get("auto_pad_2d_vacuum", False)):
                 self.values["enable_pme"] = False
@@ -323,7 +323,7 @@ class GuiSessionController:
         old_value = self.values.get(key)
         self.values[key] = value
 
-        # PME safety check. Roll back before rejecting the update so a failed
+        # Ewald safety check. Roll back before rejecting the update so a failed
         # edit cannot leave the controller with an unsafe value.
         if key == "enable_pme" and value is True:
             if self.manifest and self.manifest.zero_vacuum_sheet_count > 0:
@@ -331,7 +331,7 @@ class GuiSessionController:
                 if not auto_pad:
                     self.values[key] = old_value
                     raise ValueError(
-                        "Cannot enable PME with zero‑vacuum sheets unless "
+                        "Cannot enable Ewald with zero‑vacuum sheets unless "
                         "auto‑pad‑2D‑vacuum is also enabled."
                     )
 
@@ -349,8 +349,8 @@ class GuiSessionController:
             if not auto_pad:
                 notices.append(
                     f"Detected {self.manifest.zero_vacuum_sheet_count} zero‑vacuum "
-                    f"2D sheet(s). PME is disabled by default; enable "
-                    f"'Auto‑pad 2D vacuum' to use PME."
+                    f"2D sheet(s). Ewald is disabled by default; enable "
+                    f"'Auto‑pad 2D vacuum' to use Ewald."
                 )
         return notices
 

@@ -1,36 +1,38 @@
 # Atomic structures and observations in Neo Tiny
 
-**Yufeng Zhan and Guohua Hu**
+The same periodic water cell can yield several observations when the applied electric field changes. [Neo Tiny](https://huggingface.co/datasets/FonaTech/E3-miu-GNN) keeps measurements of that cell together by assigning them to one physical group. Every group belongs to a single partition even when its observations come from different sources (Table 1).
 
-The [Neo Tiny collection](https://huggingface.co/datasets/FonaTech/E3-miu-GNN) contains 5,780 structures and 394,755 atoms in 5,017 physical groups. Each group belongs to one partition. A single group can contain structures recorded under different applied fields.
+[Archive and units](../docs/DATASETS.md#storage-and-units) · [Download and inventory](../docs/REPRODUCIBILITY.md#neo-tiny) · [Coverage of the eleven modules](../docs/DATASETS.md#direct-supervision-of-the-physical-modules) · [Source terms](../NOTICE.md#dataset-boundary)
 
 ## Source populations
 
-| Source in `metadata/source` | Structures | Atoms | Training | Validation | Test |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `BEC/H2O` | 100 | 19,200 | 78 | 12 | 10 |
-| `BEC/MAPbI3` | 261 | 25,056 | 212 | 27 | 22 |
-| `BEC/dimer` | 150 | 900 | 120 | 19 | 11 |
-| `DES15K` | 686 | 13,025 | 528 | 76 | 82 |
-| `DeepSPIN-NiO` | 100 | 3,200 | 80 | 20 | 0 |
-| `JARVIS-DFT-DFPT-v2025.09` | 112 | 2,469 | 92 | 6 | 14 |
-| `MPtrj-static-recovered` | 938 | 36,330 | 711 | 120 | 107 |
-| `MPtrj-v2022.9-magnetic` | 974 | 37,446 | 741 | 112 | 121 |
-| `QM7-X` | 302 | 3,806 | 246 | 24 | 32 |
-| `SCFNN/finite-field` | 674 | 129,408 | 537 | 67 | 70 |
-| `SCFNN/zero-field` | 460 | 88,320 | 369 | 44 | 47 |
-| `SPICE_dipeptides` | 549 | 24,189 | 446 | 53 | 50 |
-| `TorsionNet500` | 474 | 11,406 | 379 | 47 | 48 |
-| **All sources** | **5,780** | **394,755** | **4,539** | **627** | **614** |
+**Table 1. Structures, atoms and distinct physical groups in Neo Tiny.** Source names reproduce `metadata/source` in the archive. The three partition columns count structures. Each row counts groups within its own source, and the final row counts each identifier once across all sources.
 
-*Table 1. Structure counts by source and partition.* Atom counts include every structure in the corresponding row. The [inventory calculation](../docs/REPRODUCIBILITY.md#physical-groups-in-neo-tiny) reads group identities and partition assignments from the structure records.
+| Source | Structures | Atoms | Groups | Training | Validation | Test |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `BEC/H2O` | 100 | 19,200 | 100 | 78 | 12 | 10 |
+| `BEC/MAPbI3` | 261 | 25,056 | 261 | 212 | 27 | 22 |
+| `BEC/dimer` | 150 | 900 | 150 | 120 | 19 | 11 |
+| `DES15K` | 686 | 13,025 | 612 | 528 | 76 | 82 |
+| `DeepSPIN-NiO` | 100 | 3,200 | 5 | 80 | 20 | 0 |
+| `JARVIS-DFT-DFPT-v2025.09` | 112 | 2,469 | 112 | 92 | 6 | 14 |
+| `MPtrj-static-recovered` | 938 | 36,330 | 938 | 711 | 120 | 107 |
+| `MPtrj-v2022.9-magnetic` | 974 | 37,446 | 974 | 741 | 112 | 121 |
+| `QM7-X` | 302 | 3,806 | 177 | 246 | 24 | 32 |
+| `SCFNN/finite-field` | 674 | 129,408 | 603 | 537 | 67 | 70 |
+| `SCFNN/zero-field` | 460 | 88,320 | 460 | 369 | 44 | 47 |
+| `SPICE_dipeptides` | 549 | 24,189 | 407 | 446 | 53 | 50 |
+| `TorsionNet500` | 474 | 11,406 | 345 | 379 | 47 | 48 |
+| **All sources** | **5,780** | **394,755** | **5,017** | **4,539** | **627** | **614** |
+
+Summing the source rows gives 5,144 group memberships. The 127 water geometries that occur under both field conditions account for the difference between this sum and the 5,017 distinct groups. The [inventory calculation](../docs/REPRODUCIBILITY.md#physical-groups-in-neo-tiny) counts each atom once per configuration and checks the partition of every group.
 
 ## Observations within a group
 
-Water configurations from the self-consistent field neural network study share 127 group identifiers between the finite-field and zero-field collections. Assigning both measurements to one partition keeps the [change of dipole under an applied field](../docs/DATASETS.md#dipole-changes-in-periodic-water) within that partition.
+**Electric polarization.** The [paired water calculation](../docs/DATASETS.md#dipole-changes-in-periodic-water) compares cell dipoles at the same nuclear coordinates and lattice vectors. With the atom order fixed, expressing both observations on a common polarization branch isolates the electronic response to the applied field.
 
-The 100 nickel oxide configurations form five groups of twenty. Four groups contribute to training and one to validation. The 20 configurations in the validation group measure the effective spin field on a common family of atomic environments.
+**Magnetic order.** The 100 [nickel oxide configurations](../docs/DATASETS.md#atomic-and-magnetic-forces-in-nickel-oxide) form five groups of twenty, each carrying spin directions and effective fields. Neo Tiny assigns four groups to training and one to validation. The [spin torque experiment](../docs/BENCHMARKS.md#spin-and-lattice-motion-in-nickel-oxide) fits the first three blocks in the source sequence, selects a checkpoint on the fourth, and tests it on the fifth.
 
-Born effective charges measure the change of dipole under an atomic displacement. The water, methylammonium lead iodide and dimer collections contribute 511 structures with these labels. The 112 additional structures from JARVIS carry stress and clamped-ion piezoelectric tensors as well. Together they account for all 623 structures with Born charges in Tiny.
+**Atomic displacements.** A Born effective charge relates a small change in the cell dipole to a displacement of one nucleus. The three `BEC/` sources contribute 511 structures with these tensors under [source-specific distribution terms](../NOTICE.md#dataset-boundary). Another 112 structures from JARVIS include stress and clamped-ion piezoelectricity alongside the Born charges. These joint observations connect [electric and mechanical responses](../docs/DATASETS.md#stress-and-electric-response-in-the-same-crystal) in the same crystals.
 
-The [dataset guide](../docs/DATASETS.md#source-families-and-physical-observations) identifies the physical quantities and units associated with each source. The [release notice](../NOTICE.md#dataset-boundary) lists the attribution and distribution terms. The [regression suite](../tests/test_kernel_regression.py) builds its own small structures for testing data flow.
+The [larger collections](../docs/DATASETS.md#observations-by-target) each include 39 additional methylammonium lead iodide cells with Born charge tensors. Their inclusion raises the number of labeled structures from 623 in Tiny to 662 in each larger collection.

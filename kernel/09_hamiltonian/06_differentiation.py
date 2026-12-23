@@ -388,7 +388,7 @@ class ExactADSupercellEngine:
         if fields is not None:
             source = _complex_numpy(fields[1])/np.repeat(np.sqrt(masses), 3)[None, :]
             kernel = _mlx_numpy_of(fields[2]).reshape(-1, 1)
-            if source.shape != (len(kernel), 3*n) or not np.isfinite(kernel).all() or (kernel < 0.).any():
+            if source.shape != (len(kernel), 3*n) or not np.isfinite(kernel).all() or not np.isfinite(source).all():
                 raise ValueError("Invalid nonanalytic force-constant factors")
         def project(x):
             return x-t@(t.T@x) if gamma else x

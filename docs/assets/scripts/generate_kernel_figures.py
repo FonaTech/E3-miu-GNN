@@ -35,7 +35,7 @@ from matplotlib.patches import Patch
 import numpy as np
 import torch
 
-# Shared colours for the E3-miu-GNN figures
+# Shared colors for the E3-miu-GNN figures
 PALETTE = {
     "navy": "#153B50",
     "teal": "#18757E",
@@ -314,32 +314,56 @@ def build_fig1_physics_and_mlx(mod, out_dir: Path, cached_mlx_parity: Optional[L
                         loss_m = loss_m + 0.05 * out_m[rpa_k].pow(2).sum() + 0.05 * out_m["shg_spectrum"].pow(2).sum()
                     grads_m = torch.autograd.grad(loss_m, params_req, allow_unused=True)
 
-                    fwd_errs = []
-                    for key in ("energy", "forces", "dipole", "rpa_spectrum", "optical_spectrum", "shg_spectrum"):
-                        if key in out_t and key in out_m and out_t[key] is not None and out_m[key] is not None:
-                            a, b = out_t[key].detach().double(), out_m[key].detach().double()
-                            if a.numel() == 0 or b.numel() == 0 or a.shape != b.shape:
-                                continue
-                            denom = max(float(torch.max(torch.abs(a))), 1e-8)
-                            fwd_errs.append(float(torch.max(torch.abs(a - b))) / denom)
-                    grad_errs = []
-                    for gt, gm in zip(grads_t, grads_m):
+                    def discrepancy(name, reference, observed):
+                        if reference.shape != observed.shape or not reference.numel():
+                            raise ValueError(f"Missing or inconsistent dimensions for {label} {name}")
+                        a, b = reference.detach().double(), observed.detach().double()
+                        diff = a - b
+                        absolute = float(diff.abs().max())
+                        peak = float(a.abs().max())
+                        return dict(name=name, reference_max_abs=peak, max_abs=absolute,
+                                    relative=absolute / max(peak, 1.e-8),
+                                    squared_error=float(diff.square().sum()),
+                                    squared_reference=float(a.square().sum()))
+
+                    forward = []
+                    keys = ["energy", "forces"]
+                    if opt_grids:
+                        keys.extend((rpa_k, "shg_spectrum"))
+                    if out_t.get("dipole") is not None or out_m.get("dipole") is not None:
+                        keys.append("dipole")
+                    for key in keys:
+                        forward.append(discrepancy(key, out_t[key], out_m[key]))
+                    gradients = []
+                    names = [name for name, p in m_copy.named_parameters() if p.requires_grad]
+                    for name, gt, gm in zip(names, grads_t, grads_m, strict=True):
                         if gt is None and gm is None:
                             continue
-                        gt0 = torch.zeros_like(gm) if gt is None else gt
-                        gm0 = torch.zeros_like(gt) if gm is None else gm
-                        a, b = gt0.detach().double(), gm0.detach().double()
-                        if a.numel() == 0 or b.numel() == 0:
-                            continue
-                        denom = max(float(torch.max(torch.abs(a))), 1e-8)
-                        grad_errs.append(float(torch.max(torch.abs(a - b))) / denom)
-                    if not fwd_errs or not grad_errs or not all(map(math.isfinite, fwd_errs + grad_errs)):
+                        a = torch.zeros_like(gm) if gt is None else gt
+                        b = torch.zeros_like(gt) if gm is None else gm
+                        if a.numel() or b.numel():
+                            gradients.append(discrepancy(name, a, b))
+                    if not gradients or not all(
+                        math.isfinite(v) for d in forward + gradients
+                        for k, v in d.items() if k != "name"
+                    ):
                         raise ValueError(f"Missing or non-finite backend comparisons for {label} ({dtype_str})")
+                    fwd = max(forward, key=lambda d: d["relative"])
+                    grad = max(gradients, key=lambda d: d["relative"])
+                    ref_norm = math.sqrt(math.fsum(d["squared_reference"] for d in gradients))
+                    err_norm = math.sqrt(math.fsum(d["squared_error"] for d in gradients))
                     row = {
                         "suite": label,
                         "dtype": dtype_str,
-                        "fwd_rel_err": max(fwd_errs),
-                        "grad_rel_err": max(grad_errs),
+                        "fwd_rel_err": fwd["relative"],
+                        "grad_rel_err": grad["relative"],
+                        "forward": forward,
+                        "gradient_tensors": len(gradients),
+                        "gradient_max_relative_tensor": grad,
+                        "gradient_max_absolute_tensor": max(gradients, key=lambda d: d["max_abs"]),
+                        "gradient_reference_l2": ref_norm,
+                        "gradient_error_l2": err_norm,
+                        "gradient_relative_l2": err_norm / ref_norm if ref_norm else None,
                     }
                     print(f"       done: fwd={row['fwd_rel_err']:.2e}, grad={row['grad_rel_err']:.2e}", flush=True)
                     mlx_parity.append(row)
@@ -488,7 +512,8 @@ def plot_physics_checks(panel_a_rows, mlx_parity, out_dir):
         ax2.bar(x + 0.5 * w, fp32_fwd, width=w, color=PALETTE["coral"], label="FP32 forward")
         ax2.bar(x + 1.5 * w, fp32_grd, width=w, color=PALETTE["gold"], label="FP32 gradient")
         ax2.set_yscale("log")
-        ax2.set_ylim(1e-17, 1e-2)
+        peak = max(max(row["fwd_rel_err"], row["grad_rel_err"]) for row in mlx_parity)
+        ax2.set_ylim(1.e-17, max(1.e-2, 10. ** math.ceil(math.log10(max(2. * peak, 1.e-16)))))
         ax2.axhline(1e-11, color=PALETTE["navy"], linestyle="--", linewidth=1,
                     label="FP64 reference 10⁻¹¹")
         ax2.axhline(1e-4, color=PALETTE["coral"], linestyle=":", linewidth=1.2,
@@ -605,20 +630,18 @@ def build_fig2_optical_physics(mod, out_dir: Path) -> Dict[str, Any]:
         re_dc = float(scr[0, 0, 0, 0, 0])
         peak_w = float(w_np[int(np.argmax(im_xx))])
         dyson_curves[lbl] = {"zero_grid_re_xx": re_dc, "peak_ev": peak_w, "max_im": float(np.max(im_xx))}
-        ax_b.plot(w_np, im_xx, color=col, linestyle=ls, label=f"{lbl} (peak at {peak_w:.2f} eV)")
+        ax_b.plot(w_np, im_xx, color=col, linestyle=ls, label=f"{lbl}    {peak_w:.2f} eV")
 
-    ax_b.annotate("Stronger screening\nshifts the peak",
-                  xy=(4.85, 16.5), xytext=(0.15, 13.5), fontsize=7.6, color=PALETTE["navy"],
-                  bbox=dict(boxstyle="round,pad=0.28", facecolor="white", edgecolor="#D8DEE4", alpha=0.92),
-                  arrowprops=dict(arrowstyle="->", color=PALETTE["coral"], lw=1.0, connectionstyle="arc3,rad=-0.12"))
-    ax_b.set_ylim(-0.6, 33.5)
+        # A marker denotes the global absorption maximum on the observation grid.
+        ax_b.plot(peak_w, np.max(im_xx), "o", color="white", mec=col, mew=1.1, ms=4.5)
+    ax_b.set_ylim(-0.6, 32.8)
     ax_b.set_xlabel("Photon energy $\\hbar\\omega$ (eV)")
     ax_b.set_ylabel("$\\mathrm{Im}\\,\\chi_{xx}(\\omega)$ (reduced units)")
     ax_b.set_title("Local-field screening of the optical spectrum")
     ax_b.legend(loc="upper right", fontsize=7.3)
     add_panel_label(ax_b, "b")
 
-    # Panel c: All-electron TRK (f-sum) L8 oscillator envelope
+    # Panel c: All-electron TRK (f-sum) principal oscillator strengths
     ratios = np.logspace(-1.5, 1.3, 250)
     cap = torch.tensor([100.0], dtype=torch.float64)
     eff_iso = []
@@ -632,68 +655,67 @@ def build_fig2_optical_physics(mod, out_dir: Path) -> Dict[str, Any]:
         eff_iso.append(f_iso * r)
         eff_aniso.append(f_ani * r)
 
-    ax_c.plot(ratios, ratios, color=PALETTE["lgrey"], linestyle="--", linewidth=1.2, label="Unbounded raw moment")
-    ax_c.axhline(1.0, color=PALETTE["crimson"], linestyle=":", linewidth=1.1, label="All-electron TRK cap ($C=N_e e^2\\hbar^2/m_e$)")
-    ax_c.plot(ratios, eff_aniso, color=PALETTE["teal"], label="Anisotropic tensor ($\\lambda_{\\max}/C$)")
-    ax_c.plot(ratios, eff_iso, color=PALETTE["navy"], label="Isotropic tensor ($\\mathrm{Tr}(M^8)=3\\lambda^8$)")
+    # One common multiplier acts on all three principal directions.
+    ax_c.plot(ratios, ratios, color=PALETTE["grey"], linestyle="--", linewidth=1., label="Unscaled")
+    ax_c.axhline(1., color=PALETTE["coral"], linestyle=":", linewidth=1.1)
+    ax_c.plot(ratios, eff_aniso, color=PALETTE["teal"], label="Strong axis")
+    ax_c.plot(ratios, .25*np.asarray(eff_aniso), color=PALETTE["purple"], label="Weak axes")
+    ax_c.plot(ratios, eff_iso, color=PALETTE["navy"], marker="o", ms=3.2, mfc="white",
+              markevery=16, ls="none", label="Isotropic")
     ax_c.set_xscale("log")
     ax_c.set_ylim(0.0, 1.25)
     ax_c.set_xlabel("Raw spectral moment ratio $\\lambda_{\\max}(M) / C$")
-    ax_c.set_ylabel("Scaled moment ratio $f(M)\\,\\lambda_{\\max}(M) / C$")
-    ax_c.set_title("All-electron bound on oscillator strength")
-    ax_c.legend(loc="lower right", fontsize=7.3)
+    ax_c.set_ylabel("Principal moment / electron budget")
+    ax_c.set_title("Directional oscillator strength")
+    ax_c.legend(loc="upper left", fontsize=7.3, ncol=2, columnspacing=.8)
     add_panel_label(ax_c, "c")
 
     # Panel d: Sub-gap interband absorption onset window & detached tail-subtracted excess
-    e_edge_val = 2.0
+    e_edge_val = float(edge[0])
     margin, width_ev = 0.25, 0.05
     s_win = 1.0 / (1.0 + np.exp((w_np - (e_edge_val - margin)) / width_ev))
-    # Build an observed finite-linewidth spectrum and a leaky predicted spectrum
+    # Synthetic trace at a fixed observation width, with one added line.
     obs_im = im_15[0].sum(dim=-1).numpy() * 2.5
-    # Leaky prediction with spurious sub-gap peak at 1.0 eV
-    spurious_bump = 0.95 * np.exp(-0.5 * ((w_np - 1.05) / 0.22) ** 2)
-    pred_im = obs_im + spurious_bump
-    excess = np.maximum(pred_im - obs_im, 0.0)
-
-    # Also invoke real _subgap_interband_absorption_loss to record verified scalar loss
+    extra = 0.95 * np.exp(-0.5 * ((w_np - 1.05) / 0.22) ** 2)
+    pred_im = obs_im + extra
     obs_t = torch.zeros((1, len(grid), 3, 3, 2), dtype=torch.float64)
     pred_t = torch.zeros((1, len(grid), 3, 3, 2), dtype=torch.float64)
     for k in range(3):
         obs_t[0, :, k, k, 1] = torch.as_tensor(obs_im) / 3.0
         pred_t[0, :, k, k, 1] = torch.as_tensor(pred_im) / 3.0
     obs_mask = torch.ones_like(obs_t, dtype=torch.bool)
-    l_ex, _ = mod._subgap_interband_absorption_loss(
-        obs_t, grid, torch.tensor([e_edge_val], dtype=torch.float64),
-        reference=obs_t, observed=obs_mask, static=torch.ones((1, 3, 3), dtype=torch.float64),
-        dimension=torch.tensor([2], dtype=torch.long),
-    )
-    l_lk, _ = mod._subgap_interband_absorption_loss(
-        pred_t, grid, torch.tensor([e_edge_val], dtype=torch.float64),
-        reference=obs_t, observed=obs_mask, static=torch.ones((1, 3, 3), dtype=torch.float64),
-        dimension=torch.tensor([2], dtype=torch.long),
-    )
-    loss_exact = float(l_ex) if l_ex is not None else 0.0
-    loss_leaky = float(l_lk) if l_lk is not None else 0.0
+    def penalty(prediction, threshold):
+        value, count = mod._subgap_interband_absorption_loss(
+            prediction, grid, torch.tensor([threshold], dtype=torch.float64),
+            reference=obs_t, observed=obs_mask, static=torch.eye(3, dtype=torch.float64)[None],
+            dimension=torch.tensor([2], dtype=torch.long),
+        )
+        if count != 1 or value is None:
+            raise ValueError("The synthetic optical trace requires exactly one observed spectrum")
+        return float(value)
+    loss_exact = penalty(obs_t, e_edge_val)
+    loss_excess = penalty(pred_t, e_edge_val)
+    loss_wider = penalty(pred_t, 2.0)
 
-    ax_d.plot(w_np, obs_im, color=PALETTE["teal"], label="Observed $\\mathrm{Im}\\,\\mathrm{Tr}\\chi_{\\mathrm{obs}}$ (finite $\\eta$)")
-    ax_d.plot(w_np, pred_im, color=PALETTE["coral"], label="Leaky prediction $\\mathrm{Im}\\,\\mathrm{Tr}\\chi$")
-    ax_d.fill_between(w_np, obs_im, pred_im, where=(w_np <= e_edge_val), color=PALETTE["coral"], alpha=0.25,
-                      label=f"Penalized excess (loss={loss_leaky:.3f} vs {loss_exact:.4f})")
+    ax_d.plot(w_np, obs_im, color=PALETTE["teal"], label="Broadened reference")
+    ax_d.plot(w_np, pred_im, color=PALETTE["coral"], ls=(0, (4., 2.2)), label="With added line")
+    ax_d.fill_between(w_np, obs_im, pred_im, color=PALETTE["coral"], alpha=0.25,
+                      label="Excess absorption")
     ax_d_r = ax_d.twinx()
-    ax_d_r.plot(w_np, s_win, color=PALETTE["navy"], linestyle="--", linewidth=1.3, label="Sub-gap gate $s(\\omega)$")
-    ax_d_r.set_ylabel("Window gate $s(\\omega)$", color=PALETTE["navy"])
+    ax_d_r.plot(w_np, s_win, color=PALETTE["navy"], linestyle="--", linewidth=1.3, label="Loss window")
+    ax_d_r.set_ylabel("Weight $s(\\omega)$", color=PALETTE["navy"])
     ax_d_r.set_ylim(-0.05, 1.15)
     ax_d_r.spines["top"].set_visible(False)
     ax_d_r.grid(False)
     ax_d.axvline(e_edge_val, color=PALETTE["grey"], linestyle=":", linewidth=1.0)
     ax_d.set_xlim(0.0, 3.6)
-    ax_d.set_ylim(-0.2, 10.6)
+    ax_d.set_ylim(-0.2, 11.5)
     ax_d.set_xlabel("Photon energy $\\hbar\\omega$ (eV)")
     ax_d.set_ylabel("$\\mathrm{Im}\\,\\mathrm{Tr}\\,\\chi(\\omega)$")
     ax_d.set_title("Excess absorption below the gap")
     lines1, labs1 = ax_d.get_legend_handles_labels()
     lines2, labs2 = ax_d_r.get_legend_handles_labels()
-    ax_d.legend(lines1 + lines2, labs1 + labs2, loc="upper right", fontsize=6.7)
+    ax_d.legend(lines1 + lines2, labs1 + labs2, loc="upper right", fontsize=7.2)
     add_panel_label(ax_d, "d")
 
     fig.tight_layout(pad=1.6)
@@ -706,8 +728,14 @@ def build_fig2_optical_physics(mod, out_dir: Path) -> Dict[str, Any]:
         "continuum_edges_ev": [lower_edge, upper_edge],
         "dyson_observation_width_ev": 0.05,
         "dyson_curves": dyson_curves,
+        "principal_weights": {
+            "raw_max_over_budget": ratios.tolist(),
+            "isotropic": eff_iso, "strong": eff_aniso,
+            "weak": (.25*np.asarray(eff_aniso)).tolist(),
+        },
         "subgap_loss_exact_obs": loss_exact,
-        "subgap_loss_leaky_pred": loss_leaky,
+        "subgap_line": dict(center_ev=1.05, amplitude=.95, sigma_ev=.22, observation_width_ev=.15,
+                            edge_ev=e_edge_val, loss=loss_excess, loss_at_2ev=loss_wider),
     }
 
 

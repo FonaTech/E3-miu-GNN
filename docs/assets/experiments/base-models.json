@@ -1,0 +1,422 @@
+{
+  "data_sha256": "5d3668abb3ce44780447e34d3d802b703c3d724b3f5e09272d05c5034a6ef7ec",
+  "split": "val",
+  "torch": "2.10.0",
+  "threads": 1,
+  "ase": "3.28.0",
+  "numpy": "1.26.4",
+  "models": {
+    "base model with E-MAE 0.1428eV_atoms.pt": {
+      "parameters": 171017,
+      "elements": [
+        "H",
+        "He",
+        "Li",
+        "Be",
+        "B",
+        "C",
+        "N",
+        "O",
+        "F",
+        "Ne",
+        "Na",
+        "Mg",
+        "Al",
+        "Si",
+        "P",
+        "S",
+        "Cl",
+        "Ar",
+        "K",
+        "Ca",
+        "Sc",
+        "Ti",
+        "V",
+        "Cr",
+        "Mn",
+        "Fe",
+        "Co",
+        "Ni",
+        "Cu",
+        "Zn",
+        "Ga",
+        "Ge",
+        "As",
+        "Se",
+        "Br",
+        "Kr",
+        "Rb",
+        "Sr",
+        "Y",
+        "Zr",
+        "Nb",
+        "Mo",
+        "Tc",
+        "Ru",
+        "Rh",
+        "Pd",
+        "Ag",
+        "Cd",
+        "In",
+        "Sn",
+        "Sb",
+        "Te",
+        "I",
+        "Xe",
+        "Cs",
+        "Ba",
+        "La",
+        "Ce",
+        "Pr",
+        "Nd",
+        "Pm",
+        "Sm",
+        "Eu",
+        "Gd",
+        "Tb",
+        "Dy",
+        "Ho",
+        "Er",
+        "Tm",
+        "Yb",
+        "Lu",
+        "Hf",
+        "Ta",
+        "W",
+        "Re",
+        "Os",
+        "Ir",
+        "Pt",
+        "Au",
+        "Hg",
+        "Tl",
+        "Pb",
+        "Bi",
+        "Ac",
+        "Th",
+        "Pa",
+        "U",
+        "Np",
+        "Pu"
+      ],
+      "physics_revision": 1,
+      "shell_crossing": [
+        {
+          "a_A": 3.5345339059327374,
+          "degree": 54,
+          "energy_eV_per_atom": -3.4756722450256348
+        },
+        {
+          "a_A": 3.536533905932737,
+          "degree": 42,
+          "energy_eV_per_atom": -3.7862987518310547
+        },
+        {
+          "a_A": 3.535433905932737,
+          "degree": 54,
+          "energy_eV_per_atom": -3.474742889404297
+        },
+        {
+          "a_A": 3.5356339059327375,
+          "degree": 42,
+          "energy_eV_per_atom": -3.7867612838745117
+        }
+      ],
+      "training_metadata": {},
+      "sha256": "31bd21377d9bda867244515f537e677074b87ef4cb4e125dce139330a83d788a",
+      "mode": "ground_only",
+      "dtype": "torch.float32",
+      "high_force_cells": {
+        "threshold_eV_per_A": 10.0,
+        "cells": [
+          {
+            "sample": "MPtrj:mp-804970:mp-804970-0-0",
+            "max_abs_reference_eV_per_A": 40.55575367,
+            "residual_sq_eV2_per_A2": 106.31128710505267
+          },
+          {
+            "sample": "MPtrj:mp-890597:mp-890597-0-0",
+            "max_abs_reference_eV_per_A": 27.21968214,
+            "residual_sq_eV2_per_A2": 173.36592689544085
+          }
+        ],
+        "total_residual_sq_eV2_per_A2": 9360.734101797707,
+        "fraction_of_squared_error": 0.02987770093232134
+      },
+      "pooled": {
+        "cells": 232,
+        "atoms": 9226,
+        "force_components": 27678,
+        "energy_eV_per_atom": {
+          "mae": 0.6167298731969048,
+          "rmse": 0.7151112295004167,
+          "bias": 0.5377224855622127,
+          "p95_abs": 1.116881963336426
+        },
+        "force_eV_per_A": {
+          "mae": 0.2373951441467995,
+          "rmse": 0.5815507256828913,
+          "bias": -1.2035778854276721e-09,
+          "p95_abs": 0.7959491153738022
+        }
+      },
+      "by_source": {
+        "MPtrj-static-recovered": {
+          "cells": 120,
+          "atoms": 4628,
+          "force_components": 13884,
+          "energy_eV_per_atom": {
+            "mae": 0.5478534059167346,
+            "rmse": 0.6292851294373449,
+            "bias": 0.48800401599279114,
+            "p95_abs": 0.9812960232005398
+          },
+          "force_eV_per_A": {
+            "mae": 0.2231381724192616,
+            "rmse": 0.5488512921980611,
+            "bias": -1.4745419432671884e-09,
+            "p95_abs": 0.774619631867194
+          }
+        },
+        "MPtrj-v2022.9-magnetic": {
+          "cells": 112,
+          "atoms": 4598,
+          "force_components": 13794,
+          "energy_eV_per_atom": {
+            "mae": 0.6905260881399443,
+            "rmse": 0.7968752113369219,
+            "bias": 0.5909922743865929,
+            "p95_abs": 1.1973717955585936
+          },
+          "force_eV_per_A": {
+            "mae": 0.2517451365685144,
+            "rmse": 0.6127037810679742,
+            "bias": -9.308459022351781e-10,
+            "p95_abs": 0.8264839053089594
+          }
+        }
+      }
+    },
+    "base model with E-MAE 0.43eV_atoms.pt": {
+      "parameters": 170921,
+      "elements": [
+        "H",
+        "Li",
+        "Be",
+        "B",
+        "C",
+        "N",
+        "O",
+        "F",
+        "Na",
+        "Mg",
+        "Al",
+        "Si",
+        "P",
+        "S",
+        "Cl",
+        "K",
+        "Ca",
+        "Sc",
+        "Ti",
+        "V",
+        "Cr",
+        "Mn",
+        "Fe",
+        "Co",
+        "Ni",
+        "Cu",
+        "Zn",
+        "Ga",
+        "Ge",
+        "As",
+        "Se",
+        "Br",
+        "Rb",
+        "Sr",
+        "Y",
+        "Zr",
+        "Nb",
+        "Mo",
+        "Tc",
+        "Ru",
+        "Rh",
+        "Pd",
+        "Ag",
+        "Cd",
+        "In",
+        "Sn",
+        "Sb",
+        "Te",
+        "I",
+        "Xe",
+        "Cs",
+        "Ba",
+        "La",
+        "Ce",
+        "Pr",
+        "Nd",
+        "Pm",
+        "Sm",
+        "Eu",
+        "Gd",
+        "Tb",
+        "Dy",
+        "Ho",
+        "Er",
+        "Tm",
+        "Yb",
+        "Lu",
+        "Hf",
+        "Ta",
+        "W",
+        "Re",
+        "Os",
+        "Ir",
+        "Pt",
+        "Au",
+        "Hg",
+        "Tl",
+        "Pb",
+        "Bi",
+        "Ac",
+        "Th",
+        "Pa",
+        "U",
+        "Np",
+        "Pu"
+      ],
+      "physics_revision": 1,
+      "shell_crossing": [
+        {
+          "a_A": 3.5345339059327374,
+          "degree": 54,
+          "energy_eV_per_atom": -3.936906337738037
+        },
+        {
+          "a_A": 3.536533905932737,
+          "degree": 42,
+          "energy_eV_per_atom": -3.9015588760375977
+        },
+        {
+          "a_A": 3.535433905932737,
+          "degree": 54,
+          "energy_eV_per_atom": -3.936896324157715
+        },
+        {
+          "a_A": 3.5356339059327375,
+          "degree": 42,
+          "energy_eV_per_atom": -3.901289939880371
+        }
+      ],
+      "training_metadata": {
+        "best_epoch": 10,
+        "best_val_loss": 143.98801185421542,
+        "validation_score": 0.2896756886084011,
+        "split": {
+          "strategy": "metadata",
+          "train_structures": 37192,
+          "val_structures": 4541,
+          "test_structures_excluded": 4681,
+          "train_groups": 22735,
+          "val_groups": 2821,
+          "group_overlap": [],
+          "streaming": true
+        },
+        "loss_weights": {
+          "w_energy": 3.176363470329763,
+          "w_forces": 99.59732432101072,
+          "w_dipole": 0.0,
+          "w_polarizability": 0.0,
+          "w_charges": 0.0,
+          "w_atomic_dipoles": 0.0,
+          "w_atomic_polarizability": 0.0,
+          "w_c6": 0.0,
+          "w_bec": 0.0,
+          "w_magnetic_moments": 0.0,
+          "w_effective_field": 0.0,
+          "w_j": 0.0,
+          "w_di": 0.0,
+          "w_dmi": 0.0
+        }
+      },
+      "sha256": "95467f65e24e3e92e08fe2177871bc4b3820dcef1f98422302e80a288991fe9f",
+      "mode": "ground_only",
+      "dtype": "torch.float32",
+      "high_force_cells": {
+        "threshold_eV_per_A": 10.0,
+        "cells": [
+          {
+            "sample": "MPtrj:mp-804970:mp-804970-0-0",
+            "max_abs_reference_eV_per_A": 40.55575367,
+            "residual_sq_eV2_per_A2": 2891.891978533063
+          },
+          {
+            "sample": "MPtrj:mp-890597:mp-890597-0-0",
+            "max_abs_reference_eV_per_A": 27.21968214,
+            "residual_sq_eV2_per_A2": 4628.591639529028
+          }
+        ],
+        "total_residual_sq_eV2_per_A2": 9609.611252017341,
+        "fraction_of_squared_error": 0.782600192747997
+      },
+      "pooled": {
+        "cells": 232,
+        "atoms": 9226,
+        "force_components": 27678,
+        "energy_eV_per_atom": {
+          "mae": 0.4115658059333662,
+          "rmse": 0.5967103152207861,
+          "bias": 0.04594041522319749,
+          "p95_abs": 1.2302405546655817
+        },
+        "force_eV_per_A": {
+          "mae": 0.14393110054777014,
+          "rmse": 0.5892309587671144,
+          "bias": 7.674536203386281e-10,
+          "p95_abs": 0.48894089354395337
+        }
+      },
+      "by_source": {
+        "MPtrj-static-recovered": {
+          "cells": 120,
+          "atoms": 4628,
+          "force_components": 13884,
+          "energy_eV_per_atom": {
+            "mae": 0.3964672036052066,
+            "rmse": 0.5549051275699151,
+            "bias": 0.08700386370935152,
+            "p95_abs": 0.9835832468668617
+          },
+          "force_eV_per_A": {
+            "mae": 0.15593850183480168,
+            "rmse": 0.3573253753335905,
+            "bias": -1.3864821420031525e-11,
+            "p95_abs": 0.6207937825320673
+          }
+        },
+        "MPtrj-v2022.9-magnetic": {
+          "cells": 112,
+          "atoms": 4598,
+          "force_components": 13794,
+          "energy_eV_per_atom": {
+            "mae": 0.4277428798563944,
+            "rmse": 0.638471237711337,
+            "bias": 0.0019438632737467534,
+            "p95_abs": 1.2803121404626807
+          },
+          "force_eV_per_A": {
+            "mae": 0.13184535605964876,
+            "rmse": 0.7537486599808912,
+            "bias": 1.5538698331178592e-09,
+            "p95_abs": 0.3172172739404715
+          }
+        }
+      }
+    }
+  },
+  "available": 232,
+  "supported": 232,
+  "groups": 232,
+  "index_sha256": "00f1aae342c15f641eb4b7f1abf3a7eaee5d5bf2b755d86daae4ca6a21de2c0a"
+}

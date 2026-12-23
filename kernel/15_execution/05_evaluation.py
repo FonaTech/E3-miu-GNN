@@ -34,6 +34,8 @@ def evaluate_checkpoint(
             match_training_validation=match_training_validation, selection_override=selection,
             base_mechanics_only=reference, mode=mode, joint_mass_rows=joint_mass_rows,
             companion=companion)
+        runtime["model_mode"] = ("ground_only" if reference or _ground_evaluation(model, mode)
+                                 else "full_coupled")
         evaluated["inference_runtime"] = runtime
         if not reference and epc_ad_mode is not None:
             evaluated.setdefault("validation_diagnostics", {})["epc_ad_mode"] = model.cfg.epc_ad_mode
@@ -119,6 +121,12 @@ def _with_evaluation_dtype(fn):
     return evaluate
 
 
+def _ground_evaluation(model, mode):
+    if mode is None or mode == "auto":
+        return checkpoint_model_mode(model)[0] == "ground_only"
+    return mode in ("base", "ground", "pretrain", "ground_only")
+
+
 @_with_evaluation_dtype
 def _evaluate_loaded_checkpoint(
     model: torch.nn.Module,
@@ -136,6 +144,7 @@ def _evaluate_loaded_checkpoint(
     mixed2d_archive: Optional[Mixed2DArchive] = None
     split = "test" if split is None else str(split).strip().lower()
     metadata = getattr(model, "checkpoint_metadata", {})
+    ground_evaluation = _ground_evaluation(model, mode)
     selection = metadata.get("split", {}) if selection_override is None else selection_override
     if match_training_validation:
         if split != "val":
@@ -286,6 +295,8 @@ def _evaluate_loaded_checkpoint(
         ("atomic_polarizability", "atomic_polarizability", True),
         ("c6", "c6", True),
         ("bec", "bec", True),
+        ("piezoelectric", "piezoelectric", False),
+        ("magnetoelastic_stress", "magnetoelastic_stress", False),
         ("magnetic_moments", "magnetic_moments", True),
         ("effective_field", "effective_field", True),
         ("J_effective", "J_effective", False),
@@ -344,82 +355,105 @@ def _evaluate_loaded_checkpoint(
                                 compute_stress=batch_has_stress, use_response_terms=False, retain_graph=False))
                 mechanics.observe(batch, out, forces=batch_has_forces, stress=batch_has_stress)
             continue
-        stationary = _phonon_stationary_masks(batch, solver_cfg)
-        with torch.enable_grad():
-            forward_options: Dict[str, Any] = {
-                "training": False,
-                "compute_forces": batch_has_forces or stationary[0] is not None,
-                "compute_stress": batch_has_stress or stationary[1] is not None,
-                "compute_bec": batch_has_bec,
-                "use_response_terms": True,
-                "retain_graph": False,
-            }
-            if isinstance(model, MixedGranularityE3GNN):
-                forward_options.update(
-                    compute_dipole=_batch_has_label(batch, "dipole"),
-                    compute_polarizability=_batch_has_label(batch, "polarizability"),
-                    compute_effective_field=_batch_has_label(batch, "effective_field"),
-                )
-            with _label_driven_sockets(model, batch):
+        if ground_evaluation:
+            # Keep energy residuals in the same elemental gauge as force fitting.
+            # A base pass returns placeholders for response outputs. They carry
+            # no observations and are excluded from the metric accumulators.
+            with torch.enable_grad():
+                options = dict(training=False, compute_forces=batch_has_forces,
+                               compute_stress=batch_has_stress, use_response_terms=False, retain_graph=False)
+                raw = _validation_values(_fit_forward(model, batch, options, _batch_has_label(batch, "energy")))
+            mechanics.observe(batch, raw, forces=batch_has_forces, stress=batch_has_stress)
+            mechanics.probe(model, batch, use_response_terms=False)
+            out = {k: raw[k] for k in ("energy", "forces", "stress", "stress_sheet", "stress_wire",
+                                      "_fit_energy", "_fit_origin") if k in raw}
+        else:
+            stationary = _phonon_stationary_masks(batch, solver_cfg)
+            with torch.enable_grad():
+                forward_options: Dict[str, Any] = {
+                    "training": False,
+                    "compute_forces": batch_has_forces or stationary[0] is not None,
+                    "compute_stress": batch_has_stress or stationary[1] is not None,
+                    "compute_bec": batch_has_bec,
+                    "use_response_terms": True,
+                    "retain_graph": False,
+                }
+                forward_options["compute_piezoelectric"] = _batch_has_label(batch, "piezoelectric")
                 if isinstance(model, MixedGranularityE3GNN):
-                    grids = {}
+                    spin_enabled = (getattr(model, "spin_layer", None) is not None
+                                    and "spin_hamiltonian" in model.active_sockets)
+                    forward_options.update(
+                        compute_magnetoelastic=spin_enabled and _batch_has_label(batch, "magnetoelastic_stress"),
+                        compute_dipole=_batch_has_label(batch, "dipole"),
+                        compute_polarizability=_batch_has_label(batch, "polarizability"),
+                        compute_effective_field=_batch_has_label(batch, "effective_field"),
+                    )
+                with _label_driven_sockets(model, batch):
+                    if isinstance(model, MixedGranularityE3GNN):
+                        grids = {}
+                        for channel, socket in spectrum_sockets.items():
+                            if socket not in model.active_sockets:
+                                continue
+                            grid = getattr(batch, channel + "_energy", None)
+                            mask = getattr(batch, channel + "_spectrum_mask", None)
+                            if grid is not None and (mask is None or bool(mask.any())):
+                                grids[channel] = _observed_photon_grid(batch,channel,grid)
+                        if grids:
+                            forward_options["optics_grids"] = grids
+                    previous_stats = getattr(batch, "_validation_band_stats", None)
+                    batch._validation_band_stats = {}
+                    try:
+                        out = _validation_values(_fit_forward(model, batch, forward_options, _batch_has_label(batch, "energy")))
+                    finally:
+                        batch._validation_band_stats = previous_stats
+                    metadata = getattr(model, "checkpoint_metadata", {})
+                    optical_cfg = TrainConfig(mode="joint", **{key: metadata[key] for key in
+                        ("optical_sample_loss_cap", "spectral_peak_loss_weight", "polarizability_asinh_scales", "shg_resolution")
+                        if key in metadata})
+                    active = set(getattr(model, "active_sockets", ()))
                     for channel, socket in spectrum_sockets.items():
-                        if socket not in model.active_sockets:
-                            continue
-                        grid = getattr(batch, channel + "_energy", None)
-                        mask = getattr(batch, channel + "_spectrum_mask", None)
-                        if grid is not None and (mask is None or bool(mask.any())):
-                            grids[channel] = _observed_photon_grid(batch,channel,grid)
-                    if grids:
-                        forward_options["optics_grids"] = grids
-                previous_stats = getattr(batch, "_validation_band_stats", None)
-                batch._validation_band_stats = {}
-                try:
-                    out = _validation_values(_fit_forward(model, batch, forward_options, _batch_has_label(batch, "energy")))
-                finally:
-                    batch._validation_band_stats = previous_stats
-                metadata = getattr(model, "checkpoint_metadata", {})
-                optical_cfg = TrainConfig(mode="joint", **{key: metadata[key] for key in
-                    ("optical_sample_loss_cap", "spectral_peak_loss_weight", "polarizability_asinh_scales", "shg_resolution")
-                    if key in metadata})
-                active = set(getattr(model, "active_sockets", ()))
-                for channel, socket in spectrum_sockets.items():
-                    if socket in active:
-                        setattr(optical_cfg, "w_" + channel, 1.0)
-                if "static_em" in active:
-                    optical_cfg.w_alpha_static = 1.0
-                _collect_gap_validation(gap_records, out, batch, model, gap_by_method)
-                # The supplement objectives need a label and a mask, not a
-                # photon grid, so they are evaluated for every batch that
-                # carries one of the five targets.
-                for name in ("w_ionic_dielectric", "w_relaxed_dielectric",
-                             "w_stiffness_sheet", "w_exciton_binding",
-                             "w_binding_energy_areal"):
-                    setattr(optical_cfg, name, 1.0)
-                mechanics.observe(batch, out, forces=batch_has_forces, stress=batch_has_stress)
-                mechanics.probe(model, batch, use_response_terms=True)
-                _, optical_metrics = _stage_b_optical_loss(out, batch, optical_cfg, model, diagnostics=optics)
-                band_path.observe(_quantum_records(batch))
-                _, quantum_metrics = _quantum_loss(out, batch, replace(optical_cfg, model=model.cfg), model=model)
-                optical_metrics.update(quantum_metrics)
-                optical_metrics.update(_equilibrium_metrics(out, batch, solver_cfg, stationary))
-                if solver_cfg.w_phonon_trace > 0.:
-                    _, stats = _phonon_trace_training_term(model, batch, solver_cfg, out)
-                    optical_metrics.update(stats)
-                if batch._pes_dynamical:
-                    _, stats = _dynamical_training_term(model, batch, solver_cfg, out)
-                    optical_metrics.update(stats)
-                for name, (value_sum, value_count) in optical_metrics.items():
-                    accumulator = optical_accumulators.setdefault(name, {"sum": 0.0, "components": 0.0, "batches": 0.0})
-                    accumulator["sum"] += value_sum
-                    accumulator["components"] += value_count
-                    if value_count > 0.0:  # Only count batches that actually contribute components
-                        accumulator["batches"] += 1.0
+                        if socket in active:
+                            setattr(optical_cfg, "w_" + channel, 1.0)
+                    if "static_em" in active:
+                        optical_cfg.w_alpha_static = 1.0
+                    _collect_gap_validation(gap_records, out, batch, model, gap_by_method)
+                    # The supplement objectives need a label and a mask, not a
+                    # photon grid, so they are evaluated for every batch that
+                    # carries one of the five targets.
+                    for name in ("w_ionic_dielectric", "w_relaxed_dielectric",
+                                 "w_stiffness_sheet", "w_exciton_binding",
+                                 "w_binding_energy_areal"):
+                        setattr(optical_cfg, name, 1.0)
+                    mechanics.observe(batch, out, forces=batch_has_forces, stress=batch_has_stress)
+                    mechanics.probe(model, batch, use_response_terms=True)
+                    _, optical_metrics = _stage_b_optical_loss(out, batch, optical_cfg, model, diagnostics=optics)
+                    band_path.observe(_quantum_records(batch))
+                    _, quantum_metrics = _quantum_loss(out, batch, replace(optical_cfg, model=model.cfg), model=model)
+                    optical_metrics.update(quantum_metrics)
+                    optical_metrics.update(_equilibrium_metrics(out, batch, solver_cfg, stationary))
+                    if solver_cfg.w_phonon_trace > 0.:
+                        _, stats = _phonon_trace_training_term(model, batch, solver_cfg, out)
+                        optical_metrics.update(stats)
+                    if batch._pes_dynamical:
+                        _, stats = _dynamical_training_term(model, batch, solver_cfg, out)
+                        optical_metrics.update(stats)
+                    for name, (value_sum, value_count) in optical_metrics.items():
+                        accumulator = optical_accumulators.setdefault(name, {"sum": 0.0, "components": 0.0, "batches": 0.0})
+                        accumulator["sum"] += value_sum
+                        accumulator["components"] += value_count
+                        if value_count > 0.0:  # Only count batches that actually contribute components
+                            accumulator["batches"] += 1.0
         if out.get("charges") is not None:
             out["total_charge"] = scatter_sum(
                 out["charges"].detach().reshape(-1), batch.batch, dim_size=batch.num_graphs
             )
         for metric_name, output_name, atomwise in label_specs:
+            if metric_name in {"magnetic_moments", "effective_field", "magnetoelastic_stress",
+                               "J_effective", "Di_effective", "DMI_effective"}:
+                if not (isinstance(model, MixedGranularityE3GNN) and not ground_evaluation and spin_enabled):
+                    continue
+                if metric_name == "DMI_effective" and not model.cfg.enable_dmi:
+                    continue
             target_name = "energy" if metric_name == "energy_per_atom" else metric_name
             if output_name not in out or not hasattr(batch, target_name):
                 continue
@@ -442,6 +476,13 @@ def _evaluate_loaded_checkpoint(
                 weight = _expanded_property_weight(
                     batch, target_name, prediction, atomwise=atomwise
                 ).detach()
+            if target_name == "dipole":
+                weight = _absolute_dipole_weights(batch, weight, model.cfg)
+            if target_name == "c6":
+                activity = out.get("dispersion_activity")
+                if activity is None:
+                    continue
+                weight = weight * activity.reshape(-1)[batch.batch].to(weight)
             if target_name == "stress":
                 weight = weight * _volume_stress_mask(batch, prediction)
                 prediction = _symmetric_tensor_components(prediction)
@@ -532,7 +573,7 @@ def _evaluate_loaded_checkpoint(
             "mean": float(np.mean(values)) if values else 0.0,
             "max": float(np.max(values)) if values else 0.0,
         }
-        for name, values in residual_values.items()
+        for name, values in residual_values.items() if values
     }
     if streamed_dataset is not None:
         streamed_dataset.close()

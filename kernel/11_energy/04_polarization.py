@@ -13,6 +13,7 @@ class SelfConsistentPolarization(torch.nn.Module):
         self.metric_sigma = self.smearing if cfg.physics_revision >= 3 else None
         self.open_green = _open_green_enabled(cfg)
         self.full_tensor = bool(cfg.scp_tensor)
+        self.permanent_interactions = bool(cfg.deq_permanent_interactions)
         self.field_factor = ALPHA_VOLUME_TO_EV_PER_FIELD2 if cfg.polarizability_unit.lower() == "angstrom3" else 1.
         if not math.isfinite(self.damping) or self.damping <= 0.0:
             raise ValueError("deq_damping must be finite and greater than zero")
@@ -101,6 +102,7 @@ class SelfConsistentPolarization(torch.nn.Module):
                 factor, alpha_volume = _scp_atomic_factor(atomic, self.alpha_max, self.field_factor, torch)
             else:
                 alpha_volume = torch.diagonal(atomic, dim1=-2, dim2=-1).mean(dim=-1)
+                alpha_volume = alpha_volume * (self.field_factor / ALPHA_VOLUME_TO_EV_PER_FIELD2)
                 alpha = torch.clamp(alpha_volume * ALPHA_VOLUME_TO_EV_PER_FIELD2,
                                     min=1e-8, max=self.alpha_max * ALPHA_VOLUME_TO_EV_PER_FIELD2)
                 factor = torch.diag_embed(torch.sqrt(alpha)[:, None].expand(-1, 3))
@@ -142,10 +144,7 @@ class SelfConsistentPolarization(torch.nn.Module):
             # A 1e-5 floor permits a 1e5 response amplification and is not a
             # meaningful equilibrium for a learned polarizable model.  Keep the
             # scaled Hessian safely positive while retaining an exact solve.
-            stability_floor = max(
-                5e-2,
-                32.0 * float(matrix_size) * float(torch.finfo(pos.dtype).eps),
-            )
+            stability_floor = 5.e-2
             stability_shift = pos.new_zeros(()) if use_periodic else _smooth_stability_shift(
                 hessian, torch.ones_like(torch.diagonal(hessian)), stability_floor, torch
             )
@@ -166,6 +165,10 @@ class SelfConsistentPolarization(torch.nn.Module):
                 0.5 * transformed @ stable_hessian @ transformed
                 - transformed @ rhs
             )
+            if getattr(self, "permanent_interactions", False):
+                # p0 dot E_q counts each charge-dipole pair once. The dipole
+                # field contains both orientations of each dipole pair.
+                energy = energy - torch.sum(p0 * (charge_field + .5 * permanent_field))
             induced[mask] = p
             energies.append(energy)
             residuals.append(residual)

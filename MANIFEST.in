@@ -1,5 +1,12 @@
 include LICENSE NOTICE.md CITATION.cff CONTRIBUTING.md
-include docs/LICENSE_RATIONALE.md docs/DATASETS.md
-include docs/licensing/README.md docs/licensing/MIT-HISTORICAL.txt
-include tools/split_kernel.py docs/SOURCE_MAP.md
+include README.md IMPLEMENTATION_STATUS.md requirements.txt
+include .gitattributes .gitignore SHA256SUMS.txt
+include tools/split_kernel.py
 recursive-include kernel *.py *.md
+recursive-include tests *.py
+recursive-include tools/benchmarks *.py *.json requirements.txt
+recursive-include examples *.py
+recursive-include coupling *.py *.md *.xyz *.json
+recursive-include models *.pt *.md *.json *.png *.csv
+recursive-include datasets *.md
+recursive-include docs *.md *.py *.json *.png *.pdf *.svg

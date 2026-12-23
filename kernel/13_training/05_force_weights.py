@@ -210,8 +210,20 @@ def _configuration_kind(value):
     return "unknown" if token in ("", "none", "unknown", "default") else token
 
 
-def _internal_displacements(n):
-    """Orthonormal Gamma modes orthogonal to the three uniform translations."""
+def _wire_rotation(pos, periodic):
+    """Unit axial generator at the current geometry, absent for an axial chain."""
+    if periodic is None or len(periodic) != 1:
+        return None
+    axis = periodic[0] / np.linalg.norm(periodic[0])
+    mode = np.cross(axis, pos - pos.mean(0)).reshape(-1)
+    length = np.linalg.norm(mode)
+    return torch.as_tensor(mode / length, dtype=torch.float64) if length > 1.e-12 else None
+
+
+def _internal_displacements(n, pos=None, periodic=None):
+    """Cartesian complement of translations and the free axial rotation."""
+    if periodic is not None and len(periodic) == 1:
+        return _internal_ion_map(pos, periodic, np.ones(n))
     return np.kron(np.linalg.qr(np.ones((n, 1)), mode="complete")[0][:, 1:], np.eye(3))
 
 
@@ -269,13 +281,13 @@ def _strain_sample(g, xyz, lattice, cutoff, *, neighbors=None):
     return sample
 
 
-def _relaxed_stiffness(clamped, hessian, force_strain, measure):
+def _relaxed_stiffness(clamped, hessian, force_strain, measure, pos=None, periodic=None):
     """Static internal relaxation at fixed macroscopic strain, excluding translations."""
     n = len(hessian) // 3
     if n == 1:
         return clamped.copy()
     # Orthonormal basis of all Gamma-point internal displacements.
-    internal = _internal_displacements(n)
+    internal = _internal_displacements(n, pos, periodic)
     k = internal.T @ ((hessian + hessian.T) * .5) @ internal
     eigenvalues = np.linalg.eigvalsh(k)
     if eigenvalues[0] <= max(1.e-6, 1.e-5 * eigenvalues[-1]):
@@ -350,10 +362,14 @@ def _elastic_schur(k, b):
     return b.T @ torch.linalg.solve(k, b)
 
 
-def _elastic_project(v):
-    """Orthogonal complement of rigid translations, without a 3N x 3N projector."""
+def _elastic_project(v, rotation=None):
+    """Remove rigid motion with linear storage."""
     xyz = v.reshape(-1, 3)
-    return (xyz - xyz.mean(0)).reshape_as(v)
+    u = (xyz - xyz.mean(0)).reshape(-1)
+    if rotation is not None:
+        axis = rotation.to(u)
+        u = u - axis * (axis @ u)
+    return u.reshape_as(v)
 
 
 def _elastic_frame_seed(pos, periodic):
@@ -382,11 +398,12 @@ def _elastic_stability_probe(action, pos, periodic, budget, *, witness=None):
     # Build the random direction in a material frame. Rotating the cell
     # rotates the probe, without consuming either training random stream.
     random = _elastic_frame_seed(pos, periodic)
-    r = _elastic_project(torch.from_numpy(random.ravel()))
+    rotation = _wire_rotation(pos, periodic)
+    r = _elastic_project(torch.from_numpy(random.ravel()), rotation)
     vectors, images = [], []
-    for _ in range(min(8, int(budget), pos.size - 3)):
+    for _ in range(min(8, int(budget), pos.size - 3 - int(rotation is not None))):
         q = r / r.norm()
-        hq = _elastic_project(action(q).detach())
+        hq = _elastic_project(action(q).detach(), rotation)
         if not torch.isfinite(hq).all():
             raise FloatingPointError("Nonfinite internal curvature probe")
         vectors.append(q)

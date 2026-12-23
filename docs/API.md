@@ -1,68 +1,55 @@
 # Python interfaces and configuration
 
-**Yufeng Zhan and Guohua Hu**
-
-An energy calculation requires a checkpoint, an atomic configuration and a choice of Hamiltonian. Two evaluations at identical coordinates can yield different forces when one includes charge redistribution and the other uses the local potential alone. The [`e3mu` package](../e3mu/__init__.py) records this choice in each prediction. The [tensor interface](INTERFACES.md) exposes the individual interactions and derivatives used to construct the observables.
-
-[Checkpoint inspection](#checkpoint-inspection) · [Prediction](#prediction-api) · [Relaxation](#fixed-cell-relaxation) · [Evaluation](#dataset-evaluation) · [Model settings](#model-configuration) · [Training settings](#training-configuration) · [Graph calculations](#graph-and-response-calculations)
+An atomic configuration supplies the positions, species, and external variables at which the calculator evaluates the potential stored in a checkpoint. For crystals, the [`e3mu` package](../e3mu/__init__.py) also needs the lattice vectors and the directions in which the structure repeats. Both [distributed potentials](../models/README.md) support calculations of energies and forces on periodic copper.
 
 ## Installation
 
-Run the examples from a checkout containing the [models](../models/) and [copper coordinates](../coupling/cu4.xyz). Installation registers a command for use outside a running Python session. The [package definition](../pyproject.toml) requires Python 3.10 or later and installs `e3mu`, equivalent to `python3 -m e3mu`.
+Install the package from a checkout with [Python 3.10 or later](../pyproject.toml) and run the examples from the repository root. The `e3mu` command and `python3 -m e3mu` invoke the same parser.
 
 ```bash
 python3 -m pip install -e .
 python3 -m e3mu --help
 ```
 
-The required optional packages depend on the interactions stored in the checkpoint and the format of the input data. For example, `python3 -m pip install -e '.[physics,phonon]'` includes dispersion and lattice dynamics. The [research environment](../requirements.txt) also supplies the data readers, desktop interface and test libraries.
+The standard installation includes the Atomic Simulation Environment (ASE), which supplies the structures and optimizers for the copper examples. Installing `python3 -m pip install -e '.[data,physics,phonon]'` adds archive readers, dispersion, and finite-displacement phonons to this environment.
+
+**Table 1. Optional installation groups.** The [research environment](../requirements.txt) lists the dependencies used across the examples and tests.
 
 | Extra | Supplied operations |
 | --- | --- |
 | `data` | Hierarchical Data Format version 5 (HDF5) archives, streaming input and columnar data |
-| `physics` | Particle mesh Ewald (PME) electrostatics and D4 dispersion dependencies |
+| `physics` | Molecular D4 dispersion including the three-body term and the D4 reference library |
 | `phonon` | Phonopy finite displacements, reciprocal paths and plotting |
 | `gui` | PyQt6 desktop application and plotting |
 | `dev` | Regression tests and process diagnostics |
-| `all` | All the groups above. Apple [MLX](MLX_BACKEND_AND_PARITY.md) has a separate installation. |
+| `all` | All five groups. Install [Apple MLX](MLX_BACKEND_AND_PARITY.md) separately on supported systems. |
 
 ## Calculate an energy and atomic forces
 
-The Atomic Simulation Environment (ASE) holds the coordinates, element identities and periodic cell. The following example uses the four copper atoms supplied with the repository, zero net charge and zero applied field. A single call returns the total energy in electronvolts (eV) and one Cartesian force vector per atom.
+A small displacement of one atom breaks the symmetry of the conventional cell of face-centered cubic copper. The displacement creates a nonzero force at each site even though the total force vanishes by translational invariance. The calculation below requests the cell energy in eV and four Cartesian force vectors in eV/Å.
 
 ```python
-import e3mu
+from pathlib import Path
 import numpy as np
-from ase.io import read
+from ase.build import bulk
+import e3mu
 
-checkpoint = "models/base model with E-MAE 0.1428eV_atoms.pt"
-atoms = read("coupling/cu4.xyz")
-manifest = e3mu.inspect_checkpoint(checkpoint)
-prediction = e3mu.predict(
-    checkpoint, atoms, device="cpu", properties=["energy", "forces"]
-)
+checkpoint = Path("models/base model with E-MAE 0.1428eV_atoms.pt")
+atoms = bulk("Cu", "fcc", a=3.61, cubic=True)
+atoms.positions[0] += [0.040, -0.025, 0.015]
+prediction = e3mu.predict(checkpoint, atoms, device="cpu", properties=["energy", "forces"])
 forces = np.asarray(prediction["results"]["forces"])
-print(manifest["inference"]["recommended_mode"])
+print(prediction["model"]["mode"])
 print(prediction["results"]["energy"], prediction["units"]["energy"])
 print(np.linalg.norm(forces, axis=1).max(), prediction["units"]["forces"])
-for atom, force in zip(atoms, forces):
-    print(atom.symbol, *force)
+print(forces.sum(axis=0))
 ```
 
-Automatic mode selection assigns different Hamiltonians to the two checkpoints distributed with the code. The first column identifies each file by a fragment of its name. The energies and maximum force norms come from single-precision calculations on the supplied cluster with PyTorch 2.10.0 on the CPU.
-
-| Checkpoint identifier | Parameters | Selected mode | Energy (eV) | Largest force norm (eV Å⁻¹) |
-| --- | ---: | --- | ---: | ---: |
-| `0.1428eV_atoms` | 171,017 | `full_coupled` | −5.19644 | 30.4721 |
-| `0.43eV_atoms` | 170,921 | `ground_only` | −10.76696 | 1.37397 |
-
-Holding the first checkpoint fixed and setting `model_mode="ground_only"` gives −4.30694 eV. The [energy decomposition](COUPLING.md) resolves the change in local bonding induced by charge feedback.
+In single precision on the CPU, the [initial frame](assets/generated/cu-relaxation.json) gives a cell energy of −14.90091 eV and a maximum force of 0.31628 eV/Å. During [fixed-cell relaxation](#fixed-cell-relaxation), interactions with periodic neighbors help restore the displaced atom to its lattice site. The [isolated copper cluster](COUPLING.md#an-isolated-cluster) uses a different geometry and omits periodic images along all three axes.
 
 ## Checkpoint inspection
 
-The [loader](../kernel/11_energy/08_field_model.py#L134) first reads the checkpoint on the CPU with `weights_only=True`. It reconstructs models from mixed-granularity and dual-layer checkpoints or from compatible state dictionaries with the necessary metadata. The option `allow_unsafe_legacy=True` permits unrestricted deserialization of a trusted legacy module. For a checkpoint from an unfamiliar source, keep the default restricted loading mode.
-
-The [`e3mu-model-manifest-v1` record](../coupling/model_manifest.schema.json) identifies the checkpoint by its SHA-256 digest, size, format and schema version. During [inspection](../e3mu/api.py#L132) the reconstructed model supplies the element order, cutoff, precision, configuration and parameter counts. The field `configured_physics` lists enabled charge, polarization, dispersion, spin and feedback options. Inspect the complete configuration and the model's active sockets for the other physical modules.
+[`inspect_checkpoint`](../e3mu/api.py#L134) reconstructs the [model manifest](../coupling/model_manifest.schema.json) directly from the checkpoint, so inspection requires no input structure. Its `model` entry records the element order, cutoff, precision, parameter counts, and physical interactions included in the model. The `inference` entry identifies the selected surface and available outputs, while `training_metadata` contains the training information saved with the weights.
 
 ```python
 from pathlib import Path
@@ -78,25 +65,27 @@ for path in sorted(Path("models").glob("base model with E-MAE *eV_atoms.pt")):
     print(data["training_metadata"].get("loss_weights"))
 ```
 
-The [mode selector](../e3mu/calculator.py#L53) uses the first applicable entry in the table. Explicit `model_mode="ground_only"` or `model_mode="full_coupled"` overrides this decision for a calculation. A model retains its stored weights and enabled interactions under either request.
+With `model_mode="auto"` the [selector](../e3mu/calculator.py#L56) uses the first applicable row in Table 2. An explicit choice of `ground_only` or `full_coupled` applies to the requested calculation and leaves the checkpoint unchanged.
 
-| Checkpoint fields in order of precedence | Decision for `model_mode="auto"` |
+**Table 2. Inference modes in order of precedence.** The local potential supplies energy and mechanical derivatives in `ground_only`. The coupled surface also evaluates the active physical interactions.
+
+| Recorded information | Selection |
 | --- | --- |
-| `recommended_inference_mode` | Use a recorded `full_coupled` or `ground_only` choice. |
-| `training_mode` | `base` selects `ground_only`. Both `response` and `joint` select `full_coupled`. |
-| Legacy filename | A `base` token delimited by the stem boundaries, dots, hyphens or the `_` character selects `ground_only`. |
-| Recorded response weights | A positive recognized coefficient selects `full_coupled`. Recognized entries with no positive weight select `ground_only`. |
-| Default | Use `full_coupled`. |
+| `recommended_inference_mode` | The stored choice of `ground_only` or `full_coupled` |
+| `training_mode` | `base` selects `ground_only`. The `response` and `joint` modes select `full_coupled`. |
+| Finite response loss weights | A positive weight for a recognized physical response selects `full_coupled`. If all such weights vanish, the selector uses `ground_only`. |
+| Filename of an older checkpoint | The word `base` delimited by whitespace, dots, hyphens, underscores or the ends of the stem selects `ground_only`. |
+| No matching entry | `full_coupled` |
 
-Both supplied filenames contain a space after `base`, so neither matches the legacy naming convention. The first file lacks stage metadata and takes the final rule, while the second records response weights without active response supervision. Renaming an earlier file by replacing each space with `_` can change the decision. For production trajectories, record the digest and specify the physical mode explicitly.
+The two [base potentials](../models/README.md#checkpoint-records) resolve to `ground_only` through different entries in the table. The 0.43 file records the weights used for training, while the name of the 0.1428 file identifies the training stage.
 
-The `potential` list describes candidates across calculations, including spectra that require a photon grid. The `unsupported` list records the absence of a separate virial tensor. The `recommended` list combines the selected mode, enabled layers and selected supervision weights. For example, `w_stress` governs the recommendation for three-dimensional stress.
+For routine inference, select entries from `recommended` to request observables on the surface identified by the loader. Other entries in `potential` require a compatible structure, an active socket, or additional input such as a photon grid. Requesting an unavailable observable raises an exception identifying the missing input or output.
 
 ### Recovering the state of an earlier checkpoint
 
-The [checkpoint loader](../kernel/11_energy/08_field_model.py#L327) reconstructs the model in the saved physical convention. For a mixed-granularity bundle it retains recognized configuration fields, restores the earlier defaults where needed and matches tensor names and shapes. If a stored weight uses double precision, the [constructor](../kernel/11_energy/08_field_model.py#L319-L325) allocates the model in that precision before copying the tensors.
+The [loader](../kernel/11_energy/08_field_model.py#L147) reads parameters on the CPU with `weights_only=True` and reconstructs the model before transferring it to the requested device. The optional `allow_unsafe_legacy=True` permits unrestricted deserialization for a trusted object saved as a Python module.
 
-The `migration_report` of a mixed-granularity checkpoint gives the number of mapped entries and lists the renamed, dropped and missing keys. A missing weight retains its initial value in the reconstructed module.
+For an older mixed model, `migration_report` identifies the tensors restored under new names and the entries omitted or initialized during loading. The loader preserves the radial cutoff, charge reference, and dipole convention recorded by the original model. For example, checkpoints that predate `epc_sheet_dipoles` use the in-plane polar interaction when the input is a sheet.
 
 ```python
 import e3mu
@@ -110,11 +99,11 @@ print([name for name in model.migration_report["missing"]
        if name.startswith("edge_readout.")])
 ```
 
-Both supplied copper examples use revision 1 of the physical model. The current bond readout includes parameters absent from these files. Reconstructing the same file with a different random seed can therefore change a calculation that uses those bond features for spin exchange. For paired magnetic states, load the model once and use the same object for both evaluations. A quantitative exchange calculation requires the checkpoint containing the fitted bond and spin parameters. The [spin example](INTERFACES.md#spin-states) fixes the initialization to illustrate tensor shapes.
+The supplied revision 1 potentials contain the parameters of the local energy learned during base training. In older spin models the additional bond term in the exchange interaction starts at zero. The [nickel oxide example](BENCHMARKS.md#spin-and-lattice-motion-in-nickel-oxide) illustrates how energies, atomic forces, and spin torques constrain magnetic interactions.
 
 ## ASE calculator
 
-For a trajectory or a relaxation, keep one [calculator](../e3mu/calculator.py) attached to the structure. The first energy request evaluates the forces as well, so a subsequent call at the same geometry can use the cached result. The example reads a checkpoint once and inspects the number of model evaluations.
+A calculator attached to an ASE structure keeps the loaded model in memory throughout a trajectory. Since one evaluation returns both the energy and forces, the second request at unchanged coordinates can reuse the first result.
 
 ```python
 import e3mu
@@ -131,7 +120,9 @@ forces = atoms.get_forces()
 print(energy, forces.shape, atoms.calc.summary()["force_evaluations"])
 ```
 
-The class `e3mu.E3MUCalculator` and its alias `DualLayerPESCalculator` accept either a checkpoint path or a loaded model. The constructor moves a supplied model to the requested device and sets evaluation mode. The following options specify the physical state and the derivatives available to ASE.
+`E3MUCalculator` and its alias `DualLayerPESCalculator` accept a checkpoint path or a loaded model as the first argument. The calculator reuses a model in evaluation mode when its tensors already match the requested device and precision. A model in training mode or one that requires conversion is copied first, preserving the caller’s parameters and training state.
+
+**Table 3. Calculator settings.** The defaults describe a neutral structure at zero external field. Magnetic calculations also read the [spin arrays](INTERFACES.md#spin-states) attached to the structure.
 
 | Option | Default | Effect |
 | --- | --- | --- |
@@ -146,13 +137,13 @@ The class `e3mu.E3MUCalculator` and its alias `DualLayerPESCalculator` accept ei
 | `allow_unsafe_legacy` | `False` | Permit the legacy loading path described above. |
 | `log` | `print` | Receive calculator messages through a callable. |
 
-The [periodic example](COUPLING.md#strain-derivative-in-a-periodic-cell) gives the sign and component order for `atoms.get_stress()`. The [tensor tables](INTERFACES.md) distinguish the full graph outputs from the arrays exposed through ASE. For state changes outside the conventional ASE geometry, such as a new custom spin array, explicitly recalculate or construct a fresh calculator.
+The calculator tracks changes in geometry, the applied field, total charge, spin arrays, polarization origins, and active sockets. Call `reset()` after modifying weights in memory to discard results evaluated at the previous parameter values. Stress requests follow the [dimension of the periodic span](INTERFACES.md#derivative-requests-and-ase-conventions), with separate names for bulk, sheet, and wire tensors.
 
 ## Prediction API
 
-[`predict`](../e3mu/api.py#L240) evaluates one ASE structure and returns an `e3mu-prediction-v1` mapping. The `properties` sequence selects the returned quantities and activates the derivatives required for stress, piezoelectricity, magnetoelasticity and Born effective charges. The model summary records the realized mode, device, precision and active field settings.
+[`predict`](../e3mu/api.py#L243) returns an `e3mu-prediction-v1` record with a structure, a model summary, the requested results, their units and the energy contributions. The `properties` list also activates the derivatives needed for stress, Born effective charges, piezoelectricity or the difference between two magnetic stresses.
 
-[`predict_file`](../e3mu/api.py#L316) selects structures by an ASE index expression, with `"0"` for the first frame by default and `":"` for all frames. A single frame returns one prediction, while multiple frames produce `e3mu-prediction-batch-v1` with `count` and an ordered `predictions` list.
+[`predict_file`](../e3mu/api.py) accepts ASE index expressions such as `"0"` for the first frame or `"-1"` for the last. Selecting a single frame returns one prediction, while `":"` requests the complete sequence. For several frames the result contains `count` and a list of `predictions` in the same order as the input.
 
 ```python
 import e3mu
@@ -167,34 +158,35 @@ for frame in frames:
     print(frame["structure"]["formula"], frame["results"]["energy"])
 ```
 
-To reuse one loaded model across many frames, pass each object returned by `read_structures` to `predict(model, atoms, ...)` or keep a calculator. The returned `structure` records geometry and periodicity, while the original input retains the custom atomic arrays and full spin state. The [JSON writer](../e3mu/api.py#L505-L520) serializes tensors as nested arrays and rejects nonfinite numbers. Use the [graph interface](#graph-and-response-calculations) for explicit frequency grids, selected orbitals and differentiable outputs.
+For long trajectories, reuse one calculator or pass a loaded model to `predict` for each configuration returned by `read_structures`. The [JSON record](../e3mu/api.py#L232-L240) preserves the species, positions, lattice vectors, and periodicity of each structure. Keep the original trajectory alongside the predictions when subsequent analysis requires custom arrays attached to individual atoms.
 
 ## Fixed-cell relaxation
 
-[`relax`](../e3mu/api.py#L335) moves the atoms on a copy of the input while keeping the lattice vectors fixed. The fast inertial relaxation engine (FIRE) and the Broyden–Fletcher–Goldfarb–Shanno (BFGS) optimizer use the maximum atomic force norm as a stopping criterion. The original object retains its coordinates.
+[`relax`](../e3mu/api.py) copies the input structure and updates its atomic positions at fixed lattice vectors. The default fast inertial relaxation engine (FIRE) and the Broyden–Fletcher–Goldfarb–Shanno (BFGS) optimizer use the largest atomic force norm as the stopping criterion.
 
 ```python
 from pathlib import Path
 import e3mu
-from ase.io import read
+from ase.build import bulk
 
 folder = Path("build/relax")
 folder.mkdir(parents=True, exist_ok=True)
+atoms = bulk("Cu", "fcc", a=3.61, cubic=True)
+atoms.positions[0] += [0.040, -0.025, 0.015]
 report = e3mu.relax(
-    "models/base model with E-MAE 0.43eV_atoms.pt", read("coupling/cu4.xyz"),
-    device="cpu", model_mode="ground_only", optimizer="FIRE",
-    fmax=0.05, steps=200,
-    trajectory=folder / "cu4.traj",
-    output_structure=folder / "relaxed.extxyz",
+    "models/base model with E-MAE 0.1428eV_atoms.pt", atoms,
+    optimizer="BFGS", fmax=1.0e-4, steps=200, device="cpu",
+    trajectory=folder / "path.traj", output_structure=folder / "minimum.extxyz",
 )
-print(report["converged"], report["steps"], report["max_force_eV_per_A"])
+assert report["converged"]
+print(report["steps"], report["max_force_eV_per_A"], report["energy_eV"])
 ```
 
-The reference run with ASE 3.28.0 reached 0.04437 eV Å⁻¹ after 37 steps, below the requested 0.05 eV Å⁻¹. The `ok` field records successful execution, so a run that reaches its step limit can have `ok=True` and `converged=False`. For variable-cell optimization use a cell filter with independently validated bulk stresses.
+Use the `converged` flag to select structures whose largest atomic force has fallen below `fmax`. A run reaching the step limit can finish successfully with `ok=True` while the maximum force still exceeds that tolerance. For copper, the [relaxation record](COUPLING.md#ase) also gives the residual displacement after subtracting a uniform translation.
 
 ## Dataset evaluation
 
-[`evaluate`](../e3mu/api.py) calls the [mask-aware evaluator](../kernel/15_execution/05_evaluation.py#L123) with the saved model. After the [argon cluster exercise](TRAINING_AND_VALIDATION.md), the following call selects the two test structures from the extended XYZ file. It reports total energy, energy per atom and individual force components separately.
+[`evaluate`](../e3mu/api.py) reads the checkpoint and scores the observed components of each requested partition. After running the [argon example](TRAINING_AND_VALIDATION.md#a-complete-calculation-on-a-small-dataset), compare the results for the same test structures in extended XYZ and Hierarchical Data Format version 5 (HDF5).
 
 ```python
 from pathlib import Path
@@ -208,15 +200,18 @@ scores = e3mu.evaluate(
 print(scores["structures"], scores["atoms"], scores["streaming"])
 for name in ("energy", "energy_per_atom", "forces"):
     print(name, scores["metrics"][name])
+archive = e3mu.evaluate(run / "model.pt", run / "argon.h5", split="test", device="cpu")
+assert scores["metrics"]["forces"]["components"] == 24
+assert archive["metrics"]["forces"]["components"] == 24
 ```
 
-In this synthetic example the test partition contains eight atoms and 24 force components. The mean absolute error was 0.000728 eV per atom for energy and 0.01352 eV Å⁻¹ per force component. The dataset uses a Lennard–Jones reference and one family of distortions of a four-atom cluster.
+The force metrics pool all 24 Cartesian components of the eight atoms in the two test clusters. Each record gives the count, mean absolute error, root mean square error, and physical unit. Both energy metrics give equal weight to each structure. The `energy` entry uses the total energy residual, while `energy_per_atom` divides each residual by the corresponding atom count.
 
-The same function streams selected structures from a compatible HDF5 archive. Set `split` to `"train"`, `"val"`, `"test"` or `"all"` to choose a nonempty partition. In an extended XYZ file, the `split` property of each frame determines its membership. The report separates energy errors by source convention under `energy_per_atom_by_reference`.
+The evaluator streams the partition specified by `split` (`"train"`, `"val"`, `"test"`, or `"all"`) in batches using the precision of the loaded model. A response contributes to the metrics where the model evaluates that quantity and the structure carries its reference label. With local charge flow, an absolute periodic dipole also requires the [site origins](INTERFACES.md#polarization-origins-in-a-structure-file) of its reference branch.
 
 ## Phonon workflow
 
-[`run_phonon`](../e3mu/api.py#L421) calls the finite-displacement solver in [Verify_Program_Phonon.py](../Verify_Program_Phonon.py#L926). The following calculation holds a conventional face-centered cubic copper cell at a prescribed lattice constant of 3.61 Å.
+[`run_phonon`](../e3mu/api.py#L470) evaluates forces for the displacements generated by [Phonopy](../Verify_Program_Phonon.py#L967) in a supercell containing eight copies of the conventional copper cell. Subtracting the equilibrium forces removes the contribution common to all displaced configurations of the 32 atoms.
 
 ```python
 from pathlib import Path
@@ -239,29 +234,26 @@ print(result["band"]["path_source"], result["band"]["fmax_THz"])
 print(result["thermal"]["temperatures_K"])
 ```
 
-The [integration guide](COUPLING.md#finite-displacement-phonons) explains how the supercell inherits the charge and spin state. For a directional derivative of the energy or an orbital matrix at a specific wave vector, use the [supercell engines](#graph-and-response-calculations).
+The [supercell input](COUPLING.md#finite-displacement-phonons) fixes the charge, spin state and electric branch of each replica. For mode-resolved derivatives of electronic matrices, the [graph interface](#graph-and-response-calculations) takes the electron and phonon wave vectors explicitly.
 
 ## SevenNet-compatible export
 
-Use [`export_sevennet`](../e3mu/api.py#L437) to construct a short-range TorchScript model. The exporter reloads a temporary candidate to check deserialization before installing `*_compat_sevennet.pt` alongside the input checkpoint. Supplying `output=` also copies the model to the chosen destination. The following example keeps both files under `build`.
+[`export_sevennet`](../e3mu/api.py#L486) serializes the local potential as a TorchScript model and checks that it reloads before installing the result. By default the exported file takes the suffix `_compat_sevennet.pt` beside the native checkpoint. Pass an explicit `output` path to place the model in a separate directory for deployment.
 
 ```python
-from pathlib import Path
-from shutil import copy2
 import e3mu
-
-folder = Path("build/export")
-folder.mkdir(parents=True, exist_ok=True)
-source = copy2("models/base model with E-MAE 0.43eV_atoms.pt", folder)
-export = e3mu.export_sevennet(source)
-print(export["scope"], export["supported_outputs"], export["output"])
+export = e3mu.export_sevennet(
+    "models/base model with E-MAE 0.43eV_atoms.pt",
+    output="build/export/local.pt",
+)
+print(export["scope"], export["supported_outputs"], export["sha256"])
 ```
 
-Compare the exported forces with the native `ground_only` calculation on the same periodic neighbor graph. The [TorchScript example](COUPLING.md#sevennet-style-interoperability) supplies the lattice shifts and the checkpoint's ordered element indices.
+For a direct comparison with native inference use the [periodic graph example](COUPLING.md#sevennet-style-interoperability). The element indices follow the saved chemical order, and the integer shifts select the periodic image of each neighboring atom.
 
 ## Task API
 
-[`execute_task`](../e3mu/api.py#L471) accepts the same request mapping as `python3 -m e3mu run-task` and resolves relative paths from the working directory. The following call saves the [supplied prediction](../coupling/task_example.json) with numeric arrays converted to JSON lists.
+[`execute_task`](../e3mu/api.py#L517) accepts the same request as `python3 -m e3mu run-task` and resolves relative paths from the working directory. The example reads the [supplied prediction task](../coupling/task_example.json) and saves its results as JSON.
 
 ```python
 import json
@@ -273,71 +265,11 @@ report = e3mu.execute_task(request)
 e3mu.write_json("build/prediction.json", report)
 ```
 
-For scheduled calculations, the [command and task interfaces](INTERFACES.md#declarative-task-interface) describe the schema for each action and the distinction between an execution error and an unconverged relaxation.
-
-## WALoss primitive
-
-The wavefunction alignment loss (WALoss) compares two electronic Hamiltonians in one reference eigenbasis. The [primitive](../kernel/02_archives/08_reductions.py#L114) in `E3_miu_GNN` accepts a matrix of shape `(K, K)` or a batch of shape `(B, K, K)`. Each sample needs the reference Hamiltonian and its orthonormal eigenvectors, stored as columns of the matrix U.
-
-For a predicted matrix H and reference matrix H₀, the residual in the reference eigenbasis is
-
-```math
-\Delta = U^\dagger
-\left(\frac{H+H^\dagger}{2}-H_0\right) U .
-```
-
-The diagonal entries measure errors in the expectation values on the reference states. The strict upper triangle measures residual mixing between distinct states and fixes the lower triangle by Hermiticity. Each set of entries has its own normalization, which keeps the larger set of couplings from dominating the loss by multiplicity alone.
-
-For the index set A, let M be its size and let each sample b have a nonnegative weight w. The loss uses separate means for the diagonal and upper triangle,
-
-```math
-\begin{aligned}
-L_A &=
-\frac{\sum_b w_b\sum_{(i,j)\in A}
-          \lvert\Delta_{bij}\rvert^2}
-     {\max(10^{-12},\,M\sum_b w_b)}, \\
-L_{\mathrm{WA}} &= c_{\mathrm{d}}L_{\mathrm{diag}}
-             +c_{\mathrm{u}}L_{\mathrm{upper}}.
-\end{aligned}
-```
-
-With a single orbital there are no off-diagonal entries and the coupling contribution vanishes. The fixed basis makes the loss differentiable in the predicted matrix without an eigensolve on its computational graph. In this two-orbital example, the diagonal errors are ±0.1 eV and the coupling error is 0.2 eV.
-
-```python
-import torch
-from E3_miu_GNN import wavefunction_alignment_loss
-
-reference = torch.diag(torch.tensor([-1.0, 1.0], dtype=torch.float64))
-basis = torch.eye(2, dtype=reference.dtype)
-prediction = torch.tensor(
-    [[-0.9, 0.2], [0.2, 0.9]], dtype=reference.dtype, requires_grad=True
-)
-terms = wavefunction_alignment_loss(
-    prediction, reference, basis,
-    diagonal_weight=1.0, off_diagonal_weight=1.0,
-    sample_weight=torch.ones(1, dtype=reference.dtype),
-)
-terms["loss"].backward()
-print(terms["diagonal_loss"], terms["off_diagonal_loss"], prediction.grad)
-```
-
-The two component losses of 0.01 and 0.04 eV² give a total of 0.05 eV² before multiplication by the trainer's `w_waloss`. The result also contains component mean absolute errors, aligned arrays and sample weights. By default, the function checks Hermiticity, orthonormality and diagonalization of the reference matrix.
-
-The standalone primitive accepts complex Hermitian matrices, while the [fixed-basis archive](../kernel/01_foundations/05_schema.py) stores a real symmetric `orbital_hamiltonian` paired with `orbital_eigenvectors`. Their orbital order, energy zero, spin channel and wave vector convention must agree across the dataset. Within a degenerate subspace, arbitrary rotations can redistribute the residual between the two populations. The [published Neo collections](DATASETS.md#optional-wavefunction-alignment) omit this matrix pair, so a fit to this observable needs separately aligned data.
-
-The [auxiliary readout](../kernel/11_energy/10_coupled_model.py#L881-L894) uses one fixed dimension across structures. Set `enable_waloss=True` and specify `waloss_dim`, or let the training data supply the common dimension before model construction. Its loss updates shared parameters through the response features. The matrix itself contributes no term to the energy whose derivatives give forces and stress. Periodic calculations with a nonorthogonal basis use the separate [block loss](../kernel/06_orbitals/05_populations.py#L985) and the overlap matrix.
+Each [task](INTERFACES.md#declarative-task-interface) combines the action name with the corresponding options in one JSON object. The writer converts tensors to nested arrays and validates all numbers before replacing the destination file.
 
 ## Model configuration
 
-The gold atom in each layer of the diagram represents the same site. Inversion reverses the polar vector at that site and leaves its axial vector unchanged. The distinction determines which channel carries the result of a vector product. The gold return path carries scalar information back to the site before the next interaction.
-
-![One highlighted atom carries separate scalar, polar, axial and tensor features. Its graph supplies the energy, response and quantum calculations.](assets/proposal/socket-v6-unified-backbone.png)
-
-*From a local representation to observables.* The four illustrated channel types form the default representation. The energy stage returns charge and spin information. The response stage supplies band states and electrical response to the scattering calculation.
-
-The tables list the defaults for a new [ModelConfig](../kernel/03_backbone/01_configuration.py#L4) before any overrides from a training preset or checkpoint. The [symmetry guide](WHY_E3_MIU_GNN.md) explains the physical meaning of the angular channels.
-
-A setting has a different effect at construction, at training time and when reading a saved model. A field declared `None` can be resolved from training labels. For a loaded checkpoint, start with `inspect_checkpoint(path)["model"]["config"]`. The following example obtains the defaults for a new model independently of the saved metadata.
+Tables 4–7 give the defaults of a new [`ModelConfig`](../kernel/03_backbone/01_configuration.py#L4) before training presets and dataset metadata resolve optional settings. To reproduce an existing calculation, read the resolved configuration from `inspect_checkpoint(path)["model"]["config"]`.
 
 ```python
 from dataclasses import asdict
@@ -351,7 +283,9 @@ print(asdict(fit_options)["w_forces"])
 
 ### Atomic features and boundary conditions
 
-The number of channels sets the multiplicity of each representation, while the maximum angular order limits the ranks of the tensors exchanged between atoms. Separate polar and axial channels preserve reflection symmetry in the default E(3)-equivariant backbone.
+The channel count sets the multiplicity of each [tensor representation](ARCHITECTURE.md#tensor-channels-and-inversion-parity), while the rank cutoff determines which angular components propagate across an edge. The graph contains every periodic image that lies within the radial cutoff along the specified periodic directions.
+
+**Table 4. Graph, element and representation settings.** The potential energy surface (PES) can also include a longer-range moment contribution.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -360,8 +294,8 @@ The number of channels sets the multiplicity of each representation, while the m
 | `num_interactions` | `int` | `2` | Number of E(3)-equivariant message-passing blocks in `UniversalL1Potential` |
 | `num_channels` | `int` | `64` | Channel width per irreducible representation (`s, v, a, t2, [t3]`) |
 | `dtype` | `str` | `"float32"` | Floating-point precision (`"float32"` or `"float64"`) |
-| `e3mu_use_parity` | `bool` | `True` | Explicit polar (`v`) vs axial (`a`) parity separation |
-| `e3mu_use_l3` | `bool` | `False` | Enables traceless symmetric rank-3 (`t3`) backbone channels |
+| `e3mu_use_parity` | `bool` | `True` | Separate polar (`v`) and axial (`a`) vectors |
+| `e3mu_use_l3` | `bool` | `False` | Propagate symmetric traceless rank-three channels (`t3`) |
 | `cutoff_c2` | `bool` | `True` | Radial envelope with continuous first and second derivatives at the cutoff |
 | `condition_charge` | `Optional[bool]` | `None` | The [trainer](../kernel/15_execution/03_training_loop.py#L528) detects charge magnitudes above 10⁻⁶ e in training rows. An enabled model uses charge per atom Q/N. |
 | `energy_reference_offsets` | `Dict[str, Dict[str, float]]` | `{}` | Fitted or supplied per-source atomic energy shifts (`"__default_shift__"` fallback) |
@@ -371,78 +305,96 @@ The number of channels sets the multiplicity of each representation, while the m
 
 ### Charge, polarization, dispersion, spin and feedback
 
-Charge equilibration (QEq) constrains the sum of atomic charges to the prescribed total for each structure. The separate flag `condition_charge` lets the local energy depend on the charge per atom. The [coupling mechanism](COUPLING.md) can also return individual charges and their potentials to the atomic graph.
+Charge equilibration (QEq) assigns partial charges to individual sites under the constraint of a fixed total charge for each structure. These charges enter the polarization and dispersion energies, while the [electric branch](PHYSICS.md#electric-work-in-a-periodic-cell) determines the dipole that couples to the applied field.
+
+**Table 5. Interactions entering the energy.** Ewald settings retain the field names used in serialized checkpoints. Feature-wise linear modulation (FiLM) conditions the local graph on charge and spin information.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `enable_qeq` | `bool` | `False` | Activates `ElectrostaticsQEqSocket` (Helmert-projected QEq) |
-| `enable_pme` | `bool` | `False` | Select periodic Ewald or particle mesh Ewald electrostatics where applicable (`qeq_gaussian_pme=True`, `qeq_pme_smearing=1.0`, `qeq_pme_lr_wavelength=0.8`). |
-| `qeq_ew3dc` | `bool` | `True` | Use the Yeh–Berkowitz dipole correction in the slab Ewald calculation. |
-| `periodic_response` | `str` | `"auto"` | Select the [Gaussian Green function](../kernel/11_energy/03_electrostatics.py#L196) for coupled static or ionic closure, Hessian elasticity or coupled phonons. The explicit choices are `"gaussian_open"` and `"legacy"`. |
-| `qeq_gaussian_molecular` | `bool` | `True` | Uses softened Gaussian open Green's function for 0D molecules (`qeq_molecular_hardness_min=5.0`) |
+| `enable_qeq` | `bool` | `False` | Minimize charge energy on the subspace of fixed total charge |
+| `enable_pme` | `bool` | `False` | Select dense Ewald interactions in periodic directions and enable the charge solver |
+| `qeq_gaussian_pme` | `bool` | `True` | Gaussian charges in the Ewald kernel. Set `False` for point charges. |
+| `qeq_pme_smearing` / `qeq_pme_lr_wavelength` | `float` | `1.0` / `0.8` | Splitting width and reciprocal convergence length for the point-charge calculation, in Å |
+| `qeq_ew3dc` | `bool` | `True` | Include the [slab surface term and compensating background](PHYSICS.md#slab-correction). |
+| `periodic_response` | `str` | `"auto"` | Select the [Gaussian Green function](../kernel/11_energy/03_electrostatics.py#L331-L335) for coupled static or ionic closure, Hessian elasticity or coupled phonons. The explicit choices are `"gaussian_open"` and `"legacy"`. |
+| `qeq_gaussian_molecular` | `bool` | `True` | Gaussian charges including their self-energies in free space |
+| `qeq_molecular_hardness_min` | `float` | `0.0` | Additional molecular lower bound in eV per squared elementary charge. Zero retains the common minimum hardness. |
 | `qeq_smearing` / `qeq_hardness_min` / `qeq_stability_floor` | `float` | `0.35` / `0.25` / `0.1` | Charge smoothing, minimum hardness and minimum stiffness on the neutral subspace |
-| `periodic_charge_flow` / `periodic_charge_displacement` | `bool` | `True` / `False` | Periodic dipole and charge-flow boundary conventions |
+| `periodic_charge_flow` / `periodic_charge_displacement` | `bool` | `True` / `False` | Local charge flow and optional absolute coordinate coupling. Supply `polarization_origins` to specify a branch per site. |
+| `field_scale` | `float` | `1.0` | Multiplier of the input electric field in the energy. Each input-field derivative contributes one factor of this multiplier. |
 | `enable_deq` | `bool` | `False` | [Induced dipoles](../kernel/11_energy/04_polarization.py) from a symmetric linear solve with Thole damping |
+| `scp_tensor` | `bool` | `True` | Use the full polarizability tensor. The isotropic path retains the [same units for induction and damping](PHYSICS.md#short-range-damping). |
 | `deq_damping` / `deq_alpha_max` | `float` | `0.5` / `100.0` | Thole damping and atomic polarizability cap |
-| `enable_d4` | `bool` | `False` | Activates `D4DispersionSocket` (`d4_functional="pbe"`, `d4_periodic_mode="auto"`) |
+| `deq_permanent_interactions` | `bool` | `True` | Include permanent charge–dipole and dipole–dipole work in addition to induction |
+| `enable_d4` | `bool` | `False` | D4 dispersion with `d4_functional="pbe"` |
+| `d4_periodic_mode` | `str` | `"auto"` | New models use periodic pair sums. Choose `"bj2"` explicitly for periodic D4 data or `"legacy"` for older molecular-only checkpoints. |
 | `enable_spin` / `enable_dmi` | `bool` | `False` / `False` | Spin and Dzyaloshinskii–Moriya interactions. The 5 Å spin cutoff is bounded by `r_max`. Bond reversal is odd for the Dzyaloshinskii–Moriya vector by default. |
 | `enable_film` | `bool` | `False` | Bounded feature-wise linear modulation (FiLM) from site charge, potential and two spin invariants |
 | `film_zero_field` | `bool` | `True` | Use a zero-field charge state for the feedback path when charge equilibration is active. |
 | `coupling_iterations` | `int` | `2` | Fixed feedback count with at least one update when active. The residual is a diagnostic. |
-| `response_phantom_gradient` | `bool` | `True` | In response training, prior iterates may detach for multiple feedback steps when no physical derivative is requested. |
+| `response_phantom_gradient` | `bool` | `True` | Permit truncated parameter gradients in early response passes for eligible value losses. Physical derivatives retain their feedback path. |
 
-The [solver controls](../kernel/02_archives/06_capabilities.py#L505-L515) retain `deq_max_iter=50`, `deq_tol=1e-6` and `coupling_tol=1e-5` for earlier configurations. Charge and spin feedback runs for a fixed number of updates. The [induced-dipole calculation](../kernel/11_energy/10_coupled_model.py#L908-L925) then solves a linear system directly using the resulting baseline charges.
+With `periodic_response="auto"` the Gaussian kernel with open transverse boundaries takes precedence for coupled static or ionic closure, energy Hessians and coupled phonons. For a direct comparison of boundary conditions, hold the interaction model fixed and select the [periodic kernel](PHYSICS.md#electrostatic-boundaries-and-periodicity) explicitly.
+
+The linear solver for induced dipoles uses the reference charges from the last feedback pass. Its [residuals](PHYSICS.md#solver-diagnostics) quantify the linear solve, while the site mean of the absolute difference between the latest solution and its mixed charge input measures the outer update. The [configuration reader](../kernel/02_archives/06_capabilities.py#L507-L517) accepts `deq_max_iter`, `deq_tol` and `coupling_tol` from earlier files.
 
 ### Optical and static response
 
-Independent-particle approximation (IPA), random phase approximation (RPA) and Bethe–Salpeter equation (BSE) spectra share a model of the electronic transitions. The second-harmonic generation (SHG) calculation selects its energy reference separately. The [optical chapter](OPTICAL_RESPONSE.md) gives the zero-frequency and inversion tests.
+A common model of electronic transitions connects the independent-particle spectrum to its screened counterpart and to bound excitations. Each [optical channel](OPTICAL_RESPONSE.md) accepts a separate observation grid, and the nonlinear response can use either the bare or the excitonic reference energy.
+
+**Table 6. Optical and static response settings.** IPA denotes the independent-particle approximation, RPA the random phase approximation, BSE the Bethe–Salpeter equation and SHG second-harmonic generation.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `optics_poles` | `int` | `16` | Number of log-progressive continuum poles in `ScaleInvariantPoleBank` |
-| `optics_enable_drude` | `bool` | `True` | Enables Drude intraband response gated by `p_metal` along periodic axes |
+| `optics_poles` | `int` | `16` | Number of ordered resonances per bank |
+| `optics_enable_drude` | `bool` | `True` | Drude intraband response in the periodic span, weighted by the IPA metallic probability |
 | `polarizability_unit` | `str` | `"angstrom3"` | Base extensive polarizability unit before 0D–3D dimensional projection |
 | `independent_ipa` | `Optional[bool]` | `None` | Select a separate gap reference for independent-particle data when the electronic convention differs. |
 | `learn_ipa_response` | `bool` | `False` | Pair bare IPA and screened RPA spectra through the local-field calculation. |
 | `ipa_modal_screening` | `bool` | `False` | Use mode-resolved microscopic charge vertices in Dyson screening. |
-| `optical_sum_budget` | `bool` | `False` | Apply the smooth eighth-order envelope for the Thomas–Reiche–Kuhn oscillator budget. |
-| `linear_normalize_multipoles` | `bool` | `False` | `_optical_local_frame` multipole normalization in `UniversalRank2Residue` |
+| `optical_sum_budget` | `bool` | `False` | Bound the native continuum moment and check the final field-matched spectrum. |
+| `linear_normalize_multipoles` | `bool` | `False` | Normalize local angular features before constructing rank-two transition weights |
 | `shg_energy_reference` | `str` | `"ipa"` | SHG pole energy reference (`"ipa"` or `"bse"`) |
-| `shg_bond_response` | `bool` | `False` | Exchange-odd chemical-shell bond polarizability (`_shg_bond_response`) |
+| `shg_bond_response` | `bool` | `False` | Include a chemical bond term whose scalar coefficient reverses with the bond |
 | `shg_virtual_moments` | `bool` | `False` | Moments weighted by squared and inverse-squared virtual-state energies |
-| `shg_normalize_multipoles` | `bool` | `False` | `_optical_local_frame` multipole normalization in `UniversalRank3Residue` |
+| `shg_normalize_multipoles` | `bool` | `False` | Normalize local angular features before constructing rank-three weights |
 | `static_em_closure_mode` / `ionic_closure` | `str` | `"legacy"` / `"legacy"` | Electronic closure also accepts `coupled_exact` or `coupled_delta`. Ionic closure accepts `distill` or `exact_delta`. |
 | `elastic_eval_mode` / `elastic_eval_ions` | `str` | `"head"` / `"clamped"` | Use `exact_hessian` for energy curvature and `relaxed` for internal relaxation. |
 
-The [constructor](../kernel/03_backbone/01_configuration.py#L152-L170) enforces compatibility between the pole model and the requested constraints. The continuum model supports modal screening, virtual SHG moments and the oscillator budget. Selecting modal screening also enables `learn_ipa_response` for the bare spectrum. A finite positive `field_scale` is required for coupled static closure. The ionic regularization scale `ionic_soft_thz2` defaults to 0.001 THz².
+The [constructor](../kernel/03_backbone/01_configuration.py#L155-L162) checks the combination of pole model, modal screening, virtual moments and oscillator budget. Modal screening enables a separate bare response through `learn_ipa_response`. Coupled static closure requires a positive `field_scale`, and `ionic_soft_thz2` sets the upper end of the low-frequency interpolation at 0.001 THz² by default.
 
 ### Electronic structure and electron–phonon interactions
 
-The orbital basis and overlap convention fix the electronic eigenproblem. The nuclear displacement derivative of that problem enters the electron–phonon coupling (EPC). For a nonorthogonal basis, a displacement also changes the overlap matrix.
+The orbital basis fixes the dimension and ordering of the electronic eigenproblem. In a nonorthogonal basis, the displacement derivative for electron–phonon coupling (EPC) includes the change in orbital overlap. Periodic crystals also admit a [polar contribution](QUANTUM_BAND_AND_EPC.md) determined by Born charges and electronic screening.
+
+**Table 7. Orbital, optical baseline and vibrational settings.** An optional value of `None` delegates selection to the configuration and data readers.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `band_cutoff` | `Optional[float]` | `None` | Real-space cutoff for two-center Hamiltonian and overlap blocks |
 | `orbital_basis_spec` / `orbital_basis` | `Optional[str]` | `None` | Per-element angular-momentum basis definition |
 | `enable_soc` / `orthogonal_wannier` | `Optional[bool]` | `None` | Spin–orbit coupling with two-component spinors and the optional identity overlap convention |
-| `enable_band_optical_baseline` | `bool` | `False` | Activates `BandOpticalBaselineSolver` (Kubo–Greenwood / Aversa–Sipe) |
-| `optical_band_inline` | `bool` | `False` | Enables inline Löwdin band-to-optics bridge on `BackboneState` |
+| `enable_band_optical_baseline` | `bool` | `False` | Evaluate optical transitions using the orbital model and its band matrix elements |
+| `optical_band_inline` | `bool` | `False` | Compute the band contribution during the forward pass using Löwdin orthogonalization |
 | `optical_k_grid` / `optical_band_window_ev` / `optical_eta_ipa_ev` | `int` / `float` / `float` | `6` / `8.0` / `0.08` | Brillouin-zone mesh, energy window, and broadening for microscopic optics |
 | `optical_field_model` / `optical_mixing_rule` / `optical_pole_model` | `str` | `"legacy"` / `"additive"` / `"continuum"` | Selects microscopic local-field, baseline fusion, and pole formulation |
-| `epc_ad_mode` / `frohlich_metal_gate` | `Optional[str]` / `Optional[bool]` | `None` / `None` | EPC differentiation strategy and metallic Fröhlich screening gate |
-| `epc_ewald` / `epc_wire_radius` / `epc_lab_frame` | `Optional[float]` / `Optional[float]` / `Optional[bool]` | `None` | Dimensional Fröhlich Ewald/wire regularization and frame convention |
+| `epc_ad_mode` / `frohlich_metal_gate` | `Optional[str]` / `Optional[bool]` | `None` / `None` | Displacement differentiation (resolved to `head`) and carrier compressibility in the Fröhlich interaction |
+| `epc_ewald` / `epc_wire_radius` / `epc_lab_frame` | `Optional[float]` / `Optional[float]` / `Optional[bool]` | `None` | [Resolved parameters](../kernel/10_scattering/06_scattering_plan.py#L47) of 0.12 Å⁻² and 1 Å, with a comoving orbital frame |
+| `epc_sheet_dipoles` | `bool` | `True` | Resolve the normal dipole channel in the polar interaction of a sheet |
 | `phonon_eval_mode` | `str` | `"short_polar"` | Phonon dynamical matrix assembly mode |
-| `enable_waloss` / `waloss_dim` / `legacy_wf_head` | `bool` / `int` / `Optional[bool]` | `False` / `0` / `None` | Legacy fixed-dimension symmetric readout for [WALoss](#waloss-primitive) |
+| `enable_waloss` / `waloss_dim` / `legacy_wf_head` | `bool` / `int` / `Optional[bool]` | `False` / `0` / `None` | [Deprecated fixed-basis readout](#waloss-primitive) for earlier orbital archives |
 
-The [option parser](../kernel/02_archives/09_stress_targets.py#L213) checks dimensions and grid sizes before the calculation. The [band and scattering chapter](QUANTUM_BAND_AND_EPC.md) distinguishes derivatives of the short-range model from the screened polar contribution.
+The [option parser](../kernel/02_archives/09_stress_targets.py#L213) checks dimensions and grid sizes before constructing the model. For a polar calculation, supply `epc_born_input` in elementary charges or let the model compute the Born tensor. The latter route divides the mixed displacement–field derivative by `field_scale` once to recover the physical field response.
 
 ## Training configuration
 
-[TrainConfig](../kernel/13_training/01_configuration.py) stores the model, data sources, optimizer, target weights and validation controls. The [training guide](TRAINING_AND_VALIDATION.md) describes how each mode selects trainable parameters.
+[`TrainConfig`](../kernel/13_training/01_configuration.py) stores the sources, optimization settings, target weights and validation controls for a selected model. The [training mode](TRAINING_AND_VALIDATION.md#choosing-a-training-mode) determines which parameter groups participate in the updates.
 
 ### Mode, optimization and data access
 
-The optimizer updates the trainable parts of the chosen model. A separate exponential moving average (EMA) can supply weights for validation. Subsampling selects the structures for training, while batching groups those structures for each update.
+Subsampling determines membership of the training set, while the batch sampler groups these structures for each parameter update. An exponential moving average (EMA) can supply smoother parameter estimates for validation.
+
+**Table 8. Optimizer and data access.** The learning rates refer to AdamW updates before any scheduling.
 
 | Field | Default | Description |
 | --- | --- | --- |
@@ -459,6 +411,8 @@ The optimizer updates the trainable parts of the chosen model. A separate expone
 
 Each source receives its own energy reference, while the class sampler controls how often the optimizer encounters metallic and insulating structures. The [calibration procedure](MULTISOURCE_AND_CALIBRATION.md) uses the training scores to choose the classification threshold.
 
+**Table 9. Statistical controls.** Reference fitting and metal classification use the training partition.
+
 | Field | Default | Description |
 | --- | --- | --- |
 | `fit_energy_reference_offsets` | `True` | Fits hierarchical empirical-Bayes per-source atomic energy offsets with `"__default_shift__"` fallback |
@@ -471,7 +425,9 @@ Each source receives its own energy reference, while the class sampler controls 
 
 ### Loss weights
 
-The [loss implementation](../kernel/13_training/02_losses.py) combines the supervised properties of each batch. The weights below set the initial contributions of each property. The active terms depend on the training stage, label coverage and calibration.
+The [loss calculation](../kernel/13_training/02_losses.py) combines the supervised components selected for the current batch. A positive coefficient contributes only where the corresponding property has a reference value and an active prediction.
+
+**Table 10. Initial loss coefficients.** The wavefunction alignment loss (WALoss) uses an earlier fixed orbital basis. IPA, RPA, BSE and SHG denote the optical channels in Table 6.
 
 | Targets | Configuration |
 | --- | --- |
@@ -490,7 +446,7 @@ The [training configuration](../kernel/13_training/01_configuration.py) also con
 
 ## Graph and response calculations
 
-The following example builds a nonperiodic graph from the same geometry. It initializes a small model with a fixed seed to show how to request a derivative directly. The output shapes are one energy and four three-component force vectors.
+The native interface exposes individual tensors in the automatic differentiation graph for calculations that require further derivatives. To inspect the shapes of the energy and force arrays, the example initializes a small model on a nonperiodic copper graph.
 
 ```python
 import numpy as np
@@ -524,9 +480,9 @@ assert tuple(out["energy"].shape) == (1,)
 assert tuple(out["forces"].shape) == (4, 3)
 ```
 
-[MixedGranularityE3GNN.forward](../kernel/11_energy/10_coupled_model.py#L516) accepts flags for forces, stress, Born effective charges and magnetic fields. A dictionary of photon energy grids passed as `optics_grids` requests spectra from the active optical modules. The [tensor reference](INTERFACES.md) lists the output axes and units.
+[`MixedGranularityE3GNN.forward`](../kernel/11_energy/10_coupled_model.py#L535) accepts flags for mechanical and electric derivatives and for the effective magnetic field. To obtain spectra, activate the required modules and pass a dictionary of photon grids through `optics_grids`.
 
-The next call requests all four spectral tensors on one photon grid using the same model and batch. The three photon energies in eV suffice to verify the axis order with the untrained model.
+Continuing with the same model, set a common photon grid in eV to check [spectral axis order](INTERFACES.md#spectral-axes-and-observation-settings). The final dimension holds the real and imaginary components of each tensor.
 
 ```python
 model.set_active_sockets((
@@ -543,7 +499,9 @@ for name in ("ipa_spectrum", "rpa_spectrum", "bse_spectrum"):
 assert out["shg_spectrum"].shape == (1, 3, 3, 3, 3, 2)
 ```
 
-The specialized solvers reuse a graph at fixed geometry and fixed parameters, so a change to either requires a fresh solver. The arguments `k` and `q` below denote fractional reciprocal coordinates. Atomic masses enter in unified atomic mass units.
+The specialized solvers cache information for one geometry and parameter state. Rebuild the solver when either changes, supply fractional reciprocal coordinates for `k` and `q`, and express masses in unified atomic mass units.
+
+**Table 11. Calls for derivatives and selected electronic or vibrational states.** The model and batch refer to the native graph interface above.
 
 | Calculation | Entry point |
 | --- | --- |
@@ -555,9 +513,33 @@ The specialized solvers reuse a graph at fixed geometry and fixed parameters, so
 | Band windows | `QuantumWindowEngine(model, batch)` provides `bands(k_points)` and `fermi_level(k_points)` for the chosen electronic basis. |
 | Selected vibrational modes | [QuantumWindowEngine](../kernel/10_scattering/09_quantum_window.py#L3) evaluates `phonons(q_points, count=count)` for the requested mode count. |
 
+### WALoss primitive
+
+The deprecated fixed-basis head remains available for archives in a common orbital frame. Its [wavefunction alignment loss](PHYSICS.md#wavefunction-alignment-and-electronic-hamiltonian) compares diagonal shifts and orbital mixing in the reference eigenbasis. The standalone function accepts a Hermitian matrix of shape `(K, K)` or a batch of shape `(B, K, K)`, with eigenvectors in columns.
+
+```python
+import torch
+from E3_miu_GNN import wavefunction_alignment_loss
+
+reference = torch.diag(torch.tensor([-1.0, 1.0], dtype=torch.float64))
+basis = torch.eye(2, dtype=reference.dtype)
+prediction = torch.tensor(
+    [[-0.9, 0.2], [0.2, 0.9]], dtype=reference.dtype, requires_grad=True
+)
+terms = wavefunction_alignment_loss(
+    prediction, reference, basis,
+    diagonal_weight=1.0, off_diagonal_weight=1.0,
+    sample_weight=torch.ones(1, dtype=reference.dtype),
+)
+terms["loss"].backward()
+print(terms["diagonal_loss"], terms["off_diagonal_loss"], prediction.grad)
+```
+
+The component losses in this example are 0.01 and 0.04 eV² with unit coefficients. The archive convention pairs a real symmetric `orbital_hamiltonian` with `orbital_eigenvectors` and requires a common `waloss_dim`. For orbitals attached to individual atoms, select [`band_hamiltonian`](QUANTUM_BAND_AND_EPC.md) and supply the basis and periodic image labels.
+
 ## Commands
 
-The package and the full kernel have separate command parsers. The following calls show the options for checkpoint use, fitting, evaluation and numerical tests.
+Use the package command for prediction, relaxation, evaluation, and export with structured inputs and outputs. The single-file program adds training, dataset preparation, and numerical checks to the commands available from a checkout.
 
 ```bash
 python3 -m e3mu --help
@@ -565,5 +547,3 @@ python3 E3_miu_GNN.py train --help
 python3 E3_miu_GNN.py evaluate --help
 python3 E3_miu_GNN.py self-test --help
 ```
-
-Use the [package commands](../e3mu/cli.py) for checkpoint calculations and the [kernel commands](../kernel/17_interfaces/10_cli.py) for training, dataset evaluation and physical tests.

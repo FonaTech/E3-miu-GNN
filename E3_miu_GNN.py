@@ -34,7 +34,7 @@ Architecture Overview:
                                   0D-3D stresses (``stress``, ``stress_sheet``,
                                   ``stress_wire``), and smooth areal binding energy.
         ``electrostatics_qeq``  — Helmert-projected QEq (0D Gaussian, 1D wire Ewald,
-                                  2D Yeh-Berkowitz ``ew3dc``, 3D Ewald/PME).
+                                  2D Yeh-Berkowitz ``ew3dc``, 3D Ewald).
         ``polarization_deq``    — Symmetric-solve Thole self-consistent induced dipoles.
         ``d4_dispersion``       — Charge-dependent molecular & periodic DFT-D4.
         ``spin_hamiltonian``    — Time-reversal-even J, traceless Di, exchange-odd DMI,
@@ -256,13 +256,6 @@ try:
 except Exception:
     _pyarrow_parquet = None  # type: ignore[assignment]
     HAS_PYARROW = False
-
-try:
-    import torchpme
-    HAS_TORCHPME = True
-except Exception:
-    torchpme = None  # type: ignore[assignment]
-    HAS_TORCHPME = False
 
 try:
     import tad_dftd4
@@ -1193,6 +1186,7 @@ def load_extxyz_frames(
                 "magnetic_moments": ({str(keys.magnetic_moments_key), "magmoms", "magmom", "magnetic_moments"}, -1),
                 "effective_field": ({str(keys.effective_field_key), "effective_field", "spin_field"}, 3),
                 "band_edge_projection": ({"band_edge_projection"},1),
+                "polarization_origins": ({"polarization_origins"}, 3),
             }
 
             # Read per-atom rows, dispatching tokens by the Properties spec.
@@ -1203,6 +1197,8 @@ def load_extxyz_frames(
                 for name, _typ, count_p in props:
                     vals = tokens[t : t + count_p]
                     t += count_p
+                    if name == "polarization_origins" and count_p != 3:
+                        raise ValueError("polarization_origins requires three fractional coordinates per atom")
                     if name in ("species", "symbol") and count_p == 1:
                         symbols.append(str(vals[0]).strip())
                     elif name in ("Z", "atomic_number", "atomic_numbers") and count_p == 1:
@@ -1350,6 +1346,8 @@ def load_extxyz_frames(
                 system_id=str(info.get(keys.system_key, "unknown")),
                 group_id=group_value,
                 metadata={"sample_id": f"{group_value}#{count}",
+                          **({"polarization_origins":per_atom["polarization_origins"]}
+                             if "polarization_origins" in per_atom else {}),
                           **({"band_edge_projection":per_atom["band_edge_projection"]}
                              if "band_edge_projection" in per_atom else {}),
                           **{name: str(info[name]) for name in HDF5_METADATA_FIELDS if name in info},
@@ -1617,6 +1615,28 @@ def _set_energy_label(data, energy):
     data.energy_tail = data.energy.new_tensor(value - high if math.isfinite(high) else 0.)
 
 
+def _validate_polarization_origins(value, count, pbc):
+    """Fractional translations on the periodic sublattice, one row per atom."""
+    array = np.asarray(value)
+    if array.shape != (count, 3) or array.dtype.kind not in "iuf" or not np.isfinite(array).all():
+        raise ValueError(f"polarization_origins must be a finite real array of shape ({count}, 3)")
+    axes = np.asarray(pbc, dtype=bool).reshape(3)
+    if np.any(array[:, ~axes] != 0.):
+        raise ValueError("polarization_origins must vanish along nonperiodic cell rows")
+    return array.astype(float, copy=False)
+
+
+def _set_polarization_origins(data, props, pbc):
+    """An explicit zero origin selects the input cell. Missing origins use open directions."""
+    active = "polarization_origins" in props
+    data.has_polarization_origins = torch.tensor([active], dtype=torch.bool)
+    if active:
+        origins = _validate_polarization_origins(props["polarization_origins"], data.num_nodes, pbc)
+        data.polarization_origins = data.positions.new_tensor(origins)
+    else:
+        data.polarization_origins = torch.zeros_like(data.positions)
+
+
 class AtomicData(_TGData):
     """PyG graph object consumed directly by the model.
 
@@ -1667,6 +1687,7 @@ class AtomicData(_TGData):
 
         props = dict(cfg.properties or {})
         wts = dict(cfg.property_weights or {})
+        _set_polarization_origins(data, props, cfg.pbc)
         data.group_id = str(props.get("group_id", "unknown"))
         data.sample_id = str(props.get("sample_id", data.group_id))
         data.parent_id = str(props.get("parent_id") or data.group_id)
@@ -2706,6 +2727,14 @@ def _hdf5_structure_index(handle):
         column = handle.get(f"structures/{name}")
         if not isinstance(column, h5py.Dataset) or column.shape != shape:
             raise ValueError(f"structures/{name} must have shape {shape} for this atom_ptr")
+    if "structures/polarization_origins" in handle or "structures/has_polarization_origins" in handle:
+        origins = handle.get("structures/polarization_origins")
+        active = handle.get("structures/has_polarization_origins")
+        if (not isinstance(origins, h5py.Dataset) or origins.shape != (atoms, 3)
+                or origins.dtype.kind not in "iuf"):
+            raise ValueError(f"structures/polarization_origins requires a real array of shape ({atoms}, 3)")
+        if not isinstance(active, h5py.Dataset) or active.shape != (count,) or active.dtype.kind != "b":
+            raise ValueError("structures/has_polarization_origins requires a Boolean flag per structure")
     metadata = handle["metadata"]
     invalid = []
     for name in HDF5_METADATA_FIELDS:
@@ -2747,6 +2776,59 @@ def _apply_hdf5_weights(weights, columns, index):
     for name, column in columns.items():
         if weights.get(name, 0.) > 0.:
             weights[name] = float(column[index])
+
+
+def _read_polarization_origins(structures, row, start, end, props):
+    if "has_polarization_origins" in structures and structures["has_polarization_origins"][row]:
+        props["polarization_origins"] = _validate_polarization_origins(
+            structures["polarization_origins"][start:end], end - start, structures["pbc"][row]
+        )
+
+
+DEEPSPIN_NIO_MOMENT = 1.2737  # mu_B
+DEEPSPIN_NIO_RADIUS = 0.4  # Å
+DEEPSPIN_NIO_SOURCE = "github:yangtengleo/DeepSPIN@526ade353906f21cf4d8cb32db3d53ce83e1ed53"
+
+# Fingerprints of the 100 original Neo rows in force.raw order. The source
+# and the old numeric values must both match. Repacking or taking a subset
+# preserves the units, even if the archive no longer has its root metadata.
+# SHA-256 prefixes cover [0.4 * force[32:48], zeros((16, 3))] as <f4.
+_NIO_V1_FIELDS = frozenset((
+    "0db45d90dcee5451", "1c12a6ff5e87a043", "e0861b32d144394f", "ade23ad726cc8dae", "438c2f017b1ee501",
+    "2043a92e17003079", "4f835959622030d7", "21286105750dca79", "5faf61a3a7bfffb8", "d050e27fc8136ea5",
+    "ee8d31f2cbbaf80b", "e0dea6cc288a7aa4", "a4e8c5977640f1a9", "c3624c0b69ed9a19", "2b35852ae616c058",
+    "e249ad8a92b2257b", "752b156357105ead", "48ea708def1499e1", "468121be0fbe7731", "674d875c1f8d78f1",
+    "1ad9f888b6335be4", "8f2b3ff645d5a6b1", "08e2b5ba0c7b6dba", "1405d6ba25f7fb04", "765ba6edbb7d9b08",
+    "baebe404ac56c881", "33c2961d8696b357", "67c5dee1debb3b97", "dcd239ac76739366", "87fa495769548b5a",
+    "0e736be5f79dd8d0", "12c7b6c7eeaf8c94", "17656db604131082", "ae2668e67508e5f2", "02b3d3493340e78b",
+    "cdbb5421eb0a1296", "fb07f17834782a00", "910aeaaf686632fb", "0aeac00aebbc327a", "526751ed4d22a8a3",
+    "934038a267f8923b", "7e4f952c6d6737c8", "43c4dade4c7e44b3", "509b46b532967920", "4a339d5f668e7b3a",
+    "6f73af0f2c9d9cb1", "5ef2a4ba8768eba1", "73c8e4fb27e22530", "9291ec3b53bb6464", "205c9a7aae2d14f9",
+    "673506630ba90ca8", "6a36a8374d93e848", "d709439dbb5552ec", "384d9746e38f4fe6", "d608ac8301f5b804",
+    "1bb3960a59506139", "77ead1da62cde559", "c9d1960cb2da91ee", "c209f36f3cc8bcf9", "595b6bf8f9c1ed03",
+    "c80d8f78a70dedda", "ac55d6e546d0f689", "c4546a56629be813", "dbda834df790ebff", "f7903262acaad0d9",
+    "5ddf474c9c62451c", "90666bc8ce2ce1d7", "fa572634f6b47314", "43dcb8ea953f37ad", "9a91c2c8f0dc8d9b",
+    "d58107b337b6262a", "22341a9bc2021e3f", "5e4a2f1b02e5b417", "bebce578b00411fa", "575f2209f7e029aa",
+    "9f9d9cc763a22451", "1dacc6053e892ca5", "5cd8da8c2a1bf51a", "e72604f2fe3eed54", "9fc1cfb69a03fa7f",
+    "ab7bf684f805a2e3", "8a091ed32fe2b85f", "fb94dd5f108e9c21", "3ff1b7c385bb47fb", "bb9d4d54c821ba61",
+    "46917db3b0d2aadd", "fe711d5415e71830", "313bcb90af7d8725", "a8a5e649748079dc", "521769b941b9db1b",
+    "b28468627dafa453", "933bb2a599a75587", "43d52a3db4e5ac27", "76a41d1483eadeaf", "bbdfb9393e63d3db",
+    "cfb2a89283616084", "837585736d742dbf", "2eeee74872c97024", "556bd3c545502c88", "1499d33734da5686",
+))
+
+
+def _normalize_spin_derivative(props):
+    """Read the original NiO archive in eV per unit spin without changing the file."""
+    if (props.get("source") != "DeepSPIN-NiO" or
+            props.get("provenance_id") != DEEPSPIN_NIO_SOURCE or
+            "effective_field" not in props):
+        return
+    values = np.asarray(props["effective_field"])
+    if values.shape != (32, 3):
+        return
+    key = hashlib.sha256(values.astype("<f4").tobytes()).hexdigest()[:16]
+    if key in _NIO_V1_FIELDS:
+        props["effective_field"] = values / DEEPSPIN_NIO_RADIUS * DEEPSPIN_NIO_MOMENT
 
 
 def iter_hdf5_configurations(
@@ -2837,6 +2919,7 @@ def iter_hdf5_configurations(
                 continue
             start, end = int(atom_ptr[index]), int(atom_ptr[index + 1])
             props: Dict[str, Any] = {}
+            _read_polarization_origins(structures, index, start, end, props)
             if wavefunction_dim > 0:
                 props["wavefunction_dim"] = int(wavefunction_dim)
             weights: Dict[str, float] = {}
@@ -2861,6 +2944,7 @@ def iter_hdf5_configurations(
             for name in HDF5_METADATA_FIELDS:
                 if name in metadata_group:
                     props[name] = str(metadata_group[name].asstr()[index])
+            _normalize_spin_derivative(props)
             yield Configuration(
                 atomic_numbers=np.asarray(structures["atomic_numbers"][start:end], dtype=int),
                 positions=np.asarray(structures["positions"][start:end], dtype=float),
@@ -4455,6 +4539,7 @@ def _read_hdf5_configuration_at(
     end = int(plan.atom_ptr[structure_index + 1])
     structures = handle["structures"]
     props: Dict[str, Any] = {"group_id": plan.group_ids[structure_index]}
+    _read_polarization_origins(structures, structure_index, start, end, props)
     wavefunction_shape = plan.label_shapes.get("orbital_hamiltonian", ())
     if wavefunction_shape:
         props["wavefunction_dim"] = int(wavefunction_shape[0])
@@ -4486,6 +4571,7 @@ def _read_hdf5_configuration_at(
                                      getattr(plan, "component_axes", None))
     for name, values in plan.metadata_values.items():
         props[name] = values[structure_index]
+    _normalize_spin_derivative(props)
     return Configuration(
         atomic_numbers=np.asarray(
             structures["atomic_numbers"][start:end], dtype=int
@@ -4560,6 +4646,13 @@ def _read_hdf5_configurations_at(
         for index in unique
     ]
     weights: List[Dict[str, float]] = [{} for _index in unique]
+    if "has_polarization_origins" in structures:
+        selected = np.flatnonzero(structures["has_polarization_origins"][unique.tolist()])
+        origins = ragged_rows(structures["polarization_origins"], selected)
+        for j in selected:
+            properties[j]["polarization_origins"] = _validate_polarization_origins(
+                origins[j], int(ends[j] - starts[j]), pbc_values[j]
+            )
 
     if include_labels:
         labels = handle["labels"]
@@ -4603,6 +4696,8 @@ def _read_hdf5_configurations_at(
     for name, values in plan.metadata_values.items():
         for i, structure_index in enumerate(unique):
             properties[i][name] = values[int(structure_index)]
+    for props in properties:
+        _normalize_spin_derivative(props)
 
     configurations = [
         Configuration(
@@ -6023,7 +6118,7 @@ def build_composite_topology_cache(
 #
 # A sheet with pbc.sum() == 2 whose non-periodic lattice row is zero has
 # det(cell) = 0. Minimum-image QEq and the 1D wire Ewald never read that
-# volume, but 3D PME and the EW3DC slab correction divide by it. The opt-in
+# volume, but 3D Ewald and the EW3DC slab correction divide by it. The opt-in
 # padding below replaces only that row, during data preprocessing, with
 #     n = (a1 x a2) / |a1 x a2| * (slab normal span + padding),
 # where a1, a2 are the periodic rows in cyclic order, so det(cell) > 0 and
@@ -6033,12 +6128,12 @@ def build_composite_topology_cache(
 ZERO_VACUUM_DET_TOL = 1e-10
 ZERO_VACUUM_PAD_LABEL = "Auto-pad 2D sheets with perpendicular vacuum"
 ZERO_VACUUM_PME_NOTICE = (
-    "Detected {count} zero-vacuum 2D structures. PME/EW3DC requires a cell with nonzero volume. "
-    f"PME is off by default. Select '{ZERO_VACUUM_PAD_LABEL}' before enabling PME."
+    "Detected {count} zero-vacuum 2D structures. Ewald summation with EW3DC requires a cell with nonzero volume. "
+    f"Ewald is off by default. Select '{ZERO_VACUUM_PAD_LABEL}' before enabling Ewald."
 )
 ZERO_VACUUM_PME_BLOCK = (
     "Detected {count} zero-vacuum 2D structures with enable_pme=True and auto_pad_2d_vacuum=False. "
-    f"PME/EW3DC requires a cell with nonzero volume. Select '{ZERO_VACUUM_PAD_LABEL}' or disable PME."
+    f"Ewald summation with EW3DC requires a cell with nonzero volume. Select '{ZERO_VACUUM_PAD_LABEL}' or disable Ewald."
 )
 
 
@@ -6086,7 +6181,7 @@ def _pad_zero_vacuum_graph(graph: Any, padding: float, *, copy_graph: bool) -> T
 
 
 def _apply_vacuum_policy(dataset: Any, graphs: List[Any]) -> List[Any]:
-    """Pad zero-vacuum sheets, or reject them when PME runs without padding."""
+    """Pad zero-vacuum sheets, or reject them when Ewald runs without padding."""
     padding = getattr(dataset, "vacuum_padding", None)
     if padding is not None:
         return [_pad_zero_vacuum_graph(graph, float(padding), copy_graph=False)[0]
@@ -6131,7 +6226,7 @@ def _count_zero_vacuum_sheets_hdf5(path: str, indices: Optional[Sequence[int]] =
 def _zero_vacuum_preflight(cfg: Any, log: Callable[[str], None], *,
                            stream_plan: Any = None,
                            configs: Optional[Sequence[Any]] = None) -> Optional[float]:
-    """Validate the PME/vacuum policy and return the padding thickness or None.
+    """Validate the Ewald/vacuum policy and return the padding thickness or None.
 
     Without ``auto_pad_2d_vacuum`` a zero-vacuum sheet together with
     ``enable_pme`` stops the run here, before any model or graph exists. With
@@ -7305,6 +7400,8 @@ def _validate_configuration(cfg: Configuration, *, context: str) -> None:
     pbc = tuple(bool(value) for value in cfg.pbc)
     fully_periodic = all(pbc)
     volume = abs(float(np.linalg.det(cell)))
+    if "polarization_origins" in cfg.properties:
+        _validate_polarization_origins(cfg.properties["polarization_origins"], len(atomic_numbers), pbc)
     for name, value in cfg.properties.items():
         if (
             name not in HDF5_STRUCTURE_LABELS
@@ -8006,7 +8103,7 @@ def inspect_dataset_capabilities(path: str) -> Dict[str, Any]:
 def architecture_switch_availability(
     capability: Dict[str, Any],
     *,
-    has_torchpme: bool = HAS_TORCHPME,
+    has_torchpme: Optional[bool] = None,  # accepted by earlier clients
     has_dftd4: bool = HAS_TAD_DFTD4,
 ) -> Dict[str, Tuple[bool, str]]:
     """Return data-aware availability and a concise reason for every switch."""
@@ -8067,10 +8164,8 @@ def architecture_switch_availability(
             if not electric_signal else "Supported",
         ),
         "enable_pme": (
-            electric_signal and periodic and has_torchpme,
-            "torch-pme is not installed"
-            if not has_torchpme
-            else "Requires periodic structures"
+            electric_signal and periodic,
+            "Requires periodic structures"
             if not periodic
             else "Requires electric-response supervision"
             if not electric_signal
@@ -8286,15 +8381,19 @@ def architecture_parameter_relevance(values: Any) -> Dict[str, Tuple[bool, str]]
         ),
         "qeq_smearing": (
             electrostatic or deq,
-            "Used only by QEq/PME electrostatics or DEQ dipole damping.",
+            "Used only by QEq/Ewald electrostatics or DEQ dipole damping.",
         ),
         "qeq_hardness_min": (
             electrostatic,
-            "Atomic hardness is used only by QEq/PME charge equilibration.",
+            "Atomic hardness is used only by QEq/Ewald charge equilibration.",
+        ),
+        "deq_permanent_interactions": (
+            deq,
+            "Couple permanent dipoles to the charge field and to other permanent dipoles.",
         ),
         "qeq_gaussian_molecular": (
             electrostatic,
-            "Applies to nonperiodic structures when QEq or PME is active.",
+            "Applies to nonperiodic structures when QEq or Ewald is active.",
         ),
         "qeq_molecular_hardness_min": (
             electrostatic and _architecture_value(values, "qeq_gaussian_molecular"),
@@ -8306,15 +8405,15 @@ def architecture_parameter_relevance(values: Any) -> Dict[str, Tuple[bool, str]]
         ),
         "qeq_stability_floor": (
             electrostatic,
-            "The neutral-space stability floor is used only by QEq/PME.",
+            "The neutral-space stability floor is used only by QEq/Ewald.",
         ),
         "qeq_pme_smearing": (
             pme,
-            "Real/reciprocal Ewald splitting is active only when PME is enabled.",
+            "Real/reciprocal Ewald splitting is active only when Ewald is enabled.",
         ),
         "qeq_pme_lr_wavelength": (
             pme,
-            "The reciprocal-space wavelength is active only when PME is enabled.",
+            "The reciprocal-space wavelength is active only when Ewald is enabled.",
         ),
         "deq_max_iter": (False, "Legacy setting; the stable direct DEQ solve has no iteration cap."),
         "deq_tol": (False, "Diagnostic compatibility setting; the direct DEQ solve is not tolerance-truncated."),
@@ -8326,7 +8425,7 @@ def architecture_parameter_relevance(values: Any) -> Dict[str, Tuple[bool, str]]
         "d4_functional": (d4, "The reference functional is used only by D4 dispersion."),
         "spin_cutoff": (spin, "Magnetic pair construction is active only when Spin is enabled."),
         "coupling_iterations": (film, "Outer coupling iterations are used only by FiLM feedback."),
-        "coupling_tol": (False, "Diagnostic compatibility setting; FiLM uses a fixed number of updates."),
+        "coupling_tol": (False, "FiLM uses a fixed number of updates."),
         "chem_max_z": (
             continuous_chem,
             "The periodic-table descriptor table is used only by continuous chemistry.",
@@ -8343,7 +8442,7 @@ def architecture_parameter_relevance(values: Any) -> Dict[str, Tuple[bool, str]]
             continuous_chem,
             "Element mixing is used only by continuous chemistry.",
         ),
-        "w_charges": (electrostatic, "Charge supervision requires QEq or PME."),
+        "w_charges": (electrostatic, "Charge supervision requires QEq or Ewald."),
         "w_atomic_dipoles": (
             electrostatic or deq,
             "Atomic dipole supervision requires an electrostatic or DEQ domain.",
@@ -8462,7 +8561,6 @@ def dynamic_parameter_reference_ranges(
     hardness = max(
         1e-4, _live_numeric_parameter(values, "qeq_hardness_min", 0.25)
     )
-    deq_tol = max(1e-10, _live_numeric_parameter(values, "deq_tol", 1e-6))
     channels = max(
         1, _live_numeric_parameter(values, "num_channels", 64, lambda x: int(float(x)))
     )
@@ -8506,7 +8604,7 @@ def dynamic_parameter_reference_ranges(
         "num_radial_basis": "6-16; increase with r_max and geometric diversity",
         "lr": f"1e-4-{lr_high:.0e}; large/back-coupled models favor the lower half",
         "batch_size": (
-            "1-8 for Spin/PME/FiLM-heavy models; 2-16 otherwise"
+            "1-8 for Spin/Ewald/FiLM-heavy models; 2-16 otherwise"
             if active_physics >= 3 else "2-16; reduce when memory or force Hessians dominate"
         ),
         "val_fraction": f"{min_validation:.2g}-{max_validation:.2g} for {structures or 'unknown'} structures",
@@ -8515,15 +8613,12 @@ def dynamic_parameter_reference_ranges(
         "qeq_stability_floor": f"{stability_low:.3g}-{stability_high:.3g} eV from hardness={hardness:.3g}",
         "qeq_pme_smearing": "0.5-2.0 Angstrom; balance real- and reciprocal-space work",
         "qeq_pme_lr_wavelength": f"{max(0.35, 0.08 * r_max):.3g}-{min(2.0, 0.30 * r_max):.3g} Angstrom",
-        "deq_max_iter": "35-100; tighter tolerance and strong polarizability require more iterations",
-        "deq_tol": "1e-7-1e-4; 1e-6 is a balanced training default",
         "deq_damping": (
             "0.2-0.8 dimensionless Thole parameter; lower values damp short-range "
             "dipole coupling more strongly"
         ),
         "deq_alpha_max": "10-300 Angstrom^3; keep close to the largest plausible atomic response",
         "coupling_iterations": "1-4 outer updates; start at 2",
-        "coupling_tol": f"{max(1e-8, deq_tol * 0.1):.1e}-{max(1e-4, deq_tol * 100):.1e} relative to DEQ tol={deq_tol:.1e}",
         "chem_max_z": f"{max(elements) if elements else 1}-118; must cover every selected element",
         "chem_aug_prob": "0-0.30; start at 0.05 only after a stable non-augmented baseline",
         "chem_aug_noise_std": "0-0.10 standardized descriptor units",
@@ -8605,9 +8700,6 @@ def dynamic_architecture_search_space(
         "spin_cutoff": ("choice", spin_choices),
         "coupling_iterations": (
             "randint", 1, 2 if active_physics >= 4 else 4
-        ),
-        "coupling_tol": (
-            "log_uniform", 1e-7, 1e-4 if active_physics >= 4 else 1e-3
         ),
         "chem_aug_prob": ("choice", [0.0, 0.025, 0.05, 0.10, 0.20, 0.30]),
         "chem_aug_noise_std": ("choice", [0.0, 0.005, 0.01, 0.025, 0.05, 0.10]),
@@ -8922,6 +9014,7 @@ class AtomicDataDataset(Dataset):
             pbc=torch.tensor(np.asarray(fr.pbc, dtype=bool), dtype=torch.bool).view(1, 3),
         )
         data.num_nodes = int(len(fr.atomic_numbers))
+        _set_polarization_origins(data, fr.metadata, fr.pbc)
         _set_energy_label(data, fr.energy)
         data.forces = torch.tensor(fr.forces, dtype=torch.get_default_dtype())
         data.field = torch.tensor(fr.field, dtype=torch.get_default_dtype()).view(1, 3)
@@ -9709,7 +9802,7 @@ def _closure_control(name):
 
 _QUANTUM_MODEL_FIELDS = (*_CLOSURE_MODEL_FIELDS, "independent_ipa", "condition_charge", "orbital_basis", "band_cutoff", "enable_soc", "orthogonal_wannier", "k_path",
                          "q_grid", "epc_ad_mode", "frohlich_metal_gate", "epc_ewald", "epc_wire_radius", "epc_lab_frame",
-                         "pes_moment_cutoff", *_IPA_MODEL_FIELDS)
+                         "epc_sheet_dipoles", "pes_moment_cutoff", *_IPA_MODEL_FIELDS)
 _PHONON_CACHE_MIB = 256
 _EPC_SCHEDULE = dict(epc_warmup_epochs=1, epc_q_samples=4, epc_anchor_interval=16)
 _QUANTUM_TRAIN_FIELDS = (*_CLOSURE_TRAIN_FIELDS, "w_band_hamiltonian", "w_epc", "w_epc_gamma", "w_band_distillation", "band_k_samples",
@@ -9827,7 +9920,7 @@ class ModelConfig:
     # Fractional atomic charges do not define a periodic polarization branch.
     # Saved pre-revision models explicitly retain their historical convention.
     periodic_charge_displacement: bool = False
-    # Linearized charge-flow response for periodic Born and piezo tensors.
+    # Under-relax the feedback potential and mask dipole targets without a branch.
     periodic_charge_flow: bool = True
     cutoff_c2: bool = True
     dmi_exchange_odd: bool = True
@@ -9868,11 +9961,13 @@ class ModelConfig:
     waloss_dim: int = 0
     qeq_smearing: float = 0.35
     qeq_hardness_min: float = 0.25
-    qeq_molecular_hardness_min: float = 5.0
+    # Zero selects one hardness floor across isolated and periodic geometries.
+    qeq_molecular_hardness_min: float = 0.0
+    deq_permanent_interactions: bool = True
     qeq_gaussian_molecular: bool = True
     film_zero_field: bool = True
     qeq_pme_smearing: float = 1.0
-    qeq_gaussian_pme: bool = True       # finite Gaussian charges in 3D PBC
+    qeq_gaussian_pme: bool = True       # finite Gaussian charges on periodic axes
     response_phantom_gradient: bool = True
     energy_reference_offsets: Dict[str, Dict[str, float]] = field(default_factory=dict)
     qeq_pme_lr_wavelength: float = 0.8
@@ -9909,6 +10004,7 @@ class ModelConfig:
     epc_ewald: Optional[float] = None
     epc_wire_radius: Optional[float] = None
     epc_lab_frame: Optional[bool] = None
+    epc_sheet_dipoles: bool = True
     pes_moment_cutoff: Optional[float] = None
     independent_ipa: Optional[bool] = None
     learn_ipa_response: bool = False
@@ -9950,6 +10046,7 @@ class ModelConfig:
     shg_bond_response: bool = False
 
     def __post_init__(self) -> None:
+        self.deq_permanent_interactions = _coerce_config_bool(self.deq_permanent_interactions)
         if self.optical_sum_budget and self.optical_pole_model!="continuum":
             raise ValueError("The electronic oscillator sum applies to continuum poles only")
         if (self.shg_virtual_moments or self.ipa_modal_screening) and self.optical_pole_model!="continuum":
@@ -12094,12 +12191,20 @@ def _spin_site(di,raw,spins,xp):
     return D, moment[:,None]*spins
 
 
-def _spin_exchange(j,gate,cross,reverse,a,b,si,sj,width,dmi_enabled,envelope,xp):
+def _bond_dmi(v_i, v_j, direction, weights, xp):
+    """An even axial vector, odd under reversal of the directed bond."""
+    polar = _bsum((v_i + v_j) * weights[None, :, None], 1, xp)
+    return (torch.cross(polar, direction, dim=-1) if xp is torch else _mlx_xcross(polar, direction))
+
+
+def _spin_exchange(j,gate,cross,reverse,a,b,si,sj,width,dmi_enabled,envelope,xp,bond=None):
     if reverse is not None:
         cross,site = .5*(cross-reverse),a-b
     else:
         site = a+b
     axial = _bsum(gate[...,None]*site,1,xp)+_bsum(cross,1,xp)/width
+    if bond is not None:
+        axial = axial + bond
     dmi = axial if dmi_enabled else xp.zeros_like(axial)
     if envelope is not None:
         j,dmi = j*envelope,dmi*envelope[:,None]
@@ -12127,13 +12232,29 @@ def _optical_gram(params,local_t2,eye,perpendicular,xp):
     return xp.einsum("npij,npkj->npik",factor,factor)
 
 
+def _thole_damping(argument, xp):
+    """Evaluate the first two positive exponential tails at short distances."""
+    decay = _ArrayOps(xp, argument).exp(-argument)
+    small = argument < .25
+    # f5 = exp(-x) x^2 sum_{j>=0} x^j/(j+2)!. This form retains the
+    # O(r^6) term and its derivatives when exp(-x) rounds to one.
+    x = xp.where(small, argument, xp.zeros_like(argument))
+    tail = 1. / math.factorial(15)
+    for k in range(14, 1, -1):
+        tail = 1. / math.factorial(k) + x * tail
+    fifth = (x*x*decay) * tail
+    f3 = xp.where(small, x*decay + fifth, 1.-decay)
+    f5 = xp.where(small, fifth, 1.-(1.+argument)*decay)
+    return f3, f5
+
+
 def _thole_response(r,raw_inv_r3,scale,damping,dyad,diagonal_free,xp):
     """Thole damping applied to the same metric pair moments on both devices."""
     op = _ArrayOps(xp,r)
     argument = op.clip(float(damping)*(r/scale)**3,0.,50.)
-    decay = op.exp(-argument)
-    f3 = (1.-decay)*diagonal_free
-    f5 = (1.-(1.+argument)*decay)*diagonal_free
+    f3, f5 = _thole_damping(argument, xp)
+    f3 = f3*diagonal_free
+    f5 = f5*diagonal_free
     T = 3.*f5[...,None,None]*dyad-f3[...,None,None]*op.eye(3)
     return raw_inv_r3*f3,COULOMB_EV_ANGSTROM*raw_inv_r3[...,None,None]*T
 
@@ -12328,11 +12449,11 @@ class ElectrostaticsQEqSocket(PhysicsSocket):
             controls=(_closure_control("periodic_response"),
                       ControlSpec("qeq_smearing", "Coulomb smearing (A)", "float",
                                   0.35, minimum=0.05, maximum=4.0),
-                      ControlSpec("enable_pme", "Periodic PME", "bool", False,
-                                  help="3D PME for periodic cells; a 2D sheet needs a "
+                      ControlSpec("enable_pme", "Periodic Ewald summation", "bool", False,
+                                  help="The periodic Ewald sum for a slab requires a "
                                        "nonzero vacuum row (see the padding option)."),
                       ControlSpec("qeq_ew3dc", "2D slab correction (EW3DC)", "bool", True),
-                      ControlSpec("qeq_pme_smearing", "PME smearing (A)", "float", 1.0,
+                      ControlSpec("qeq_pme_smearing", "Ewald smearing (A)", "float", 1.0,
                                   minimum=0.05, maximum=10.0),
                       ControlSpec("auto_pad_2d_vacuum", ZERO_VACUUM_PAD_LABEL, "bool", False,
                                   help="Opt-in preprocessing for sheets with |det(cell)| <= "
@@ -12543,8 +12664,8 @@ class StaticEMSocket(PhysicsSocket):
         else:
             alpha = self.standalone_alpha(state)
         charges = context.cache.get("qeq_charges")
-        dipole = state.graph_sum(batch.positions * charges[:, None]) if charges is not None \
-            else state.s.new_zeros((state.num_graphs, 3))
+        rel = None if charges is None else _electric_charge_coordinates(batch, state.num_graphs, False, qeq=True)
+        dipole = state.s.new_zeros((state.num_graphs, 3)) if rel is None else state.graph_sum(rel * charges[:, None])
         output.update({"alpha_static": alpha, "dipole": dipole})
         return output
 
@@ -12832,8 +12953,8 @@ class UnifiedElectronicPrior(torch.nn.Module):
         torch.nn.init.constant_(self.exciton.bias, 1.5)
         self.temperature = 1.0
         self.threshold = 0.5
-        # Reporting thresholds may be fitted on validation. Carrier physics must
-        # depend only on the material, model parameters and external inputs.
+        # Only the reporting threshold is fitted to training scores. The carrier
+        # gate is a separate parameter of the physical response.
         self.carrier_threshold = 0.5
 
     def set_calibration(self, metadata: Optional[Dict[str, Any]] = None) -> None:
@@ -13537,7 +13658,9 @@ def _interband_coefficients(centers, widths, dc, edge, metal, xp):
     """Intrinsic causal pole coefficients, including the high-frequency numerator."""
     raw = .15*edge
     sigma = xp.where(raw < .04, .04, xp.where(raw > .35, .35, raw))
-    lower = xp.where(edge > sigma, edge - sigma, 0.) ** 2
+    # The dispersion of continuum thresholds starts at the specified
+    # gap. Observation broadening is applied on the complex frequency.
+    lower = edge * edge
     upper = (edge + sigma) ** 2
     span = (upper - lower)[:, None]
     shift_dc = _averaged_sqrt_edge(upper[:, None], span, xp)
@@ -13545,7 +13668,12 @@ def _interband_coefficients(centers, widths, dc, edge, metal, xp):
     # Keep the stated damping at each pole as its continuum opens. Without
     # this normalization a near-edge pole can become narrower than the grid.
     velocity_at_pole = _averaged_sqrt_edge(centers ** 2 - lower[:, None], span, xp)
-    pole_damping = p * centers + (1. - p) * velocity_at_pole
+    # A soft pole may approach the threshold closer than one lifetime.
+    # Bound its normalization by the velocity one linewidth above the
+    # edge so the strength stays finite in that limit.
+    reference = _averaged_sqrt_edge(2.*edge[:, None]*widths + widths*widths, span, xp)
+    velocity = xp.sqrt(velocity_at_pole*velocity_at_pole + reference*reference)
+    pole_damping = p * centers + (1. - p) * velocity
     damping = 2. * widths / (centers * pole_damping)
     base = 1. + (widths / centers) ** 2
     numerator = dc * (base + damping * (1. - p) * shift_dc)
@@ -13559,25 +13687,42 @@ def _electronic_moment(centers, widths, dc, edge, metal, residues, xp):
 
 
 def _oscillator_factor(moment, capacity, xp):
-    """Smooth all-electron upper envelope, in eV² Å³ per cell.
+    """Common amplitude factor for a tensor oscillator budget.
 
-    C = N_e e² hbar²/m_e. Missing core and high-energy transitions need
-    not exhaust this nonrelativistic sum. For positive M, Tr(M^8) >=
-    lambda_max(M)^8. Scale all amplitudes together by
-    C / (C^8 + Tr(M^8))^(1/8). Normalize first to avoid large powers.
-    The factor is invariant to orthogonal basis changes and replication,
-    with no eigenvector derivatives at a degeneracy. The two quadratures,
-    the DC limit and the carrier pole must use the same factor.
+    In three dimensions lambda_max(B) <= b + sqrt(2/3)||B - b I||_F
+    where b = tr(B)/3. Apply this bound to (M + C I)^256 and undo
+    eight normalized squarings. Equal principal moments saturate the
+    isotropic bound, even at degeneracy. The offset prevents division
+    by zero at vanishing moment. All operations are homogeneous.
     """
-    trace = moment[:,0,0]+moment[:,1,1]+moment[:,2,2]
-    size = capacity+trace
-    size = xp.where(size>0.,size,1.)
-    t = capacity/size
-    m = moment/size[:,None,None]
-    u,m2 = t*t,m@m
-    u,m4 = u*u,m2@m2
-    value = u*u+xp.sum(m4*m4,axis=(-2,-1))
-    return t/xp.sqrt(xp.sqrt(xp.sqrt(xp.where(value>0.,value,1.))))
+    trace = moment[:, 0, 0] + moment[:, 1, 1] + moment[:, 2, 2]
+    scale = capacity + trace
+    valid = scale > 0.
+    scale = xp.where(valid, scale, xp.ones_like(scale))
+    t = capacity / scale
+    eye = _barray(np.eye(3), moment, xp)
+    a = moment / scale[:, None, None] + xp.where(valid, t, 1.)[:, None, None]*eye
+    stop = torch.Tensor.detach if xp is torch else mx.stop_gradient
+    factors = []
+    for _ in range(8):
+        a = a @ a
+        mean = (a[:, 0, 0] + a[:, 1, 1] + a[:, 2, 2])/3.
+        weight = stop(mean)
+        a = a / weight[:, None, None]
+        factors.append(weight)
+    mean = mean/weight
+    delta = a - mean[:, None, None]*eye
+    upper = mean + xp.sqrt((2./3.)*xp.sum(delta*delta, axis=(-2, -1)) + 1.e-14)
+    for weight in reversed(factors):
+        upper = xp.sqrt(upper*weight)
+    # Compact C3 rounding of max(C, lambda_max) near the budget.
+    gap = upper - 2.*t
+    width = 1.e-5
+    h = xp.clip(.5*(gap/width + 1.), 0., 1.)
+    h2 = h*h
+    excess = xp.where(gap >= width, gap, width*h2*h2*(5. + h*(2.*h - 6.)))
+    denominator = t + excess
+    return t / xp.where(denominator > 0., denominator, 1.)
 
 
 def _electron_capacity(z, charge, like, reduce, xp):
@@ -13601,10 +13746,12 @@ def _retarded_threshold(w, eta, lo, hi, xp):
     half = w*eta
     def root(t):
         u = real-t[:,None]
-        r = xp.sqrt(.5*(xp.sqrt(u*u+4.*half*half)+xp.abs(u)))
-        s = xp.abs(half)/r
-        ax = xp.where(u>=0.,r,s)
-        return xp.where(w<0.,-ax,ax),xp.where(u>=0.,s,r)
+        # Select the same analytic side for the magnitude and the
+        # quadratures at u = 0. The signed product keeps d Re/dw at DC.
+        above = u >= 0.
+        r = xp.sqrt(.5*(xp.sqrt(u*u+4.*half*half)+xp.where(above, u, -u)))
+        s = half/r
+        return xp.where(above, xp.where(w < 0., -r, r), s), xp.where(above, xp.where(w < 0., -s, s), r)
     a,b = root(lo)
     c,d = root(hi)
     x,y = a+c,b+d
@@ -13843,6 +13990,61 @@ def _bse_observed_kernel(centers, widths, dc, grid, edge, metal, full, eta, xp):
     return tuple(xp.where(valid[:, None, None], a, b) for a, b in zip(q, full))
 
 
+def _exciton_channel(centers, widths, dc, grid, edge, binding, metal, residues, capacity, xp,
+                     *, observation=None, sensor=None):
+    """One damped bound line and a continuum anchored at the unbound pair.
+
+    The first resonance has poles at +/- E_X - i gamma. Its constant
+    damping represents a lifetime. The remaining transitions acquire
+    continuum damping at E_X + E_b. Both parts share a single high
+    frequency moment and the same positive-frequency observation map.
+    """
+    terms, views = [], []
+    moment = None
+    for sl in (slice(0, 1), slice(1, None)):
+        line = sl.start == 0
+        if not line and centers.shape[1] == 1:
+            continue
+        if line:
+            c = edge[:, None]
+            threshold = xp.zeros_like(edge)
+            fraction = xp.ones_like(metal)
+        else:
+            c = centers[:, sl] + binding[:, None]
+            threshold = edge + binding
+            fraction = metal
+        w, d = widths[:, sl], dc[:, sl]
+        if line:
+            # Factor E^2 - omega^2 before adding damping. Near the line
+            # center this also avoids the continuum normalization at zero
+            # wave number in the pure Lorentz limit.
+            frequency = grid.reshape(1, -1, 1)
+            energy = c[:, None]
+            real = (energy - frequency)*(energy + frequency) + (w*w)[:, None]
+            imag = 2.*w[:, None]*frequency
+            strength = d*(c*c + w*w)
+            factor = strength[:, None] / (real*real + imag*imag)
+            pair = (real*factor, imag*factor)
+        else:
+            pair = _causal_interband_kernel(c, w, d, grid, threshold, fraction, xp)
+        terms.append(pair)
+        if capacity is not None:
+            local = (strength[:, :, None]*residues[:, 0] if line else
+                     _electronic_moment(c, w, d, threshold, fraction, residues[:, sl], xp))
+            moment = local if moment is None else moment + local
+        if observation is not None:
+            views.append(_bse_observed_kernel(c, w, d, sensor, threshold, fraction, pair, observation, xp))
+    if capacity is not None:
+        residues = residues*_oscillator_factor(moment, capacity, xp)[:, None, None, None]
+
+    def join(parts):
+        if len(parts) == 1:
+            return parts[0]
+        return tuple(_bcat([p[k] for p in parts], 2, xp) for k in range(2))
+
+    return join(terms), (join(views) if views else None), residues
+
+
 def _bse_witness(grid, values, observed):
     """One positive diagonal contraction per TRAIN example.
 
@@ -14015,7 +14217,7 @@ def _shg_frequency_products(centers, widths, dc, grid, edge, metal, xp, *, colle
 
     The outgoing transition p does not in general coincide with both
     virtual intermediate states. Quadrature over the incoming manifold
-    replaces the spurious repeated resonance. Positive weights proportional
+    defines the common pump coordinate. Positive weights proportional
     to the pole energy approximate dE on a logarithmic mesh. J(0)=1, so
     the static residue remains dc_p^3. Both new products decay as w^-6.
     The stored convention keeps old SHG fits on their original kernels.
@@ -14138,8 +14340,8 @@ def _linear_observation_views(eta, physical, grids, poles, edge, metal, residues
         out["rpa_interband_observable_spectrum"]=select(interband,"rpa_interband_spectrum")
         total=interband
         if drude is not None:
-            gamma,weight,resolution,parallel=drude
-            dr,di=_retarded_drude(grid,gamma,weight,resolution+sensor[:,None])
+            gamma,weight,parallel=drude
+            dr,di=_retarded_drude(grid,gamma,weight,sensor[:,None])
             increment=xp.stack((dr,di),axis=-1)[:,:,None,None,:]*parallel[:,None,:,:,None]
             total=project(inter[:,1:]+increment)
         out["rpa_observable_spectrum"]=select(total,"rpa_spectrum")
@@ -14197,13 +14399,24 @@ def _shg_gap_scale(edge, raw_power, xp):
     return (edge * edge + .25) ** (-.5 * power)
 
 
-def _retarded_drude(grid, gamma, weight, resolution):
-    """Evaluate -D/[z(z+iγ)] at z=ω+iδ, regularizing both quadratures together."""
+def _retarded_drude(grid, gamma, weight, resolution=0.):
+    """Intrinsic Drude pole or its continuation to z = omega + i eta.
+
+    For eta=0 and omega=0 return the regular term after subtracting
+    i D/(gamma z). The coefficient D/gamma is the finite transport limit
+    of omega Im(alpha). A specified measurement width enters only once.
+    """
     w = grid.reshape(1, -1)
+    xp = torch if isinstance(w, torch.Tensor) else mx
     width = gamma[:, None] + resolution
-    denom = (w ** 2 + resolution ** 2) * (w ** 2 + width ** 2)
-    factor = weight[:, None] / denom
-    return factor * (resolution * width - w ** 2), factor * w * (resolution + width)
+    square = w*w + resolution*resolution
+    zero = square == 0.
+    pole = xp.where(zero, xp.ones_like(square), square)
+    regular = weight[:, None] / (w*w + width*width)
+    real = xp.where(zero, -regular, regular * ((resolution*width - w*w)/pole))
+    imag = regular * (w/pole) * (resolution + width)
+    return real, imag
+
 
 
 _OPTICAL_EXTENSION_NAMES = ("bse_bank", "bse_gain", "shg_bank", "nlo_gap_power_raw",
@@ -14486,7 +14699,7 @@ class UniversalOpticalKernel(torch.nn.Module):
 
     Static and interband RPA share positive Gram residues. BSE reweights
     those residues at independent poles. SHG has its own two-photon poles.
-    Interband damping has a retarded continuum threshold. Finite-resolution
+    Interband damping has a retarded continuum threshold. Conducting
     Drude poles add the intraband response along periodic directions.
     """
     _version = 12
@@ -14845,7 +15058,7 @@ class UniversalOpticalKernel(torch.nn.Module):
             if strength is None:
                 strength=prior["drude_weight"]*torch.exp(6.*torch.tanh(self.drude_scale(pooled)[:,0]/6.))
             gamma=.05+.25*torch.nn.functional.softplus(self.drude_gamma(pooled)[:,0])
-            drude=gamma,strength,max(self.bank.gamma_floor,.02),state.geometry.parallel
+            drude=gamma,strength,state.geometry.parallel
         return _linear_observation_views(eta,physical,axes,banks,prior["egap"],
             prior.get("ipa_zero_gap_prob",prior["p_metal"]),components["rank2"],
             components.get("reaction"),components.get("charge_vertices"),drude,
@@ -14900,7 +15113,7 @@ class UniversalOpticalKernel(torch.nn.Module):
             geo = state.geometry
             values = _ipa_blend(spectra, rows, geo.periodic_axes.detach().cpu().numpy().reshape(-1, 3),
                                 geo.measure(), geo.parallel, {k: getattr(self, k) for k in _IPA_PARAMETERS},
-                                {channel: grid}, self.ipa_mode, width, max(self.bank.gamma_floor, .02), torch,
+                                {channel: grid}, self.ipa_mode, width, 0., torch,
                                 components["pooled"], components["atom_count"],
                                 field_model=self.field_model, mixing_rule=self.mixing_rule,
                                 positions=state.positions, owner=state.node_batch,
@@ -14937,7 +15150,7 @@ class UniversalOpticalKernel(torch.nn.Module):
                                                        offset=components.get("inline_offset"))
         if channel in ("rpa", "bse"):
             real, imaginary = None,None
-            if regular:
+            if regular and channel != "bse":
                 real, imaginary = _causal_interband_kernel(centers, widths, dc, grid, edge, metal, torch)
             residues = components["rank2"]
             if channel == "bse":
@@ -14945,15 +15158,16 @@ class UniversalOpticalKernel(torch.nn.Module):
                 split = ((geometry.dimension > 0) & (geometry.dimension < 3))[:, None, None]
                 residues = _bse_residues(residues, self.bse_gain(pooled), self.bse_gain_perp(pooled),
                                          geometry.perpendicular * split, torch)
-                if capacity is not None:
-                    moment = _electronic_moment(centers, widths, dc, edge, metal, residues, torch)
-                    residues = residues*_oscillator_factor(moment, capacity, torch)[:,None,None,None]
+                eta = sensor = None
+                if bse_observation is not None:
+                    eta = grid.new_tensor(bse_observation).reshape(-1)
+                    sensor = grid if bse_frames is None else _bse_resonant_grid(
+                        grid, bse_frames, prior["qp_direct_gap_ev"], prior["direct_gap_ev"],
+                        prior["ipa_direct_gap_ev"], torch)
+                (real, imaginary), view, residues = _exciton_channel(
+                    centers, widths, dc, grid, edge, prior["e_binding"], metal, residues,
+                    capacity, torch, observation=eta, sensor=sensor)
             if channel == "bse" and bse_observation is not None:
-                eta = grid.new_tensor(bse_observation).reshape(-1)
-                sensor = grid if bse_frames is None else _bse_resonant_grid(
-                    grid, bse_frames, prior["qp_direct_gap_ev"], prior["direct_gap_ev"], prior["ipa_direct_gap_ev"], torch)
-                view = _bse_observed_kernel(centers, widths, dc, sensor, edge, metal,
-                                            (real, imaginary), eta, torch)
                 values = torch.einsum("bfpc,bpij->bfijc", torch.stack(view, dim=-1), residues)
                 observed_bse = self.project_spectrum(values, state.geometry)
             moments = None
@@ -14979,17 +15193,14 @@ class UniversalOpticalKernel(torch.nn.Module):
             if channel == "rpa" and return_interband:
                 interband = self.project_spectrum(torch.stack((real, imaginary), dim=-1), state.geometry)
             if channel == "rpa" and getattr(self, "enable_drude", True) and bool((state.geometry.dimension > 0).any()):
-                # The regularized conductor DC is defined at a fixed positive
-                # imaginary frequency. Sampling the same material more finely
-                # cannot change that frequency or the material relaxation rate.
-                resolution = max(self.bank.gamma_floor, .02)
+                # The unbroadened carrier term uses the regular part at DC.
                 gamma = .05 + .25 * torch.nn.functional.softplus(
                     self.drude_gamma(pooled)[:, 0])
                 weight = components.get("effective_drude")
                 if weight is None:
                     weight = prior["drude_weight"] * torch.exp(
                         6. * torch.tanh(self.drude_scale(pooled)[:, 0] / 6.))
-                dr, di = _retarded_drude(grid, gamma, weight, resolution)
+                dr, di = _retarded_drude(grid, gamma, weight)
                 parallel = state.geometry.parallel[:, None]
                 real = real + dr[:, :, None, None] * parallel
                 imaginary = imaginary + di[:, :, None, None] * parallel
@@ -16163,7 +16374,7 @@ class LinearOpticsRPASocket(PhysicsSocket):
                       ControlSpec("learn_ipa_response", "Paired bare-IPA to Dyson RPA", "bool", False,
                                   help="Enable paired bare independent-particle response and Dyson local-field screening."),
                       ControlSpec("linear_normalize_multipoles", "Normalize local linear multipoles", "bool", False),
-                      ControlSpec("optical_sum_budget", "Bound electronic oscillator strength", "bool", False),
+                      ControlSpec("optical_sum_budget", "Bound the learned pole strengths", "bool", False),
                       ControlSpec("ipa_modal_screening", "Transition-dependent screening", "bool", False),
                       ControlSpec("optical_band_inline", "Live electronic features", "bool", False),
                       ControlSpec("validation_task_scope", "Validation tasks", "choice", "observed",
@@ -16274,7 +16485,7 @@ class NonlinearSHGSocket(PhysicsSocket):
         if grid is None:
             return {"shg_spectrum": state.s.new_zeros(
                 (state.num_graphs, 0, 3, 3, 3, 2))}
-        return self._optical_ref.shg_spectra(state,grid,batch)
+        return _equilibrium_shg(self._optical_ref.shg_spectra(state,grid,batch),_equilibrium_shg_space(batch),torch)
 
 
 class SpinHamiltonianSocket(PhysicsSocket):
@@ -16311,14 +16522,14 @@ class SpinHamiltonianSocket(PhysicsSocket):
                                 device=state.s.device)
         pair_scalar = torch.cat(
             (state.edge_s,
-             torch.linalg.vector_norm(state.edge_v, dim=-1),
+             _spin_edge_norm(state.edge_v, torch),
              state.edge_rbf.to(state.edge_s) if state.edge_rbf is not None
              else state.edge_s.new_zeros((state.edge_s.shape[0], 0))), dim=-1)
         output = self.layer(
             batch=batch, scalar_features=state.s, polar_features=state.v,
             axial_features=state.a, tensor_features=state.t2,
             spins=spins.to(state.s), edge_pair_scalar=pair_scalar,
-            edge_r=state.edge_r)
+            edge_r=state.edge_r, edge_vec=state.edge_vec)
         return {"energy": output["energy"], "Jij": output["Jij"],
                 "Di": output["Di"], "DMIij": output["DMIij"]}
 
@@ -16345,6 +16556,8 @@ class ElectronPhononSocket(PhysicsSocket):
                       ControlSpec("epc_lab_frame", "Fixed electronic coordinates", "bool", False,
                                   help="Include the translational connection for laboratory-frame vertices. "
                                        "The epc_lab_frame value for each sample takes priority."),
+                      ControlSpec("epc_sheet_dipoles", "Normal dipoles in a sheet", "bool", True,
+                                  help="Include the leading open-circuit normal field in two dimensions."),
                       ControlSpec("frohlich_metal_gate", "Carrier screening", "bool", True),
                       ControlSpec("epc_ewald", "Ewald parameter (1/Å²)", "float", .12, minimum=1.e-5),
                       ControlSpec("epc_wire_radius", "Wire radius (Å)", "float", 1., minimum=1.e-5),
@@ -16661,6 +16874,22 @@ def _static_transition_map(source, target, ops):
     return T * xp.sqrt(ta/ts)
 
 
+def _check_closure_slack(slack):
+    """Check the three principal oscillator sums outside the differentiable trace."""
+    if slack is None:
+        return
+    tol = 128. * torch.finfo(slack.dtype).eps
+    data = slack.detach().cpu().double()
+    if not bool(torch.isfinite(data).all()):
+        raise ValueError("Nonfinite oscillator moment after static closure")
+    lo = torch.linalg.eigvalsh(data)[..., 0]
+    if bool((lo < -tol).any()):
+        index = int(torch.argmin(lo))
+        raise ValueError(f"Static closure exceeds the oscillator budget on graph {index} "
+                         f"(normalized excess {float(-lo[index]):.6g}). "
+                         "Use compatible field curvature and optical pole strengths.")
+
+
 def _close_static(out, field_alpha, alpha_factor, field_scale, measure, dim, grid, xp, delta=None, *, linear_eta=None):
     """Close the *bound-electron* DC limit after all optical branches are assembled.
 
@@ -16687,7 +16916,8 @@ def _close_static(out, field_alpha, alpha_factor, field_scale, measure, dim, gri
     answer["relaxed_polarizability_reduced"] = reduced + out["ionic_polarizability_reduced"]
     live=grid is not None and "rpa_interband_spectrum" in out and out["rpa_interband_spectrum"].shape[1]
     observed="linear_observable_dc" in out
-    if not live and not observed:
+    capacity = answer.pop("_closure_capacity", None)
+    if not live and not observed and capacity is None:
         return answer
     T = _static_transition_map(old,A,a)
     # Use the same frequency-independent congruence at real and complex
@@ -16696,6 +16926,23 @@ def _close_static(out, field_alpha, alpha_factor, field_scale, measure, dim, gri
     edge = out["optical_prior_egap"]
     one = xp.ones_like(edge)[:,None]
     denom = tr(old)
+    if capacity is not None:
+        # The same map acts on the coefficient of -1/z² as on the
+        # interband susceptibility. The free carriers bypass the map.
+        inter = answer.pop("_closure_interband")
+        carrier = answer.pop("_closure_carrier")
+        center = (edge+1.)[:,None]
+        coefficient = _interband_coefficients(center,.2*one,one,edge,out["optical_prior_metal"],xp)[-1]
+        average = xp.where(denom>1.e-12, tr(inter)/a.floor(denom,1.e-12),
+                           (coefficient * center * center)[:,0])
+        moment = a.sym(T@inter@a.T(T)) + residual*average[:,None,None] + carrier
+        slack = (capacity[:,None,None]*eye - moment)/a.floor(capacity,1.)[:,None,None]
+        if xp is torch:
+            _check_closure_slack(slack)
+        else:
+            answer["_closure_slack"] = mx.stop_gradient(slack)
+    if not live and not observed:
+        return answer
     K = T[:,None]
     def transport(inter,axis,width):
         shapes = _causal_interband_kernel((edge+1.)[:,None],.2*one,one,axis,
@@ -22559,7 +22806,7 @@ def _equilibrium_shg_space(batch):
 def _equilibrium_shg(out,space,xp):
     """Same fixed linear observable and adjoint for every pole and frequency."""
     if space is None:return out
-    for k in ("shg_spectrum","target_shg_ipa"):
+    for k in ("shg_spectrum","shg_observable_spectrum","target_shg_ipa"):
         x=out.get(k)
         if x is None or not x.shape[1]:continue
         a=xp.swapaxes(x.reshape(x.shape[0],x.shape[1],27,2),2,3)
@@ -32404,6 +32651,11 @@ def _coupled_image(model,batch,U,offsets):
               "total_charge":charge*ncell}
     if getattr(batch,"spins",None) is not None:
         values["spins"] = np.tile(_mlx_numpy_of(batch.spins).reshape(-1,3),(ncell,1))
+    branch = _polarization_inputs(batch, 1)
+    if branch is not None:
+        # The translated copy has the same local charge coordinates in the enlarged cell.
+        origins = _mlx_numpy_of(branch[0]).astype(np.float64)
+        values["polarization_origins"] = (origins[None] + offsets[:, None]).reshape(-1, 3) @ np.linalg.inv(U)
     record = Configuration(atomic_numbers=np.tile(z,ncell),positions=xyz,cell=U@L,
         pbc=tuple(map(bool,batch.pbc.reshape(-1))),properties=values,property_weights={})
     with _temporary_default_dtype(torch.float64):
@@ -32744,29 +32996,21 @@ def _internal_schur(tape,coupling,*,dense_atoms,rtol,max_iter):
         if not np.isfinite(roots).all() or roots[0] <= max(1.e-6,1.e-5*roots[-1]):
             raise ValueError("An internal mode is unstable or unresolved in relaxed stiffness")
         return rhs.T@np.linalg.solve(.5*(K+K.T),rhs),dict(solver="dense",iterations=1,residual=0.)
-    # A freely suspended wire admits one extra rigid rotation. Project
-    # the right hand sides and extend K by the identity on that one mode.
-    rotation = None
-    if len(tape.periodic)==1:
-        v = np.cross(tape.periodic[0]/np.linalg.norm(tape.periodic[0]),pos-pos.mean(0)).ravel()
-        if np.linalg.norm(v)>1.e-10:
-            rotation = torch.tensor(v/np.linalg.norm(v),dtype=torch.float64)
+    rotation = _wire_rotation(pos, tape.periodic)
     def project(x):
-        u = _elastic_project(x)
-        return u if rotation is None else u-rotation*(u@rotation)
+        return _elastic_project(x, rotation)
     def apply(x):
         vec = np.zeros((1,tape.size))
         vec[0,:size] = project(x).numpy()
         kx = torch.tensor(_mlx_numpy_of(tape.hvp(tape.ops.const(vec)))[0,:size],dtype=torch.float64)
-        y = project(kx)
-        return y if rotation is None else y+rotation*(rotation@x)
+        return project(kx)
     stable,steps = _elastic_stability_probe(apply,pos,tape.periodic,max_iter)
     if not stable:
         raise ValueError("Negative or unresolved internal curvature in relaxed stiffness")
     columns,residual = [],0.
     for b in coupling:
         x,status,iterations,error = _elastic_cg(apply,project(torch.tensor(b,dtype=torch.float64)),
-                                              max_iter=max_iter,rtol=rtol)
+                                              max_iter=max_iter,rtol=rtol,rotation=rotation)
         if status!="converged":
             raise ValueError(f"Internal relaxation failed ({status}, residual {error:.4g})")
         steps += iterations
@@ -33187,7 +33431,7 @@ class ExactADSupercellEngine:
         if fields is not None:
             source = _complex_numpy(fields[1])/np.repeat(np.sqrt(masses), 3)[None, :]
             kernel = _mlx_numpy_of(fields[2]).reshape(-1, 1)
-            if source.shape != (len(kernel), 3*n) or not np.isfinite(kernel).all() or (kernel < 0.).any():
+            if source.shape != (len(kernel), 3*n) or not np.isfinite(kernel).all() or not np.isfinite(source).all():
                 raise ValueError("Invalid nonanalytic force-constant factors")
         def project(x):
             return x-t@(t.T@x) if gamma else x
@@ -33576,6 +33820,25 @@ def _epc_neutral_born(born, xp):
     return born - _bsum(born, 0, xp)[None] / born.shape[0]
 
 
+def _epc_physical_born(row, derivative, xp):
+    """Project Born charges in e onto the acoustic sum rule.
+
+    The model differentiates with respect to the input coordinate f,
+    where the physical field is field_scale * f. External tensors already
+    use the physical field convention.
+    """
+    if row.born_input is not None:
+        z = _barray(row.born_input, derivative, xp)
+    else:
+        scale = float(getattr(row, "field_scale", 1.))
+        if not math.isfinite(scale) or scale <= 0.:
+            if row.dimension and not row.short_only:
+                raise ValueError("Polar EPC requires a positive field_scale or epc_born_input in e")
+            return xp.zeros_like(derivative)
+        z = derivative / scale
+    return _epc_neutral_born(z, xp)
+
+
 def _epc_reciprocal(cell, axes):
     """Fractional reciprocal coordinates -> inverse angstrom, without vacuum images."""
     active = np.asarray(cell, float)[axes]
@@ -33593,10 +33856,9 @@ def _epc_wave_grid(cell, axes, ewald):
     extent = np.ceil(np.linalg.norm(cell, axis=1)*math.sqrt(limit2)/(2.*np.pi)+.5).astype(int)*axes
     integers = np.array(list(itertools.product(*(range(-m, m+1) for m in extent))))
     translations = integers @ reciprocal
-    norms = np.linalg.norm(translations, axis=1)
-    # Radius of a ball wholly inside the first Brillouin zone. If no
-    # image reaches the Ewald support, only the macroscopic term remains.
-    radius = .5*float(norms[norms > 0.].min(initial=math.sqrt(limit2)))
+    # The comoving length belongs to the real-space range separation.
+    # A supercell folds the same physical carriers into a smaller zone.
+    radius = math.sqrt(ewald)
     return translations, reciprocal, limit2, radius
 
 
@@ -33661,7 +33923,8 @@ def _epc_coulomb(qcart, dimension, measure, alpha, metal, xp, *, ewald=.12, radi
     if dimension not in (1, 2, 3) or measure <= 0 or radius <= 0 or ewald <= 0:
         raise ValueError("Invalid periodic measure, wire radius or Ewald parameter")
     qa = _bsum((q@alpha)*q, -1, xp)
-    # Keep the physical (1-p) metal limit even if extra TF screening is off.
+    # Compressibility enters once, additively in the inverse interaction.
+    # Finite-q fields survive in a conductor with finite screening length.
     if not gate:
         carriers = 0.
     elif carriers is None:
@@ -33675,32 +33938,84 @@ def _epc_coulomb(qcart, dimension, measure, alpha, metal, xp, *, ewald=.12, radi
         kernel = 2.*k0 / (1. + 2.*k0*(qa + carriers))
     attenuation = s/(4.*ewald) if range_tensor is None else np.sum(qcart*(qcart@range_tensor), axis=1)
     prefactor = COULOMB_EV_ANGSTROM * np.exp(-attenuation) * valid / float(measure)
-    return kernel * (1.-metal) * _barray(prefactor, alpha, xp)
+    return kernel * _barray(prefactor, alpha, xp)
+
+
+def _epc_carrier_fit(source, phase, active, scaled, gamma, xp):
+    """Weighted least squares for overlapping Bloch carriers.
+
+    X_K = sqrt(w_K/N) exp(i K.tau). The fit solves one Hermitian positive
+    system for the whole reciprocal stencil. At Gamma, the uniform carrier
+    has unit weight, so A e_0 = X† X_0 and the projected source kills X_0.
+    """
+    weights = _c2_cutoff_unit(scaled)
+    carriers = phase[_bindex(active, phase, xp)]
+    if gamma:
+        carriers = _bcat((carriers, _bpair(xp.ones_like(phase[:1, :, 0]), xp)), 0, xp)
+        weights = np.append(weights, 1.)
+    rows, sites = source.shape[:2]
+    carriers = carriers*_barray(np.sqrt(weights/sites), phase, xp)[:, None, None]
+    x = _bblock(xp.swapaxes(carriers, 0, 1), xp)
+    gram = _bt(x, xp) @ x + _barray(np.diag(np.tile(1.-weights, 2)), x, xp)
+    dual = (torch.cholesky_solve(_bt(x, xp), torch.linalg.cholesky(gram)) if xp is torch
+            else _mlx_spd_columns(gram, _bt(x, xp)))
+    a = xp.swapaxes(source, 1, 2).reshape(rows*3, sites, 2)
+    overlap = _bcomplex(_bblock(a, xp) @ x, xp)
+    # A carrier K acts on shorter wavelengths, never on its own row.
+    # Use a smooth order on [0, radius). Beyond the window, every
+    # source receives the full projection. This protects the leading
+    # long-wave dipole and the same-wave quadrupole in a large cell.
+    order = np.ones((rows, len(weights)))
+    odds = scaled/(1.-scaled)
+    ratio = odds[None, :]/odds[:, None]
+    order[active, :len(active)] = _c2_cutoff_unit(np.minimum(1., ratio))
+    driving = overlap.reshape(rows, 3, len(weights), 2)*_barray(order, source, xp)[:, None, :, None]
+    shift = _bcomplex(_bblock(driving.reshape(rows*3, len(weights), 2), xp) @ dual, xp)
+    shift = shift.reshape(rows, 3, sites, 2)
+    return source - xp.swapaxes(shift, 1, 2)
 
 
 def _epc_comoving_sources(source, waves, phase, radius, gamma, xp):
-    """Remove the microscopic field of rigid motion in the local orbital frame.
+    """Suppress rigid motion in microscopic sources in every folded sector.
 
-    The G=0 source is already neutral. For G != 0 the basis phases do not
-    cancel under a common displacement. Subtract its component along the
-    Bloch translation exp(i q.tau) before BOTH contractions. This keeps the
-    dipolar dynamical matrix a Gram matrix, including at small nonzero q.
-    The C2 window dies before the nearest reciprocal origin can change.
+    A repeated cell folds several wave vectors into one zone. Their
+    carriers are orthogonal by the finite lattice sum, so the Gram matrix
+    splits into sectors and the projection in each one stays unchanged.
     """
-    if not radius or (not gamma and len(waves) == 1):
+    if not radius:
         return source
-    if gamma:
-        return source - _bsum(source, 1, xp)[:, None] / source.shape[1]
     norm = np.linalg.norm(waves, axis=1)
-    center = int(norm.argmin())
-    if norm[center] >= radius:
+    active = np.flatnonzero((norm > 0.) & (norm < radius))
+    count = len(active) + int(gamma)
+    if not count:
         return source
-    carrier = phase[center][None, :, None, :]
-    dual = carrier*_barray(np.array([1., -1.]), source, xp)
-    common = _bsum(_bmul(source, carrier, xp), 1, xp)[:, None]/source.shape[1]
-    window = _c2_cutoff_unit(float(norm[center])/radius)
-    weights = window*(np.arange(len(waves)) != center)
-    return source - _barray(weights, source, xp)[:, None, None, None]*_bmul(common, dual, xp)
+    if count == 1:
+        if gamma:
+            return source - _bsum(source, 1, xp)[:, None] / source.shape[1]
+        if len(waves) == 1:
+            return source
+        center = int(active[0])
+        carrier = phase[center][None, :, None, :]
+        dual = carrier*_barray(np.array([1., -1.]), source, xp)
+        common = _bsum(_bmul(source, carrier, xp), 1, xp)[:, None]/source.shape[1]
+        weights = _c2_cutoff_unit(float(norm[center])/radius)*(np.arange(len(waves)) != center)
+        return source - _barray(weights, source, xp)[:, None, None, None]*_bmul(common, dual, xp)
+
+    # Distinct carriers can be nearly parallel when a large cell contains
+    # a compact cluster. Accumulate and factor the Gram matrix in double
+    # precision. MPS lacks cholesky_solve. Both transfers preserve the tape.
+    scaled = norm[active]/radius
+    if xp is torch:
+        device = "cpu" if source.device.type == "mps" else source.device
+        work = source.to(device).double()
+        phases = phase.to(device).double()
+        result = _epc_carrier_fit(work, phases, active, scaled, gamma, xp)
+        return result.to(source.dtype).to(source.device)
+    with MLXEngine._Scope(mx.cpu):
+        value = _epc_carrier_fit(source.astype(mx.float64), phase.astype(mx.float64),
+                                 active, scaled, gamma, xp)
+        return value.astype(source.dtype)
+
 
 
 def _validate_epc_quadrupole(value, n):
@@ -33710,6 +34025,48 @@ def _validate_epc_quadrupole(value, n):
             not np.allclose(a, a.swapaxes(-1, -2), rtol=1.e-6, atol=1.e-9)):
         raise ValueError("Expected real finite Q[atom, displacement, i, j] in e Å, symmetric in i,j")
     return .5*(a+a.swapaxes(-1, -2))
+
+
+def _epc_sheet_axis(cell, axes, cfg):
+    """Oriented sheet normal. Reversing it reverses both odd form factors."""
+    if np.count_nonzero(axes) != 2 or not getattr(cfg, "epc_sheet_dipoles", True):
+        return None
+    vector = np.cross(*np.asarray(cell, float)[axes])
+    length = np.linalg.norm(vector)
+    if length <= 1.e-10:
+        raise ValueError("Two independent lattice vectors are required for a sheet")
+    return vector / length
+
+
+def _epc_odd_sheet(waves, q, positions, born, phase, quad, row, xp):
+    """Leading transverse sheet term in the mixed electrical boundary convention.
+
+    A vertical dipolar source is i |Q| Z_perp in the charge convention
+    used by _epc_long_range. Its test potential is |Q| z at the orbital
+    site. The negative odd kernel gives the downward linear nonanalytic
+    contribution to the dynamical matrix. Keeping the first power of |Q|
+    in the vertex and the force constants sets epsilon_perp(0) = 1.
+    """
+    axis = _barray(row.sheet_normal, born, xp)
+    norm = np.linalg.norm(waves, axis=1)
+    lengths = _barray(norm, born, xp)
+    z = positions @ axis
+    z = z - _bsum(z, 0, xp) / positions.shape[0]
+    height = (lengths[:, None] * z[None, :])[..., None]
+    normal = xp.einsum("a,nab->nb", axis, born)
+    # i exp(-i theta) = sin(theta) + i cos(theta).
+    real = phase[..., 1, None] * normal
+    imag = phase[..., 0, None] * normal
+    if quad is not None:
+        mixed = xp.einsum("a,gb,njab->gnj", axis, q, quad)
+        real = real + phase[..., 0, None] * mixed
+        imag = imag - phase[..., 1, None] * mixed
+    source = _bstack((real, imag), -1, xp) * lengths[:, None, None, None]
+    metric = getattr(row, "range_tensor", None)
+    power = norm**2/(4.*row.ewald) if metric is None else np.sum(waves*(waves@metric), -1)
+    coefficient = np.divide(np.exp(-power), norm, out=np.zeros_like(norm), where=norm > 0.)
+    potential = _barray(coefficient, born, xp) * (-2.*math.pi*COULOMB_EV_ANGSTROM/float(row.measure))
+    return height, source, potential
 
 
 def _epc_polar_fields(waves, positions, born, alpha, metal, row, xp, *, quadrupole=None, gamma=False, q_tf=1.,
@@ -33751,6 +34108,8 @@ def _epc_polar_fields(waves, positions, born, alpha, metal, row, xp, *, quadrupo
     if quadrupole is None:
         quadrupole = getattr(row, "quadrupole", None)
     real, imag = charge*cos[..., None], -charge*sin[..., None]
+    transverse = row.dimension == 2 and getattr(row, "sheet_normal", None) is not None
+    quad = None
     if quadrupole is not None:
         # Electron potential +i (q.Z - i q.Q.q/2) exp(-i q.tau).
         # Use the SAME complex source for the non-analytic force constants,
@@ -33758,28 +34117,42 @@ def _epc_polar_fields(waves, positions, born, alpha, metal, row, xp, *, quadrupo
         quad = _barray(quadrupole, born, xp)
         second = .5*((q[:, :, None]*q[:, None, :]).reshape(-1, 9) @ quad.reshape(n*3, 9).T)
         second = second.reshape(-1, n, 3)
+        if transverse:
+            axis = _barray(row.sheet_normal, born, xp)
+            zz = xp.einsum("a,b,njab->nj", axis, axis, quad)
+            second = second - .5 * _bsum(q*q, -1, xp)[:, None, None] * zz
         real = real - second*sin[..., None]
         imag = imag - second*cos[..., None]
     source = _bstack((real, imag), -1, xp)
-    moving = _epc_comoving_sources(source, waves, phase, getattr(row, "asr_radius", None), gamma, xp)
-    fields = phase, moving.reshape(len(waves), 3*n, 2), v
+    phases, sources, potentials = [phase], [source], [v]
+    if transverse:
+        height, odd, potential = _epc_odd_sheet(waves, q, positions, born, phase, quad, row, xp)
+        phases.append(phase * height)
+        sources.append(odd)
+        potentials.append(potential)
+    # Project each charge source using the *unit* Bloch carrier. The
+    # odd test function includes a height and is not a unit phase.
+    moving = [_epc_comoving_sources(x, waves, phase, getattr(row, "asr_radius", None), gamma, xp)
+              for x in sources]
+    joined = lambda a: a[0] if len(a) == 1 else _bcat(a, 0, xp)
+    potential = joined(potentials)
+    fields = joined(phases), joined(moving).reshape(-1, 3*n, 2), potential
     if not split_vertex:
         return fields
     origin = getattr(row, "phase_origin", None)
     if origin is None:
         return fields, fields
-    # A fixed-cell Wannier convention approximates the density form
-    # factor by a common phase. Its short-range complement was defined
-    # with the unprojected microscopic G terms. This choice must NEVER
-    # change a phonon eigenfrequency. The reference site follows every
-    # rigid translation, cancelling the translation of the ionic phases.
-    common = xp.broadcast_to(phase[:, origin:origin+1], phase.shape)
-    vertex = common, (moving if gamma else source).reshape(len(waves), 3*n, 2), v
+    # A prescribed site origin changes only the electronic test function.
+    # Only the in-plane Bloch factor is common. The mirror-odd potential
+    # still samples the signed height of each orbital above the midplane.
+    carrier = xp.broadcast_to(phase[:, origin:origin+1], phase.shape)
+    common = joined([carrier, carrier * height]) if transverse else carrier
+    vertex = common, fields[1], potential
     return fields, vertex
 
 
 def _epc_nonanalytic(fields, masses, xp):
-    """Hermitian PSD Born dipole contribution, with mass-weighted acoustic null space."""
+    """Hermitian dipolar term with a mass-weighted acoustic null space at Gamma."""
     _, source, potential = fields
     x = source/_barray(np.repeat(np.sqrt(masses), 3), source, xp)[None, :, None]
     return _bcomplex(_bt(_bblock(x, xp), xp) @ _bblock(x*potential[..., None, None], xp), xp)
@@ -34172,7 +34545,9 @@ class _EPCRow:
     broadening_ev: Optional[float] = None
     k_weights: Optional[np.ndarray] = None
     q_weights: Optional[np.ndarray] = None
+    sheet_normal: Optional[np.ndarray] = None
     born_input: Optional[np.ndarray] = None
+    field_scale: float = 1.
     short_only: bool = False
     screening: Optional[np.ndarray] = None
     metal: Optional[float] = None
@@ -36889,6 +37264,8 @@ def _epc_plan(model, batch, geometry, plan, reverse, training, backend):
                 # Only descriptors of a measured band window reach the forward.
                 material.vertex_window = windows
         material.short_only = g in getattr(batch, "_epc_short_rows", ())
+        material.field_scale = float(cfg.field_scale)
+        material.sheet_normal = _epc_sheet_axis(cell, axes, cfg)
         material.k_weights = _mesh_weights(_epc_arrays(batch, "k_weights", g, 1), len(r.k), "k_weights")
         material.q_weights = _mesh_weights(_epc_arrays(batch, "q_weights", g, 1), len(q), "q_weights")
         temp = _epc_arrays(batch, "temperature_k", g, 0)
@@ -36939,6 +37316,9 @@ def _epc_plan(model, batch, geometry, plan, reverse, training, backend):
             if born.shape != (n, 3, 3):
                 raise ValueError("epc_born_input must be [atom, polarization, displacement] in e")
             material.born_input = born
+        elif dimension and not material.short_only:
+            if not math.isfinite(material.field_scale) or material.field_scale <= 0.:
+                raise ValueError("Polar EPC requires a positive field_scale or epc_born_input in e")
         q_tf = _epc_arrays(batch, "q_tf_inv_angstrom", g, 0)
         if q_tf is not None:
             material.q_tf = float(q_tf.item())
@@ -37477,8 +37857,7 @@ def _epc_contract(out, bec, positions, rows, xp, *, target=None, tape=None, repl
         r = row.band
         n, k = len(row.masses), len(r.k)
         d = _physical_bands(r,out["H_realspace"].shape[1]*n)
-        born = _epc_neutral_born(bec[r.nodes] if row.born_input is None else
-                                  _barray(row.born_input, bec, xp), xp)
+        born = _epc_physical_born(row, bec[r.nodes], xp)
         charges.append(born)
         alpha = out["static_polarizability_reduced"][i]
         p = out["zero_gap_prob"][i]
@@ -38241,6 +38620,28 @@ def _epc_window_fields(win, points):
     q = points-np.rint(points)
     waves = translations[None]+(q @ reciprocal)[:, None]
     r2 = np.sum(waves*waves, -1)
+    multiple = row.asr_radius and np.any((r2 < row.asr_radius**2).sum(-1) > 1)
+    if row.sheet_normal is not None or multiple:
+        # Multiple carriers require a per-point Gram matrix.
+        # The two mirror channels use different test functions and the
+        # same unit carrier for the translation projection. Pack after
+        # projecting to retain that distinction at each reciprocal origin.
+        blocks = [win._fields(point, split_vertex=True) for point in points]
+        template = next((v[0] for v in blocks if v[0] is not None), None)
+        if template is None:
+            return None, None
+        capacity = max((v[0][0].shape[0] if v[0] is not None else 0) for v in blocks)
+
+        def pack(items, index):
+            ref = template[index]
+            size = 0 if items is None else items[index].shape[0]
+            if size == capacity:
+                return items[index]
+            pad = _barray(np.zeros((capacity-size, *ref.shape[1:])), ref, xp)
+            return pad if not size else _bcat((items[index], pad), 0, xp)
+
+        return tuple(tuple(_bstack([pack(v[a], j) for v in blocks], 0, xp)
+                           for j in range(3)) for a in (0, 1))
     keep = (r2 > 0.) & (r2 < limit2)
     counts = keep.sum(-1)
     width = int(counts.max())
@@ -38267,18 +38668,16 @@ def _epc_window_fields(win, points):
         common = _bsum(_bmul(source, carrier, xp), 2, xp)[:, :, None]/n
         weights = _c2_cutoff_unit(ratio)[:, None]*(np.arange(width)[None] != nearest[:, None])
         moving = source-_barray(weights, source, xp)[:, :, None, None, None]*_bmul(common, dual, xp)
-    vertex = source
     if row.asr_radius and gamma.any():
         zero = source-_bsum(source, 2, xp)[:, :, None]/n
         mask = _bindex(gamma, phase, xp)[:, None, None, None, None] > 0
         moving = xp.where(mask, zero, moving)
-        vertex = xp.where(mask, zero, source)
     fields = phase, moving.reshape(nq, width, 3*n, 2), potential
     if row.phase_origin is None:
         return fields, fields
     site = row.phase_origin
     common = xp.broadcast_to(phase[:, :, site:site+1], phase.shape)
-    return fields, (common, vertex.reshape(nq, width, 3*n, 2), potential)
+    return fields, (common, fields[1], potential)
 
 
 def _epc_window_frames(win, first, points, matrices, mode_indices):
@@ -38421,14 +38820,9 @@ class QuantumWindowEngine:
                 # fixed-state response fit needs just the on-site descriptors.
                 self._epc_env = _epc_species_features(request.pop("coefficients")[0], xp)
                 self.positions = _barray(_mlx_numpy_of(b.positions), self.h, xp)
-                born = self.epc.born_input
-                if born is not None:
-                    born = _barray(born, self.h, xp)
-                elif self.pbc.any():
-                    born = self.out["bec"]
-                else:
-                    born = _barray(np.zeros((self.n,3,3)), self.h, xp)
-                self.born = _epc_neutral_born(born, xp)
+                derivative = (self.out["bec"] if self.pbc.any() and self.epc.born_input is None
+                              else _barray(np.zeros((self.n, 3, 3)), self.h, xp))
+                self.born = _epc_physical_born(self.epc, derivative, xp)
                 self.alpha = (self.out["static_polarizability_reduced"][0] if self.epc.screening is None
                               else _barray(self.epc.screening, self.h, xp))
                 self.metal = (self.out["zero_gap_prob"][0] if self.epc.metal is None
@@ -39958,31 +40352,6 @@ def _metric_image_bytes(sites, periodic_rows, flags, sigma):
     return image, present, width2
 
 
-def _charge_flow_frames(pos, cells, axes, counts, sigma):
-    """Frozen local gauges for the charge Jacobian, common to Torch and MLX.
-
-    These are displacements, never distances for a scalar kernel. At an
-    inversion centre the mean of a pair of opposite images vanishes, even
-    though each Coulomb interaction is at a finite separation.
-    """
-    start = 0
-    frames = []
-    for cell, pbc, count in zip(cells, axes, counts):
-        p = np.asarray(pos[start:start+count], dtype=float)
-        start += count
-        if not np.any(pbc):
-            frames.append(np.zeros((count, count, 3)))
-            continue
-        offsets, present, width2 = _metric_image_plan(p, cell, pbc, sigma)
-        dr = p[:, None, None]-p[None, :, None]-offsets@cell
-        if dr.shape[-2] == 1:
-            frames.append(-dr[..., 0, :])
-        else:
-            weight = _image_partition(dr, present, width2, np)
-            frames.append(-np.sum(weight[..., None]*dr, axis=-2))
-    return frames
-
-
 def _metric_pair_moments(delta, cell, images, present, width2, xp, *, tensor):
     """First and second moments of one periodic pair, with live strain AD.
 
@@ -40026,6 +40395,87 @@ def _charge_branch_images(pos, cell, pbc):
 
 def _charge_displacements(pos, cell, image):
     return pos - pos[..., :1, :] - image @ cell
+
+
+def _polarization_inputs(batch, num_graphs):
+    """Validate the packed site references and per-graph choice of polarization branch."""
+    origins = getattr(batch, "polarization_origins", None)
+    mask = getattr(batch, "has_polarization_origins", None)
+    if origins is None and mask is None:
+        return None
+    pos = batch.positions
+    if mask is None:
+        mask = torch.ones(num_graphs, dtype=torch.bool, device=pos.device)
+    else:
+        mask = torch.as_tensor(mask, device=pos.device).reshape(-1)
+        if mask.dtype != torch.bool or mask.numel() != num_graphs:
+            raise ValueError("has_polarization_origins requires a Boolean flag for every graph")
+    if origins is None:
+        if bool(mask.any()):
+            raise ValueError("A selected polarization branch requires polarization_origins")
+        return None
+    origins = torch.as_tensor(origins, device=pos.device)
+    if origins.shape != pos.shape or origins.is_complex() or origins.dtype == torch.bool:
+        raise ValueError("polarization_origins must have the same (N, 3) shape as positions and real entries")
+    origins = origins.detach().to(pos)
+    if not bool(mask.any()):
+        if bool((origins != 0).any()):
+            raise ValueError("Nonzero polarization_origins require an active branch")
+        return None
+    _, pbc = _batch_cell_pbc(batch, num_graphs)
+    active = (pbc & mask[:, None])[batch.batch]
+    if not bool(torch.isfinite(origins).all()) or bool(((origins != 0) & ~active).any()):
+        raise ValueError("polarization_origins must be finite and zero on inactive rows and nonperiodic axes")
+    return origins, mask
+
+
+def _charge_coordinates(pos, cells, flags, branch, mean, expand, xp, legacy=None):
+    """Coordinates conjugate to a uniform field on the selected branch.
+
+    For fractional origins o and a row cell H, the chosen representative is
+    R - o H. Co-deforming H keeps the origins on their lattice under strain.
+    Centering removes the uniform charge Q/N from the internal dipole.
+    Without a branch, only the projection normal to the periodic span is
+    single valued. The independent atomic dipoles remain three-dimensional.
+    """
+    if branch is not None:
+        origins, explicit = branch
+        pos = pos - xp.einsum("ni,nij->nj", origins, expand(cells))
+    rel = pos - expand(mean(pos))
+    if legacy is not None:
+        natural = legacy
+    elif not any(any(row) for row in flags):
+        return rel
+    elif all(all(row) for row in flags):
+        natural = xp.zeros_like(rel)
+    else:
+        parallel = _lattice_frames(cells, flags, xp)[0]
+        natural = rel - xp.einsum("ni,nij->nj", rel, expand(parallel))
+    if branch is None:
+        return natural
+    return xp.where(expand(explicit)[:, None], rel, natural)
+
+
+def _electric_charge_coordinates(batch, num_graphs, legacy, *, qeq=False):
+    pos, ids = batch.positions, batch.batch
+    cells, pbc = _batch_cell_pbc(batch, num_graphs)
+    cells = cells.to(pos)
+    branch = _polarization_inputs(batch, num_graphs)
+    flags = pbc.detach().cpu().tolist()
+    def mean(values):
+        return scatter_mean(values, ids, dim_size=num_graphs)
+    old = None
+    if legacy and qeq:
+        old = pos - mean(pos)[ids]
+        for graph, axes in enumerate(flags):
+            if any(axes):
+                select = ids == graph
+                images = _charge_branch_images(pos[select], cells[graph], pbc[graph])
+                old[select] = _charge_displacements(pos[select], cells[graph], images)
+    elif legacy:
+        old = minimal_image_relative_positions(positions=pos, center=mean(pos), batch=ids,
+                                               cell=cells, pbc=pbc, num_graphs=num_graphs)
+    return _charge_coordinates(pos, cells, flags, branch, mean, lambda x: x[ids], torch, old)
 
 
 def _minimum_image_pair_matrix(
@@ -40277,120 +40727,17 @@ def _stress_from_energy_component(
     return _l1_volume_stress(gradient, state.volumes, state.stress_eligible, torch)
 
 
-def _charge_tangents_torch(q, batch, geometry, frames, *, born, piezo, training):
-    """Block-diagonal charge Jacobian contractions without one backward per cell.
-
-    Differentiate each scalar charge once, sharing seeds between independent
-    graphs. Contract all three frozen Cartesian local frames after the VJP,
-    including sites in other tiles of the same graph.
-    """
-    n, ng = q.numel(), len(frames)
-    atoms = batch.batch
-    pbc = batch.pbc.reshape(ng, 3).any(-1)
-    neutral = (q-scatter_mean(q, atoms, dim_size=ng)[atoms])*pbc[atoms]
-    effective, moment = None, None
-    if born:
-        effective = neutral[:, None, None]*torch.eye(3, dtype=q.dtype, device=q.device)
-        counts = np.array([len(x) for x in frames])
-        active = _mlx_numpy_of(pbc).astype(bool)
-        top = int(np.max(counts[active], initial=0))
-        if q.requires_grad and top > 1:
-            slots = np.arange(n)-np.repeat(counts.cumsum()-counts, counts)
-            tile = min(_MLX_CHARGE_BEC_BLOCK, top)
-            flow = torch.zeros_like(effective)
-            for start in range(0, top, tile):
-                end = min(start+tile, top)
-                seeds = (slots[None] == np.arange(start, end)[:, None])
-                grad = torch.autograd.grad(q, geometry.base_positions,
-                    q.new_tensor(seeds), is_grads_batched=True,
-                    create_graph=training, retain_graph=True, allow_unused=True)[0]
-                if grad is None:
-                    break
-                # Z[i,a,b] = q[i] delta[a,b] + sum_j F[i,j,a] dq[j]/dR[i,b].
-                # A Cartesian field VJP for every (i,a) repeats a scalar
-                # derivative three times. No N x N Jacobian need be retained.
-                coeff = np.zeros((n, 3, end-start))
-                first = 0
-                for frame in frames:
-                    size = len(frame)
-                    if start < size:
-                        coeff[first:first+size, :, :min(size,end)-start] = frame[:, start:end].swapaxes(1, 2)
-                    first += size
-                flow = flow + torch.bmm(q.new_tensor(coeff), grad.transpose(0, 1))
-            effective = effective + flow-scatter_mean(flow, atoms, dim_size=ng)[atoms]
-    if piezo:
-        ref = q.new_tensor(np.concatenate([v.mean(0) for v in frames]))
-        strain = geometry.strain
-        sym = .5*(strain+strain.transpose(-1, -2))
-        affine = torch.bmm(ref[:, None, :], sym[atoms])[:, 0]
-        moment = scatter_sum(neutral[:, None]*(ref+affine), atoms, dim_size=ng)
-    return effective, moment
-
-
-def _periodic_charge_flow_torch(charges, batch, geometry, *, born, piezo, training, metric_sigma=None):
-    """Local MIC charge-flow tangents, with the total-charge mode projected out."""
-    n_graphs = _batch_num_graphs(batch)
-    born_rows, piezo_rows = [], []
-    if metric_sigma is not None:
-        frames = _charge_flow_frames(
-            _mlx_numpy_of(batch.positions), _mlx_numpy_of(batch.cell).reshape(-1, 3, 3),
-            _mlx_numpy_of(batch.pbc).reshape(-1, 3), np.diff(_mlx_numpy_of(batch.ptr)), metric_sigma)
-        return _charge_tangents_torch(charges, batch, geometry, frames, born=born, piezo=piezo, training=training)
-    for graph in range(n_graphs):
-        mask = batch.batch == graph
-        q = charges[mask]
-        cell, pbc = _graph_cell_pbc(batch, graph, n_graphs)
-        periodic = bool(pbc.any().detach().cpu())
-        if not periodic:
-            if born:
-                born_rows.append(charges.new_zeros(len(q), 3, 3))
-            if piezo:
-                piezo_rows.append(charges.new_zeros(3))
-            continue
-        position = batch.positions[mask]
-        local = -_minimum_image_pair_matrix(position.detach(), cell.detach(), pbc)
-        q0 = q - q.mean()
-        if born:
-            contribution = []
-            for axis in range(3):
-                weights = local[..., axis]
-                if q.requires_grad:
-                    vjp = torch.autograd.grad(q, geometry.base_positions, weights, is_grads_batched=True,
-                                              create_graph=training, retain_graph=True, allow_unused=True)[0]
-                else:
-                    vjp = None
-                if vjp is None:
-                    contribution.append(torch.zeros_like(position))
-                else:
-                    index = torch.arange(len(q), device=position.device)
-                    contribution.append(vjp[:, mask][index, index])
-            eye = torch.eye(3, dtype=q.dtype, device=q.device)
-            flow = torch.stack(contribution, dim=1)
-            flow = flow - flow.mean(dim=0, keepdim=True)
-            born_rows.append(flow + q0[:, None, None] * eye)
-        if piezo:
-            # Average local gauges for a permutation-invariant strain tangent.
-            reference = local.mean(dim=0)
-            strain = geometry.strain[graph]
-            affine = reference @ (0.5 * (strain + strain.T))
-            piezo_rows.append(((q0[:, None] * (reference + affine)).sum(dim=0)))
-    return (torch.cat(born_rows) if born else None,
-            torch.stack(piezo_rows) if piezo else None)
-
-
 def _piezoelectric_from_dipole(
     dipole: torch.Tensor,
     state: _DifferentiableGeometryState,
     *,
     training: bool,
 ) -> torch.Tensor:
-    """Derive VASP-compatible clamped-ion electromechanical response.
+    """Return the clamped-ion mixed derivative with axes [graph, field, strain, strain].
 
-    The result has axes ``[graph, polarization_i, strain_j, strain_k]`` and is
-    reported in C/m^2. VASP's ``PIEZOELECTRIC TENSOR for field`` is the mixed
-    electric-enthalpy derivative ``(1 / V0) d(mu_i) / d(strain_jk)``. This is
-    the energy-conjugate (often called improper) clamped-ion tensor, not a
-    finite-strain derivative that additionally differentiates ``1 / V``.
+    At fixed input field the symmetric strain derivative of the dipole is
+    divided by the reference volume and converted to C/m². Only bulk graphs
+    contribute to this volume-normalized observable.
     """
     graph_count = int(state.volumes.numel())
     zero = torch.zeros(
@@ -40419,6 +40766,23 @@ def _piezoelectric_from_dipole(
     tensor = tensor / state.volumes.clamp(min=1e-10).view(-1, 1, 1, 1)
     tensor = tensor * float(E_PER_ANGSTROM2_TO_C_PER_M2)
     return tensor * state.stress_eligible.to(tensor.dtype).view(-1, 1, 1, 1)
+
+
+def proper_piezoelectric(piezoelectric: torch.Tensor, polarization: torch.Tensor,
+                         *, field_scale: float = 1.) -> torch.Tensor:
+    """Convert the bulk reference-volume moment derivative to a proper tensor.
+
+    Use the zero-field polarization in C/m² from the same insulating branch,
+    with axes [..., field]. The returned axes are [..., field, strain, strain]
+    and shear entries refer to symmetric tensor strain.
+    """
+    if piezoelectric.shape[-3:] != (3, 3, 3) or polarization.shape != piezoelectric.shape[:-2]:
+        raise ValueError("Expected matching bulk [...,3,3,3] response and [...,3] polarization")
+    if not math.isfinite(field_scale) or field_scale == 0.:
+        raise ValueError("field_scale must be finite and nonzero")
+    identity = torch.eye(3, dtype=piezoelectric.dtype, device=piezoelectric.device)
+    affine = identity[..., None] * polarization.to(piezoelectric)[..., None, None, :]
+    return piezoelectric / field_scale - .5 * (affine + affine.transpose(-1, -2))
 
 
 def _conservative_geometry_derivatives(
@@ -40478,55 +40842,122 @@ def _conservative_geometry_derivatives(
     return forces, stress, stress_sheet, stress_wire
 
 
-def _smooth_stability_shift(matrix, active, floor, xp):
-    """Lift the active spectrum above its floor with a smooth lower bound.
+_STABILITY_CAPACITY = 1 << 24
 
-    Center the spectrum at the active trace mean and enclose it in a
-    Frobenius ball of radius R. The eigenvalues of B = (I - centered/R)/2
-    lie in [0, 1]. The Schatten 64-norm of B bounds its largest eigenvalue
-    from above, so mean + R * (1 - 2 * norm(B)) bounds the original minimum
-    from below. Matrix powers keep derivatives through degenerate eigenmodes.
-    Exclude padded degrees of freedom from both the trace and the norm.
+
+def _stability_loading(gap, valid, xp):
+    """A compact C3 majorant of max(gap, 0) with an exact inactive region."""
+    width = 1.e-3
+    t = xp.clip(0.5 * (gap / width + 1.), 0., 1.)
+    # Multiplication keeps the third derivative defined at t = 0 on Metal.
+    t2 = t * t
+    ramp = width * t2 * t2 * (5. + t * (2. * t - 6.))
+    return xp.where(valid, xp.where(gap >= width, gap, ramp), xp.zeros_like(gap))
+
+
+def _gaussian_stability_shift(hardness, active, floor, xp):
+    """Smooth chemical hardness bound on the fixed-charge tangent space.
+
+    Gaussian Coulomb forms are positive there, including a rank-one slab
+    correction or a constant reference for the wire or sheet zero mode.
+    A normalized log sum gives the same lower bound on repeated cells.
     """
-    epsilon = 1e-3
-    count = active.sum(-1)
-    if xp is mx:
-        diagonal = lambda x: mx.diagonal(x, axis1=-2, axis2=-1)
-        detach = mx.stop_gradient
-        max_diagonal = lambda x: diagonal(x).max(-1)
-        clamped_count = mx.maximum(count, 1.0)
-        # Native MLX float64 exp runs near float32 accuracy (see _mlx_exp).
-        exp = _mlx_exp
-    else:
-        diagonal = lambda x: torch.diagonal(x, dim1=-2, dim2=-1)
-        detach = torch.Tensor.detach
-        max_diagonal = lambda x: diagonal(x).amax(dim=-1)
-        clamped_count = count.clamp_min(1.0)
-        exp = torch.exp
-    mean = (diagonal(matrix) * active).sum(-1) / clamped_count
-    eye_options = {"dtype": matrix.dtype}
+    if hardness.shape[-1] > _STABILITY_CAPACITY:
+        raise ValueError("Dense stability analysis exceeded its spectral capacity")
+    if hardness.shape[-1] == 0:
+        return hardness.sum(-1)
+    ops = _ArrayOps(xp, hardness)
+    mask = active > 0.
+    count = ops.sum(mask * xp.ones_like(hardness), -1)
+    safe = xp.where(mask, hardness, float("inf"))
+    minimum = torch.amin(safe, dim=-1) if xp is torch else mx.min(safe, axis=-1)
+    # The shift of origin cancels analytically. Avoid derivatives of tied minima.
+    origin = ops.stop(xp.where(count > 0, minimum, xp.zeros_like(minimum)))
+    tau = 1.e-5
+    weights = ops.exp((origin[..., None] - safe) / tau)
+    moment = ops.sum(weights, -1) * float(_STABILITY_CAPACITY) / ops.floor(count, 1.)
+    lower = origin - tau * xp.log(ops.floor(moment, 1.))
+    return _stability_loading(floor - lower, count > 1, xp)
+
+
+def _smooth_stability_shift(matrix, active, floor, xp):
+    """Return a smooth scalar loading of the active symmetric matrix.
+
+    For d active coordinates and p a power of two, the normalized trace
+    (D tr(X^p)/d)^(1/p) bounds the spectral radius for d <= D. Both its
+    value and all derivatives along identical copies are independent of
+    replication. D = 2^24 is a fixed capacity, over a petabyte of FP32
+    storage for one dense square matrix. Padded rows contribute no modes.
+
+    A centered radius R bounds |lambda - m|. For S >= R the largest
+    eigenvalue of I - (A - m I)/S selects the lower edge. A compact C3 ramp leaves
+    well-conditioned matrices exactly unchanged. Differentiating the
+    loading when it is active keeps forces consistent with the energy.
+    """
+    capacity = _STABILITY_CAPACITY
+    size = matrix.shape[-1]
+    if size > capacity:
+        raise ValueError("Dense stability analysis exceeded its spectral capacity")
+    if size == 0:
+        return matrix.sum((-1, -2))
     if xp is torch:
-        eye_options["device"] = matrix.device
-    eye = xp.eye(matrix.shape[-1], **eye_options) * active[..., :, None]
-    centered = matrix - mean[..., None, None] * eye
-    radius = xp.sqrt((centered * centered).sum((-2, -1)) + epsilon ** 2)
-    power = 0.5 * (eye - centered / radius[..., None, None])
-    log_scale = xp.zeros_like(count)
-    for _ in range(6):
-        power = power @ power
-        # Factor out trace scale before taking high-order derivatives. This
-        # cancels analytically for any positive scale, so keep it constant in AD.
-        scale = detach(max_diagonal(power))
-        scale = xp.where(count > 0, scale, xp.ones_like(scale))
-        power = power / scale[..., None, None]
-        log_scale = 2.0 * log_scale + xp.log(scale)
-    trace = diagonal(power).sum(-1)
-    # The zero-mode case only occurs for an isolated atom in a padded QEq batch.
-    trace = xp.where(count > 0, trace, xp.ones_like(trace))
-    norm = exp((xp.log(trace) + log_scale) / 64.0)
-    lower = mean + radius * (1.0 - 2.0 * norm)
-    deficit = floor - lower
-    return 0.5 * (deficit + xp.sqrt(deficit * deficit + epsilon ** 2)) * (count > 0)
+        diagonal = lambda a: torch.diagonal(a, dim1=-2, dim2=-1)
+        stop = torch.Tensor.detach
+        eye = torch.eye(size, device=matrix.device, dtype=matrix.dtype)
+        mask = active.to(dtype=matrix.dtype)
+    else:
+        diagonal = lambda a: mx.diagonal(a, axis1=-2, axis2=-1)
+        stop = mx.stop_gradient
+        eye = mx.eye(size, dtype=matrix.dtype)
+        mask = active.astype(matrix.dtype)
+    count = mask.sum(-1)
+    valid = count > 0
+    d = xp.where(valid, count, xp.ones_like(count))
+    projector = eye * mask[..., :, None]
+    mean = (diagonal(matrix) * mask).sum(-1) / d
+    centered = matrix * mask[..., None, :] * mask[..., :, None] - mean[..., None, None] * projector
+
+    def bound(squared, levels):
+        # Every normalization is undone by a square root. Detaching only
+        # these cancelling scales avoids differentiating a max at a tie.
+        scale_list = []
+        for _ in range(1, levels):
+            scale = stop(diagonal(squared).sum(-1) / d)
+            scale = xp.where(valid, scale, xp.ones_like(scale))
+            scale_list.append(scale)
+            normed = squared / scale[..., None, None]
+            squared = normed @ normed
+        trace = diagonal(squared).sum(-1) / d
+        value = xp.sqrt(float(capacity) * xp.where(valid, trace, xp.ones_like(trace)))
+        for scale in reversed(scale_list):
+            value = xp.sqrt(value * scale)
+        return value
+
+    # The small positive diagonal makes the first radius differentiable
+    # at an isotropic matrix. It cancels in the exact lower-edge formula.
+    radius = bound(centered @ centered + 1.e-8 * projector, 4)
+    # A large positive Coulomb mode can coexist with an ordinary lower
+    # edge. Raise the moment order while keeping a finite smoothing scale
+    # at degeneracy. Carry only X - I to avoid subtracting two large roots.
+    levels = 24
+    tau = 1.e-8 + 2.e-3 * xp.abs(floor * xp.ones_like(radius))
+    scale = radius + float(1 << levels) * tau
+    residual = -centered / scale[..., None, None]
+    increments = []
+    for step in range(levels):
+        square = residual @ residual + 2. * residual
+        increment = diagonal(square).sum(-1) / d
+        increments.append(increment)
+        if step + 1 < levels:
+            residual = (square - increment[..., None, None] * projector) / (1. + increment)[..., None, None]
+    # sqrt(1+x) - 1 = x / (sqrt(1+x) + 1) preserves a small correction.
+    delta = float(capacity - 1)
+    for increment in reversed(increments):
+        product = delta + increment * (1. + delta)
+        delta = product / (xp.sqrt(1. + product) + 1.)
+    lower = mean - scale * delta
+    gap = floor - lower
+    return _stability_loading(gap, valid, xp)
 
 
 # Fourier weight of a normalized spherical Gaussian with standard deviation s
@@ -40548,11 +40979,12 @@ def _wire_rule(order):
 
 
 def _wire_ewald(pos, lattice, length, reference_length, widths, xp, *, alpha_override=None, mask=None):
-    """Neutral 1D Green function. Only the image indices and quadrature plan are discrete.
+    """Wire Green function with the same transverse zero as the open integral.
 
-    Split the Gaussian potential erf(beta*r)/r using a Gaussian of width
-    1/(sqrt(2)*alpha). Both widths determine the real-space truncation.
-    The n=0 mode fixes an additive constant, which drops out for neutral cells.
+    Split erf(beta*r)/r at alpha. The axial zero mode subtracts a fixed
+    transverse reference exp(-a_ref*k²), with a_ref = 1 Å². In the
+    real-space heat integral its upper limit is 1/(2 sqrt(a_ref)).
+    The residual constant cancels the split dependence for charged cells.
     """
     op = _ArrayOps(xp, pos)
     root_pi = math.sqrt(math.pi)
@@ -40567,6 +40999,8 @@ def _wire_ewald(pos, lattice, length, reference_length, widths, xp, *, alpha_ove
     dr = dr - images[...,None]*lattice
     z = op.sum(dr*axis,-1)
     rho2 = op.sum((dr-z[...,None]*axis)**2,-1)
+    # 2 integral from 1/(2 sqrt(a_ref)) to alpha of dt/t.
+    zero_reference = 2. * math.log(2. * alpha)
     scale = alpha*reference_length
     decay = scale if widths is None else min(scale, reference_length/(2.*_GAUSSIAN_QEQ_MAX_WIDTH))
     count = max(1, math.ceil(6.8/decay-.5))
@@ -40608,7 +41042,7 @@ def _wire_ewald(pos, lattice, length, reference_length, widths, xp, *, alpha_ove
         integral = (1.+em1) @ radial
         ein = xp.where(x <= 34., -op.sum(em1*weight,-1),
                        _WIRE_EWALD_GAMMA + xp.log(op.floor(x,1.)))
-        value = real + (2.*op.sum(integral*op.cos(z[sl,...,None]*wave),-1)-ein)/length
+        value = real + (2.*op.sum(integral*op.cos(z[sl,...,None]*wave),-1)-ein+zero_reference)/length
         pieces.append(value if valid is None else value*valid)
     return COULOMB_EV_ANGSTROM * op.sym(pieces[0] if len(pieces)==1 else op.concat(pieces))
 
@@ -40618,13 +41052,12 @@ def _gaussian_qeq_widths(atomic_numbers):
     return np.clip(covalent_radii[np.asarray(atomic_numbers, dtype=int)], _GAUSSIAN_QEQ_MIN_WIDTH, _GAUSSIAN_QEQ_MAX_WIDTH)
 
 
-def _gaussian_qeq_modes(cell):
+def _gaussian_qeq_modes(cell, limit=_GAUSSIAN_QEQ_K_MAX):
     lattice = np.asarray(cell, dtype=np.float64)
     # A 0D graph inside a mixed batch has a zero cell. Its reciprocal table is
     # never selected (the sheet mask is false), but it must still be buildable.
     if abs(float(np.linalg.det(lattice))) < 1e-10:
         lattice = np.eye(3)
-    limit = _GAUSSIAN_QEQ_K_MAX
     bounds = np.ceil(np.linalg.norm(lattice, axis=1) * limit / (2. * np.pi)).astype(int)
     modes = np.stack(np.meshgrid(*(np.arange(-n, n + 1) for n in bounds), indexing="ij"), axis=-1).reshape(-1, 3)
     half = ((modes[:, 0] > 0) | ((modes[:, 0] == 0) & (modes[:, 1] > 0))
@@ -40632,6 +41065,72 @@ def _gaussian_qeq_modes(cell):
     modes = modes[half]
     reciprocal = (2. * np.pi) * np.linalg.inv(lattice).T
     return modes[np.linalg.norm(modes @ reciprocal, axis=-1) <= limit]
+
+
+def _point_ewald_plan(positions, cell, sigma, wavelength):
+    """Integer images and one member of each reciprocal pair, before AD."""
+    from ase.neighborlist import primitive_neighbor_list
+
+    if not all(math.isfinite(x) and x > 0 for x in (sigma, wavelength)):
+        raise ValueError("Ewald width and reciprocal wavelength must be finite and positive")
+    lattice = np.asarray(cell, dtype=np.float64)
+    if abs(np.linalg.det(lattice)) < 1.e-10:
+        raise ValueError("Point Ewald summation requires a nonsingular cell")
+    coordinates = np.asarray(positions, dtype=np.float64)
+    # Both directed partners are present, including i == j for nonzero
+    # translations. A primitive cell can have several images of one pair.
+    i, j, shifts = primitive_neighbor_list(
+        "ijS", np.ones(3, dtype=bool), lattice, coordinates, 9. * sigma, self_interaction=False)
+    if len(i):
+        distances = np.linalg.norm(coordinates[j] - coordinates[i] + shifts @ lattice, axis=1)
+        if np.any(distances <= 1.e-10):
+            raise ValueError("Coincident point charges in the periodic cell")
+    limit = max(9. / sigma, 2. * math.pi / wavelength)
+    return i, j, shifts, _gaussian_qeq_modes(lattice, limit)
+
+
+def _point_ewald_matrix(positions, cell, sigma, plan, xp):
+    """Full Coulomb Hessian K for U = q^T K q / 2 with a uniform background."""
+    n = positions.shape[0]
+    dtype = positions.dtype
+    i, j, offsets, modes = plan
+    if xp is torch:
+        options = {"device": positions.device, "dtype": dtype}
+        index = lambda ids: torch.as_tensor(ids, device=positions.device, dtype=torch.long)
+        array = lambda values: torch.as_tensor(values, **options)
+        erfc, exp, cos, sin = torch.erfc, torch.exp, torch.cos, torch.sin
+        det = torch.linalg.det
+    else:
+        options = {"dtype": dtype}
+        index = lambda ids: mx.array(ids, dtype=mx.int32)
+        array = lambda values: mx.array(values, dtype=dtype)
+        erfc = lambda x: 1. - _mlx_erf(x)
+        exp, cos, sin, det = _mlx_exp, _mlx_cos, _mlx_sin, _mlx_det3
+
+    real = xp.zeros((n * n,), **options)
+    if len(i):
+        delta = positions[index(j)] - positions[index(i)] + array(offsets) @ cell
+        radius = xp.sqrt((delta * delta).sum(-1))
+        values = erfc(radius / (math.sqrt(2.) * sigma)) / radius
+        ij = index(i * n + j)
+        real = (real.index_add(0, ij, values) if xp is torch else real.at[ij].add(values))
+    inverse = _inv3_xp(cell, xp)
+    volume = xp.abs(det(cell))
+    kernel = real.reshape((n, n))
+    # Keep reciprocal intermediates bounded for large cells. Both members
+    # of a +/- k pair contribute the same cosine of the phase difference.
+    block = max(1, 2097152 // max(n, 1))
+    for start in range(0, len(modes), block):
+        k = array(modes[start:start + block]) @ ((2. * math.pi) * xp.swapaxes(inverse, -1, -2))
+        k2 = xp.sum(k * k, axis=-1)
+        amplitude = (8. * math.pi / volume) * exp(-.5 * sigma * sigma * k2) / k2
+        phase = positions @ xp.swapaxes(k, -1, -2)
+        for terms in (cos(phase), sin(phase)):
+            kernel = kernel + (terms * amplitude) @ xp.swapaxes(terms, -1, -2)
+    self_energy = (math.sqrt(2. / math.pi) / sigma) * xp.eye(n, **options)
+    background = (2. * math.pi * sigma ** 2) / volume
+    kernel = COULOMB_EV_ANGSTROM * (kernel - self_energy - background)
+    return .5 * (kernel + xp.swapaxes(kernel, -1, -2))
 
 
 def _gaussian_qeq_gram(xp, positions, reciprocal_vectors, widths, volumes, *, mask=None):
@@ -40858,6 +41357,18 @@ def _mlx_open_green(ctx,pos,cells,*,factor=None,charges=None,legacy=None):
     return tuple(mx.stack(ts) for ts in zip(*result))
 
 
+def _ew3dc_surface(z, height, volume, widths=None):
+    """Matrix for 2π k_e [M² − Q Σ q_i z_i² − Q² H²/12] / V."""
+    dz = z[:, None] - z[None, :]
+    separation2 = dz * dz
+    # A spherical Gaussian contributes its axial variance to the second
+    # moment of the charge distribution. The correction vanishes for Q = 0.
+    if widths is not None:
+        variance = widths * widths
+        separation2 = separation2 + (variance[:, None] + variance[None, :])
+    return -(2.0 * math.pi * COULOMB_EV_ANGSTROM / volume) * (separation2 + height * height / 6.0)
+
+
 class DifferentiableQEq(torch.nn.Module):
     """Charge equilibration with an exact graph-wise charge constraint."""
 
@@ -40871,19 +41382,12 @@ class DifferentiableQEq(torch.nn.Module):
         self.gaussian_pme = bool(cfg.qeq_gaussian_pme)
         self.gaussian_molecular = bool(cfg.qeq_gaussian_molecular)
         self.molecular_hardness_boost = max(0., float(cfg.qeq_molecular_hardness_min) - float(cfg.qeq_hardness_min))
-        if not math.isfinite(cfg.qeq_molecular_hardness_min) or cfg.qeq_molecular_hardness_min <= 0.:
-            raise ValueError("Molecular QEq hardness must be finite and positive.")
+        if not math.isfinite(cfg.qeq_molecular_hardness_min) or cfg.qeq_molecular_hardness_min < 0.:
+            raise ValueError("Molecular QEq hardness must be finite and nonnegative.")
         self.pme_lr_wavelength = float(cfg.qeq_pme_lr_wavelength)
         self.stability_floor = float(cfg.qeq_stability_floor)
         self.periodic_charge_displacement = bool(cfg.periodic_charge_displacement)
         self.ew3dc = bool(getattr(cfg, "qeq_ew3dc", True))
-
-    @staticmethod
-    def _half_pairs(dr: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        n = int(dr.shape[0])
-        idx = torch.triu_indices(n, n, offset=1, device=dr.device)
-        vectors = dr[idx[0], idx[1]]
-        return idx.T.contiguous(), vectors, torch.linalg.norm(vectors, dim=-1).clamp(min=1e-10)
 
     @staticmethod
     def _neutral_helmert_basis(
@@ -40909,17 +41413,17 @@ class DifferentiableQEq(torch.nn.Module):
         if getattr(self, "use_pme", False):
             lengths = torch.linalg.norm(cell, dim=-1)
             active = pbc.to(torch.bool) & (lengths > 1e-8)
+            if bool((pbc.to(torch.bool) & ~active).any().detach().cpu()):
+                raise ValueError("Each periodic Ewald axis requires a nonzero lattice vector")
             if int(active.sum().detach().cpu()) == 1:
                 return self._wire_ewald_kernel(pos, cell, active, atomic_numbers)
-        correction = self._ew3dc_rank1(pos, cell, pbc)
-        if correction is None:
-            return self._base_kernel(pos, cell, pbc, atomic_numbers)
-        # A sheet lives in a vacuum-padded cell. G(3) is evaluated over the
-        # full cell (all three lattice directions are periodic for the
-        # reciprocal sum); the rank-one term then removes the residual
-        # out-of-plane depolarization, which is the Yeh-Berkowitz identity.
-        base = self._base_kernel(pos, cell, torch.ones_like(pbc), atomic_numbers)
-        return base + correction
+            if int(active.sum().detach().cpu()) == 2:
+                if abs(float(torch.linalg.det(cell).detach().cpu())) < 1.e-10:
+                    raise ValueError("A vacuum-padded Ewald slab requires a cell with nonzero volume")
+                base = self._base_kernel(pos, cell, torch.ones_like(pbc), atomic_numbers)
+                correction = self._ew3dc_rank1(pos, cell, pbc, atomic_numbers)
+                return base if correction is None else base + correction
+        return self._base_kernel(pos, cell, pbc, atomic_numbers)
 
     def _wire_ewald_kernel(
         self,
@@ -40948,13 +41452,11 @@ class DifferentiableQEq(torch.nn.Module):
         return _wire_ewald(pos, lattice, length, float(length.detach().cpu()), widths, torch,
                            alpha_override=alpha_override)
 
-    def _ew3dc_rank1(self, pos: torch.Tensor, cell: torch.Tensor, pbc: torch.Tensor) -> Optional[torch.Tensor]:
-        """Yeh-Berkowitz slab kernel correction (4 pi k_e / V) z z^T.
+    def _ew3dc_rank1(self, pos: torch.Tensor, cell: torch.Tensor, pbc: torch.Tensor, atomic_numbers=None) -> Optional[torch.Tensor]:
+        """Slab surface and compensating background, Ballenegger et al., Eq. (29).
 
-        The correction is rank one and positive semidefinite. It removes the
-        spurious normal-field coupling of a periodically repeated slab and
-        leaves the in-plane minimum-image kernel untouched. Centering z makes
-        the term invariant under a rigid translation for a neutral cell.
+        The restriction to neutral variations is the Yeh–Berkowitz rank-one
+        form. Pair differences make the force on an uncharged site vanish.
         """
         if not getattr(self, "ew3dc", True):
             return None
@@ -40978,9 +41480,11 @@ class DifferentiableQEq(torch.nn.Module):
         volume = area * height
         if float(volume.detach().cpu()) < 1e-10:
             return None
-        z = (pos - torch.mean(pos, dim=0, keepdim=True)) @ normal
-        scale = 4.0 * math.pi * COULOMB_EV_ANGSTROM / volume
-        return scale * z[:, None] * z[None, :]
+        widths = None
+        if self.gaussian_pme:
+            widths = (pos.new_full((len(pos),), .8) if atomic_numbers is None else
+                      pos.new_tensor(_gaussian_qeq_widths(atomic_numbers.detach().cpu().numpy())))
+        return _ew3dc_surface(pos @ normal, height, volume, widths)
 
     def _base_kernel(self, pos: torch.Tensor, cell: torch.Tensor, pbc: torch.Tensor, atomic_numbers=None) -> torch.Tensor:
         molecular = self.gaussian_molecular and not bool(pbc.any().detach().cpu())
@@ -40995,44 +41499,15 @@ class DifferentiableQEq(torch.nn.Module):
             modes = torch.as_tensor(_gaussian_qeq_modes(cell.detach().cpu().double().numpy()), device=pos.device, dtype=pos.dtype)
             reciprocal = (2. * math.pi) * torch.linalg.inv(cell).T
             return _gaussian_qeq_gram(torch, pos, modes @ reciprocal, widths, torch.linalg.det(cell).abs())
-        dr, r2, _ = _torch_pair_moments(pos, cell, pbc, self.metric_sigma)
-        n = int(pos.shape[0])
+        if self.use_pme and bool(pbc.all().detach().cpu()):
+            plan = _point_ewald_plan(pos.detach().cpu().numpy(), cell.detach().cpu().numpy(),
+                                      self.pme_smearing, self.pme_lr_wavelength)
+            return _point_ewald_matrix(pos, cell, self.pme_smearing, plan, torch)
+        _, r2, _ = _torch_pair_moments(pos, cell, pbc, self.metric_sigma)
         direct = COULOMB_EV_ANGSTROM / torch.sqrt(r2 + self.smearing * self.smearing)
-        if not self.use_pme or not bool(torch.any(pbc).detach().cpu()):
-            # J(r)=ke/sqrt(r²+s²) has a finite charging self-energy
-            # J(0) q²/2. Dropping it makes even an isolated neutral pair
-            # concave when ke/r exceeds its learned chemical hardness.
-            # The spectral safety shift is not a physical hardness.
-            if self.metric_sigma is None:
-                direct = direct - torch.diag_embed(torch.diagonal(direct))
-            return direct
-        if not HAS_TORCHPME:
-            raise RuntimeError("enable_pme=True requires torch-pme")
         if self.metric_sigma is None:
-            pairs, _vectors, distances = self._half_pairs(dr)
-        else:
-            i, j = torch.triu_indices(n, n, offset=1, device=dr.device)
-            pairs = torch.stack((i, j), dim=1)
-            distances = r2[i, j].clamp_min(1.e-20).sqrt()
-        potential = torchpme.CoulombPotential(
-            smearing=self.pme_smearing,
-            prefactor=COULOMB_EV_ANGSTROM,
-        )
-        calculator = torchpme.EwaldCalculator(
-            potential,
-            lr_wavelength=self.pme_lr_wavelength,
-            full_neighbor_list=False,
-        ).to(device=pos.device, dtype=pos.dtype)
-        basis_charges = torch.eye(n, dtype=pos.dtype, device=pos.device)
-        response_kernel = calculator(
-            charges=basis_charges,
-            cell=cell,
-            positions=pos,
-            neighbor_indices=pairs,
-            neighbor_distances=distances,
-            periodic=pbc,
-        )
-        return 0.5 * (response_kernel + response_kernel.transpose(0, 1))
+            direct = direct - torch.diag_embed(torch.diagonal(direct))
+        return direct
 
     def forward(
         self,
@@ -41044,6 +41519,7 @@ class DifferentiableQEq(torch.nn.Module):
         field: torch.Tensor,
     ) -> Dict[str, torch.Tensor]:
         num_graphs = _batch_num_graphs(batch)
+        rel_all = _electric_charge_coordinates(batch, num_graphs, self.periodic_charge_displacement, qeq=True)
         q_out = torch.zeros_like(chi)
         potential_out = torch.zeros_like(chi)
         e_local: List[torch.Tensor] = []
@@ -41063,27 +41539,21 @@ class DifferentiableQEq(torch.nn.Module):
             molecular_gaussian = self.gaussian_molecular and not periodic
             if molecular_gaussian:
                 hard_g = hard_g + self.molecular_hardness_boost
-            if periodic:
-                # Periodic field coupling is supplied by the local polarization
-                # energy. A point-charge position needs a separate branch convention.
-                rel = (_charge_displacements(pos, cell, _charge_branch_images(pos, cell, pbc))
-                       if self.periodic_charge_displacement else torch.zeros_like(pos))
-            else:
-                rel = pos - torch.mean(pos, dim=0, keepdim=True)
+            rel = rel_all[mask]
             phi_ext = -torch.sum(rel * field[graph_index].view(1, 3), dim=-1)
             n = int(pos.shape[0])
-            base_hessian = kernel + torch.diag(hard_g)
             if n > 1:
                 neutral_basis = self._neutral_helmert_basis(
                     n, dtype=pos.dtype, device=pos.device
                 )
-                projected = neutral_basis.transpose(0, 1) @ base_hessian @ neutral_basis
-                projected = 0.5 * (projected + projected.transpose(-2, -1))
-                if molecular_gaussian or (periodic and self.open_green) or (self.use_pme and self.gaussian_pme and bool(pbc.all().detach().cpu())):
-                    # The Gram matrix is PSD, so the smallest chemical
-                    # hardness is an explicit lower bound on the Hessian.
-                    stability_shift = (self.stability_floor - hard_g.min()).clamp_min(0.)
+                if molecular_gaussian or (periodic and (self.open_green or (self.use_pme and self.gaussian_pme))):
+                    stability_shift = _gaussian_stability_shift(
+                        hard_g, torch.ones_like(hard_g), self.stability_floor, torch
+                    )
                 else:
+                    base_hessian = kernel + torch.diag(hard_g)
+                    projected = neutral_basis.transpose(0, 1) @ base_hessian @ neutral_basis
+                    projected = 0.5 * (projected + projected.transpose(-2, -1))
                     stability_shift = _smooth_stability_shift(
                         projected, torch.ones_like(torch.diagonal(projected)), self.stability_floor, torch
                     )
@@ -41188,6 +41658,7 @@ class SelfConsistentPolarization(torch.nn.Module):
         self.metric_sigma = self.smearing if cfg.physics_revision >= 3 else None
         self.open_green = _open_green_enabled(cfg)
         self.full_tensor = bool(cfg.scp_tensor)
+        self.permanent_interactions = bool(cfg.deq_permanent_interactions)
         self.field_factor = ALPHA_VOLUME_TO_EV_PER_FIELD2 if cfg.polarizability_unit.lower() == "angstrom3" else 1.
         if not math.isfinite(self.damping) or self.damping <= 0.0:
             raise ValueError("deq_damping must be finite and greater than zero")
@@ -41276,6 +41747,7 @@ class SelfConsistentPolarization(torch.nn.Module):
                 factor, alpha_volume = _scp_atomic_factor(atomic, self.alpha_max, self.field_factor, torch)
             else:
                 alpha_volume = torch.diagonal(atomic, dim1=-2, dim2=-1).mean(dim=-1)
+                alpha_volume = alpha_volume * (self.field_factor / ALPHA_VOLUME_TO_EV_PER_FIELD2)
                 alpha = torch.clamp(alpha_volume * ALPHA_VOLUME_TO_EV_PER_FIELD2,
                                     min=1e-8, max=self.alpha_max * ALPHA_VOLUME_TO_EV_PER_FIELD2)
                 factor = torch.diag_embed(torch.sqrt(alpha)[:, None].expand(-1, 3))
@@ -41317,10 +41789,7 @@ class SelfConsistentPolarization(torch.nn.Module):
             # A 1e-5 floor permits a 1e5 response amplification and is not a
             # meaningful equilibrium for a learned polarizable model.  Keep the
             # scaled Hessian safely positive while retaining an exact solve.
-            stability_floor = max(
-                5e-2,
-                32.0 * float(matrix_size) * float(torch.finfo(pos.dtype).eps),
-            )
+            stability_floor = 5.e-2
             stability_shift = pos.new_zeros(()) if use_periodic else _smooth_stability_shift(
                 hessian, torch.ones_like(torch.diagonal(hessian)), stability_floor, torch
             )
@@ -41341,6 +41810,10 @@ class SelfConsistentPolarization(torch.nn.Module):
                 0.5 * transformed @ stable_hessian @ transformed
                 - transformed @ rhs
             )
+            if getattr(self, "permanent_interactions", False):
+                # p0 dot E_q counts each charge-dipole pair once. The dipole
+                # field contains both orientations of each dipole pair.
+                energy = energy - torch.sum(p0 * (charge_field + .5 * permanent_field))
             induced[mask] = p
             energies.append(energy)
             residuals.append(residual)
@@ -42125,6 +42598,31 @@ def _periodic_d4_energy(layout, pos, cells, charges, c6_scale, params, xp):
     return out
 
 
+def _molecular_d4_values(numbers, positions_bohr, charges, params, graph_index):
+    """One charge distribution and coordination for the D4 pair energy and its atomic coefficients."""
+    from tad_mctc.ncoord import cn_d4, erf_count
+
+    model = tad_dftd4.D4Model(numbers, device=positions_bohr.device, dtype=positions_bohr.dtype)
+    coordination = cn_d4(numbers, positions_bohr, counting_function=erf_count)
+    e_atom = tad_dftd4.dftd4(
+        numbers, positions_bohr, charges.sum(), params, q=charges,
+        model=model, cn_function=lambda *_args, **_kwargs: coordination,
+    )
+    try:
+        weights = model.weight_references(coordination, charges)
+        c6 = torch.diagonal(model.get_atomic_c6(weights), dim1=-2, dim2=-1)
+        alpha = model.get_polarizabilities(weights)
+        if c6.shape != charges.shape or alpha.shape != charges.shape:
+            raise ValueError("Expected one atomic C6 and polarizability per site.")
+        if not bool((torch.isfinite(c6) & torch.isfinite(alpha)).all()):
+            raise ValueError("Nonfinite molecular dispersion coefficient.")
+    except Exception as exc:
+        raise RuntimeError(
+            f"Molecular D4 could not determine atomic C6 and polarizability for graph {graph_index}."
+        ) from exc
+    return e_atom.sum(), c6, alpha
+
+
 class D4DispersionLayer(torch.nn.Module):
     """Molecular D4 with ATM and periodic D4(BJ) pair sums with learned charges."""
     _version = 2
@@ -42172,52 +42670,20 @@ class D4DispersionLayer(torch.nn.Module):
             _require_molecular_d4()
             numbers = numbers_all[mask]
             positions_bohr = batch.positions[mask] / self.BOHR_TO_ANGSTROM
-            total_charge = torch.sum(charges[mask])
+            # tad-dftd4 uses double-precision tables. MPS transfers preserve the graph.
             output_device = positions_bohr.device
-            # tad-dftd4 0.8 loads float64 reference tables on the calculation
-            # device.  Apple MPS cannot represent float64, so run this small
-            # physics sublayer on CPU while preserving autograd through the
-            # explicit device transfers.
-            if output_device.type == "mps":
-                numbers_work = numbers.to("cpu")
-                positions_work = positions_bohr.to("cpu")
-                charge_work = total_charge.to("cpu")
-                q_work = charges[mask].to("cpu")
-            else:
-                numbers_work = numbers
-                positions_work = positions_bohr
-                charge_work = total_charge
-                q_work = charges[mask]
-            e_atom = tad_dftd4.dftd4(
-                numbers_work,
-                positions_work,
-                charge_work,
-                self.params,
-                q=q_work,
+            device = "cpu" if output_device.type == "mps" else output_device
+            energy, c6, alpha = _molecular_d4_values(
+                numbers.to(device), positions_bohr.to(device), charges[mask].to(device),
+                self.params, graph_index,
             )
-            energies.append(
-                (torch.sum(e_atom) * self.HARTREE_TO_EV).to(
-                    device=output_device, dtype=charges.dtype
-                )
-            )
-            try:
-                _cn, _q_ref, c6, alpha = tad_dftd4.get_properties(
-                    numbers_work, positions_work, charge_work
-                )
-                converted_c6 = torch.diagonal(c6, dim1=-2, dim2=-1)
-                converted_c6 = converted_c6 * self.HARTREE_TO_EV * self.BOHR_TO_ANGSTROM**6
-                converted_c6 = converted_c6.to(
-                    device=output_device, dtype=c6_diag.dtype
-                )
-                # The learned scale applies only to the atomic C6 diagnostic. dftd4 supplies the physical energy.
-                if c6_scale is not None:
-                    converted_c6 = converted_c6 * c6_scale[mask]
-                c6_diag[mask] = converted_c6
-                d4_alpha[mask] = alpha.to(
-                    device=output_device, dtype=d4_alpha.dtype
-                ) * self.BOHR_TO_ANGSTROM**3
-            except Exception:
-                pass
+            energies.append((energy * self.HARTREE_TO_EV).to(charges))
+            converted_c6 = (c6 * self.HARTREE_TO_EV * self.BOHR_TO_ANGSTROM**6).to(charges)
+            # Rescaling is local to the C6 observable. The energy uses the original D4 weights.
+            if c6_scale is not None:
+                converted_c6 = converted_c6 * c6_scale[mask]
+            c6_diag[mask] = converted_c6
+            d4_alpha[mask] = alpha.to(charges) * self.BOHR_TO_ANGSTROM**3
         result = dict(energy=torch.stack(energies), atomic_c6=c6_diag, atomic_polarizability=d4_alpha)
         if self.periodic:
             geo = PeriodicGeometry.from_batch(batch)
@@ -42247,6 +42713,8 @@ def _spin_bond_representatives(src, dst, shifts):
 class TimeReversalSpinHamiltonian(torch.nn.Module):
     """Geometry-parameterized J/D/DMI Hamiltonian, exactly even under S -> -S."""
 
+    _version = 2
+
     def __init__(self, hidden: int, rbf_dim: int, spin_cutoff: float, enable_dmi: bool,
                  smooth_pairs: bool = True, exchange_odd: bool = True, cutoff_c2: bool = True):
         super().__init__()
@@ -42255,6 +42723,8 @@ class TimeReversalSpinHamiltonian(torch.nn.Module):
         self.enable_dmi = bool(enable_dmi)
         self.smooth_pairs = smooth_pairs
         self.exchange_odd = exchange_odd
+        self.bond_dmi = (torch.nn.Parameter(torch.zeros(self.hidden))
+                         if self.enable_dmi and exchange_odd else None)
         self.cutoff = (PolynomialCutoff if cutoff_c2 else CosineCutoff)(self.spin_cutoff)
         self.rbf = GaussianRBF(rbf_dim, self.spin_cutoff)
         pair_dim = 2 * self.hidden + rbf_dim
@@ -42281,6 +42751,12 @@ class TimeReversalSpinHamiltonian(torch.nn.Module):
         torch.nn.init.zeros_(self.polar_b.weight)
         self.register_buffer("st_basis", _build_st_basis(torch.get_default_dtype()), persistent=False)
 
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, *args):
+        if (self.bond_dmi is not None and local_metadata.get("version", 1) < 2
+                and prefix + "polar_a.weight" in state_dict):
+            state_dict.setdefault(prefix + "bond_dmi", torch.zeros_like(self.bond_dmi))
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, *args)
+
     def forward(
         self,
         *,
@@ -42292,6 +42768,7 @@ class TimeReversalSpinHamiltonian(torch.nn.Module):
         spins: torch.Tensor,
         edge_pair_scalar: Optional[torch.Tensor] = None,
         edge_r: Optional[torch.Tensor] = None,
+        edge_vec: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
         src_all, dst_all = batch.edge_index[0], batch.edge_index[1]
         di_weights = self.di_gate(scalar_features)
@@ -42299,10 +42776,11 @@ class TimeReversalSpinHamiltonian(torch.nn.Module):
         di = torch.einsum("nk,kcd->ncd", di_l2, self.st_basis)
         di,magnetic_moments = _spin_site(di,self.moment_head(scalar_features).squeeze(-1),spins,torch)
         shifts = getattr(batch, "shifts", None)
-        if edge_r is None:
+        if edge_vec is None:
             edge_vec = batch.positions[dst_all] - batch.positions[src_all]
             if shifts is not None:
                 edge_vec = edge_vec + shifts
+        if edge_r is None:
             edge_r = torch.linalg.norm(edge_vec, dim=-1)
         pair_mask = _spin_bond_representatives(src_all, dst_all, shifts) & (edge_r <= self.spin_cutoff)
         src, dst = src_all[pair_mask], dst_all[pair_mask]
@@ -42342,9 +42820,13 @@ class TimeReversalSpinHamiltonian(torch.nn.Module):
         reverse = None
         if getattr(self,"exchange_odd",False):
             reverse = torch.cross(self.polar_a(p_dst).transpose(1,2),self.polar_b(p_src).transpose(1,2),dim=-1)
+        bond = None
+        if getattr(self, "bond_dmi", None) is not None:
+            direction = edge_vec[pair_mask] / r[:, None]
+            bond = _bond_dmi(polar_features[src], polar_features[dst], direction, self.bond_dmi, torch)
         envelope = self.cutoff(r) if getattr(self,"smooth_pairs",False) else None
         pair_energy,jij,dmi = _spin_exchange(jij,gate,pair_cross,reverse,axial_features[src],axial_features[dst],
-                                             spins[src],spins[dst],self.hidden,self.enable_dmi,envelope,torch)
+                                             spins[src],spins[dst],self.hidden,self.enable_dmi,envelope,torch,bond)
         atom_energy = torch.einsum("ni,nij,nj->n", spins, di, spins)
         pair_graph = batch.batch[src]
         n_graphs = _batch_num_graphs(batch)
@@ -42439,6 +42921,32 @@ class WavefunctionHamiltonianHead(torch.nn.Module):
         packed = self.readout(pooled)
         basis = self.symmetric_basis.to(dtype=packed.dtype, device=packed.device)
         return torch.einsum("bp,pij->bij", packed, basis)
+
+
+def _restore_whole_interactions(model):
+    """Recover physics switches before reconstructing any missing sockets."""
+    # A dataclass inherits defaults for attributes missing from a pickle.
+    # Read the instance first, before replace() can materialize those defaults.
+    fields = vars(model.cfg)
+    qeq = getattr(model, "qeq", None)
+    response = getattr(model, "polarization_solver", None)
+    spin = getattr(model, "spin_layer", None)
+    fields.setdefault("epc_sheet_dipoles", False)
+    fields.setdefault("deq_permanent_interactions", getattr(response, "permanent_interactions", False))
+    if response is not None:
+        response.permanent_interactions = fields["deq_permanent_interactions"]
+    hardness = float(model.cfg.qeq_hardness_min)
+    fields.setdefault("qeq_molecular_hardness_min", hardness + getattr(qeq, "molecular_hardness_boost", 0.))
+    if qeq is not None and not hasattr(qeq, "molecular_hardness_boost"):
+        qeq.molecular_hardness_boost = max(0., float(model.cfg.qeq_molecular_hardness_min) - hardness)
+    fields.setdefault("dmi_exchange_odd", getattr(spin, "exchange_odd", False))
+    if spin is not None and not hasattr(spin, "bond_dmi"):
+        if spin.enable_dmi and fields["dmi_exchange_odd"]:
+            like = spin.polar_a.weight
+            spin.bond_dmi = torch.nn.Parameter(like.new_zeros(spin.hidden), requires_grad=like.requires_grad)
+        else:
+            spin.bond_dmi = None
+    model._restore_electrostatic_convention(fields.get("physics_revision", 1))
 
 
 def _restore_whole_response_extensions(model):
@@ -42621,7 +43129,20 @@ class DualLayerFieldModel(torch.nn.Module):
         for module in self._response_modules():
             module.train().requires_grad_(True)
 
+    def _saved_inference_mode(self, extra):
+        """Carry the resolved surface across a plain checkpoint copy or rename."""
+        fields = ("training_mode", "recommended_inference_mode", "loss_weights")
+        if not getattr(self, "checkpoint_path", None) or any(name in (extra or {}) for name in fields):
+            return extra
+        values = dict(extra or {})
+        values["recommended_inference_mode"] = checkpoint_model_mode(self)[0]
+        stage = getattr(self, "checkpoint_metadata", {}).get("training_mode")
+        if stage in ("base", "response", "joint"):
+            values["training_mode"] = stage
+        return values
+
     def save(self, path, extra=None):
+        extra = self._saved_inference_mode(extra)
         ckpt = {
             "format": "e3mu_dual_layer_v2",
             "schema_version": 2,
@@ -42736,7 +43257,7 @@ class DualLayerFieldModel(torch.nn.Module):
             model.checkpoint_schema_version = schema_version
             model.checkpoint_metadata = metadata
             if isinstance(obj, torch.nn.Module) and isinstance(model, DualLayerFieldModel):
-                model._restore_electrostatic_convention(vars(model.cfg).get("physics_revision", 1))
+                _restore_whole_interactions(model)
             if isinstance(obj, torch.nn.Module) and hasattr(model, "socket_modules"):
                 # Entire-module pickles bypass state-dictionary migration.
                 for part in ("qeq","polarization_solver"):
@@ -42744,7 +43265,7 @@ class DualLayerFieldModel(torch.nn.Module):
                     if component is not None and not hasattr(component,"open_green"):
                         component.open_green = False
                 old_dispersion = getattr(model,"d4",None)
-                if old_dispersion is not None and not hasattr(old_dispersion,"periodic"):
+                if old_dispersion is not None and "periodic" not in vars(old_dispersion):
                     old_dispersion.periodic,old_dispersion.mode = False,"legacy"
                 sockets = model.socket_modules
                 # Whole-module snapshots predate the two parameter-owning sockets.
@@ -42831,6 +43352,12 @@ class DualLayerFieldModel(torch.nn.Module):
                 model.set_active_sockets([
                     str(name) for name in sockets if str(name) in known
                 ])
+            enabled = metadata.get("ground_auxiliary_outputs")
+            if enabled is not None and hasattr(model, "ground_auxiliary_outputs"):
+                if not isinstance(enabled, (tuple, list)) or any(name not in _SHEET_AUX_SOCKETS for name in enabled):
+                    raise ValueError("Invalid ground_auxiliary_outputs in checkpoint")
+                model._ground_auxiliary_outputs = frozenset(enabled)
+                model._ground_auxiliary_heads = bool(enabled)
             return model
 
         def construction_dtype(state):
@@ -42857,6 +43384,8 @@ class DualLayerFieldModel(torch.nn.Module):
             cfg_values.setdefault("cutoff_c2", False)
             cfg_values.setdefault("dmi_exchange_odd", False)
             cfg_values.setdefault("scp_tensor", False)
+            cfg_values.setdefault("deq_permanent_interactions", False)
+            cfg_values.setdefault("epc_sheet_dipoles", False)
             cfg = ModelConfig(**cfg_values)
             z_table = AtomicNumberTable(obj["z_table_zs"])
             with _temporary_default_dtype(construction_dtype(obj["state_dict"])):
@@ -42898,6 +43427,8 @@ class DualLayerFieldModel(torch.nn.Module):
             _mc.setdefault("cutoff_c2", False)
             _mc.setdefault("dmi_exchange_odd", False)
             _mc.setdefault("scp_tensor", False)
+            _mc.setdefault("deq_permanent_interactions", False)
+            _mc.setdefault("epc_sheet_dipoles", False)
             cfg = ModelConfig(**_mc)
             z_table = AtomicNumberTable(obj["z_table_zs"])
             with _temporary_default_dtype(construction_dtype(obj["ground_state_dict"])):
@@ -42948,6 +43479,8 @@ class DualLayerFieldModel(torch.nn.Module):
             cfg_values.setdefault("cutoff_c2", False)
             cfg_values.setdefault("dmi_exchange_odd", False)
             cfg_values.setdefault("scp_tensor", False)
+            cfg_values.setdefault("deq_permanent_interactions", False)
+            cfg_values.setdefault("epc_sheet_dipoles", False)
             zs = obj.get("zs")
             if not isinstance(zs, (list, tuple)) or not zs:
                 raise ValueError("e3mu-mixed-2d-v1 checkpoint missing zs; cannot reconstruct model.")
@@ -43043,6 +43576,8 @@ class DualLayerFieldModel(torch.nn.Module):
             cfg_values.setdefault("cutoff_c2", False)
             cfg_values.setdefault("dmi_exchange_odd", False)
             cfg_values.setdefault("scp_tensor", False)
+            cfg_values.setdefault("deq_permanent_interactions", False)
+            cfg_values.setdefault("epc_sheet_dipoles", False)
             cfg = ModelConfig(**cfg_values)
             zs = obj.get("z_table_zs", None)
             if not isinstance(zs, (list, tuple)) or not zs:
@@ -43220,22 +43755,8 @@ class DualLayerFieldModel(torch.nn.Module):
                 mu_atomic = scatter_sum(
                     atomic_dipoles, batch.batch, dim_size=num_graphs
                 )
-                center = scatter_mean(
-                    batch.positions, batch.batch, dim_size=num_graphs
-                )
-                rel = minimal_image_relative_positions(
-                    positions=batch.positions,
-                    center=center,
-                    batch=batch.batch,
-                    cell=batch.cell,
-                    pbc=getattr(batch, "pbc", None),
-                    num_graphs=num_graphs,
-                )
-                mu_charge = scatter_sum(
-                    rel * q.unsqueeze(-1), batch.batch, dim_size=num_graphs
-                )
-                if not self.cfg.periodic_charge_displacement and getattr(batch, "pbc", None) is not None:
-                    mu_charge = mu_charge * (~batch.pbc.reshape(num_graphs, 3).any(dim=1))[:, None]
+                rel = _electric_charge_coordinates(batch, num_graphs, self.cfg.periodic_charge_displacement)
+                mu_charge = scatter_sum(rel * q.unsqueeze(-1), batch.batch, dim_size=num_graphs)
                 mu_permanent = mu_atomic + mu_charge
                 # The reported dipole is -dE/dE_field. The former implementation
                 # used alpha in the energy but omitted the corresponding alpha.E
@@ -43275,21 +43796,9 @@ class DualLayerFieldModel(torch.nn.Module):
                         else torch.zeros_like(geometry.base_positions)
                     )
                 bec = torch.stack(bec_rows, dim=1)
-            piezo_dipole = mu
-            if (use_response_terms and self.cfg.periodic_charge_flow and not self.cfg.periodic_charge_displacement
-                    and (compute_bec or compute_piezoelectric)
-                    and getattr(batch, "pbc", None) is not None and bool(batch.pbc.any().detach().cpu())):
-                local_born, local_piezo = _periodic_charge_flow_torch(
-                    q, batch, geometry, born=compute_bec, piezo=compute_piezoelectric, training=bool(training),
-                    metric_sigma=self.cfg.qeq_smearing if self.cfg.physics_revision >= 3 else None)
-                if local_born is not None:
-                    bec = bec + float(self.cfg.field_scale) * local_born
-                if local_piezo is not None:
-                    piezo_dipole = mu + float(self.cfg.field_scale) * local_piezo
-
             piezoelectric = (
                 _piezoelectric_from_dipole(
-                    piezo_dipole, geometry, training=bool(training)
+                    mu, geometry, training=bool(training)
                 )
                 if compute_piezoelectric
                 else torch.zeros(
@@ -43699,6 +44208,9 @@ def _initialize_model_from_checkpoint(
     return target, report
 
 
+_SHEET_AUX_SOCKETS = {"stiffness_sheet": "elastic_mechanics", "binding_energy_areal": "pes_core"}
+
+
 class MixedGranularityE3GNN(DualLayerFieldModel):
     """Atomic, domain, and spin layers coupled through scalar FiLM feedback."""
 
@@ -43833,13 +44345,21 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
         wanted = self.socket_stage_sets()[stage]
         self.set_active_sockets([name for name in self.sockets.ids() if name in wanted])
 
+    def ground_auxiliary_outputs(self):
+        """Sheet readouts enabled on the local energy surface of this checkpoint."""
+        if not getattr(self, "_ground_auxiliary_heads", False):
+            return frozenset()
+        enabled = getattr(self, "_ground_auxiliary_outputs", _SHEET_AUX_SOCKETS)
+        return frozenset(name for name, socket in _SHEET_AUX_SOCKETS.items()
+                         if name in enabled and socket in self.active_sockets)
+
     def ground_auxiliary(self, batch: Any) -> Dict[str, torch.Tensor]:
         """Sheet stiffness and bilayer binding from one ground backbone pass.
 
         Base-mode batches take the L1-only early return, which carries no
         ``BackboneState``. When a positive ``w_stiffness_sheet`` or
         ``w_binding_energy_areal`` asks for these two heads in Base mode, this
-        pass evaluates only them: no QEq, PME, D4, spin or optical energy term
+        pass evaluates only them: no QEq, Ewald, D4, spin or optical energy term
         is built, and the early-return branch stays unchanged. A head whose
         socket is inactive returns zeros.
         """
@@ -43864,7 +44384,7 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
                         "nonlinear_shg")
 
     def _optical_terms(self, state: Optional[BackboneState], batch: Any,
-                       grids: Optional[Dict[str, torch.Tensor]], *, electronic=None) -> Dict[str, torch.Tensor]:
+                       grids: Optional[Dict[str, torch.Tensor]], *, electronic=None, capture_sum=False) -> Dict[str, torch.Tensor]:
         """Evaluate the optical sockets, or return their zero schema.
 
         A base-only batch reaches the early return without a response state;
@@ -43974,8 +44494,17 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
                      if optical.enable_drude and "rpa" in grids else None)
             return _ipa_fuse(zero_schema, band, plan, state.positions, geo.cell, pbc, geo.measure(),
                              geo.parallel, state.s, {k: getattr(optical, k) for k in _IPA_PARAMETERS},
-                             grids, active, self.cfg, job, shells, soc, width, max(optical.bank.gamma_floor, .02), torch,
+                             grids, active, self.cfg, job, shells, soc, width, 0., torch,
                              components["pooled"], components["atom_count"], state.node_batch)
+        if capture_sum and components["oscillator_capacity"] is not None:
+            zero_schema["_closure_capacity"] = components["oscillator_capacity"]
+            inter = _electronic_moment(components["centers"], components["widths"], components["pole_dc"],
+                                       prior["egap"], prior.get("ipa_zero_gap_prob", prior["p_metal"]),
+                                       components["rank2"], torch)
+            strength = components["effective_drude"]
+            zero_schema["_closure_interband"] = inter
+            zero_schema["_closure_carrier"] = (torch.zeros_like(inter) if strength is None else
+                                               strength[:, None, None]*state.geometry.parallel)
         return zero_schema
 
     def _ground_modules(self):
@@ -44057,12 +44586,14 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
         super()._load_from_state_dict(state_dict,prefix,local_metadata,*args)
 
     def save(self, path: str, extra: Optional[Dict[str, Any]] = None) -> None:
+        extra = self._saved_inference_mode(extra)
         checkpoint: Dict[str, Any] = {
             "format": "e3mu_mixed_granularity_v1",
             "schema_version": 1,
             "metadata": {
                 "gap_calibration": _model_gap_calibration(self),
                 "active_sockets": sorted(self.active_sockets),
+                "ground_auxiliary_outputs": sorted(self.ground_auxiliary_outputs()),
                 **({"electric_position":self.optical_position_sha256} if getattr(self,"_position_fit",None) is not None else {}),
             },
             "model_config": asdict(self.cfg),
@@ -44164,7 +44695,7 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
                 if state is not None:
                     spin_kwargs = dict(
                         edge_pair_scalar=self._spin_pair_scalar(state),
-                        edge_r=state.edge_r,
+                        edge_r=state.edge_r, edge_vec=state.edge_vec,
                     )
                 spin = self.spin_layer(
                     batch=batch,
@@ -44253,7 +44784,15 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
                 batch._bse_train_eta = trained_width
         if ("epc_socket" in self.active_sockets and _quantum_requested(batch, "epc_socket")
                 and (use_response_terms if use_response is None else use_response)):
-            compute_bec = bool(compute_bec or not getattr(batch, "_epc_no_born", False))
+            # The training scheduler may omit the Jacobian for short-range
+            # records or external Born tensors. A general prediction always
+            # computes the missing electric derivative for polar rows.
+            skip = bool(getattr(batch, "_epc_no_born", False))
+            if skip and not getattr(batch, "_quantum_label_filter", False):
+                flags = _mlx_numpy_of(batch.pbc).reshape(-1, 3)
+                skip = all(not axes.any() or _epc_arrays(batch, "epc_born_input", i, 3) is not None
+                           for i, axes in enumerate(flags))
+            compute_bec = bool(compute_bec or not skip)
         selected = getattr(batch, "_ionic_anchor_rows", None)
         if ((use_response_terms if use_response is None else use_response)
                 and (self.cfg.ionic_closure=="exact_delta" or
@@ -44295,9 +44834,16 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
         if _engine_out is not None:
             return _exact_elastic_output(self,batch,_engine_out,options)
         if torch.is_grad_enabled():
+            # Backpropagating a field Hessian through field-dependent FiLM
+            # differentiates normalization statistics a third time.
+            field_feedback = (self.cfg.enable_film and not self.cfg.film_zero_field
+                              and self.qeq is not None)
             high_order = ((self.training if training is None else training)
                           and (getattr(batch, "_ionic_layout", None)
-                               or (self.cfg.static_em_closure_mode!="legacy" and compute_polarizability)))
+                               or compute_magnetoelastic
+                               or (field_feedback and (compute_bec or compute_piezoelectric
+                                                       or compute_polarizability))
+                               or (self.cfg.static_em_closure_mode != "legacy" and compute_polarizability)))
             view = _exact_norm_view(self) if high_order else self
             return _exact_elastic_output(self,batch,view._forward_coupled_torch(batch, **options),options)
         with torch.enable_grad():
@@ -44432,7 +44978,12 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
         )
         domain_activity = one_graph
         polarization_activity = one_graph
-        dispersion_activity = one_graph
+        if not use_dispersion or self.d4 is None:
+            dispersion_activity = torch.zeros_like(one_graph)
+        elif self.d4.periodic:
+            dispersion_activity = one_graph
+        else:
+            dispersion_activity = (~_batch_cell_pbc(batch, n_graphs)[1].any(dim=1)).to(one_graph)
         spin_activity = one_graph if use_spin else torch.zeros_like(one_graph)
         need_dipole = bool(compute_dipole or compute_polarizability or compute_bec or compute_piezoelectric)
         external_field = _batch_field(batch, n_graphs)
@@ -44505,7 +45056,10 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
             # physical derivatives, preserve the entire field/geometry tape.
             derivative = bool(need_dipole or compute_forces or compute_stress
                               or compute_stress_components or compute_magnetoelastic
-                              or compute_effective_field)
+                              or compute_effective_field or getattr(batch, "_curvature_probe", False)
+                              or getattr(batch, "epc_anchor", False)
+                              or batch.positions.requires_grad or getattr(batch.cell, "requires_grad", False)
+                              or external_field.requires_grad)
             phantom = bool(training and getattr(self, "_response_phantom_active", False)
                            and n_steps > 1 and not derivative)
             for _ in range(n_steps):
@@ -44557,8 +45111,8 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
                 coupling_residual = torch.maximum(
                     electric_coupling_residual, spin_coupling_residual
                 )
-                # Under-relax the feedback state to prevent charge/FiLM
-                # oscillations while retaining the converged physical output.
+                # Only the inputs of the next feedback step are mixed.
+                # The energy uses the response of the final pass.
                 previous_q = 0.5 * previous_q + 0.5 * domain["charges"]
                 potential = domain["potential"]
                 previous_potential = .5 * (previous_potential + potential) if self.cfg.periodic_charge_flow else potential
@@ -44647,26 +45201,18 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
         polarization, d4 = self.sockets.plan().response_energy(solve_polarization, solve_d4)
         induced = polarization["induced_dipoles"]
 
-        center = scatter_mean(batch.positions, batch.batch, dim_size=n_graphs)
-        rel = minimal_image_relative_positions(
-            positions=batch.positions,
-            center=center,
-            batch=batch.batch,
-            cell=batch.cell,
-            pbc=getattr(batch, "pbc", None),
-            num_graphs=n_graphs,
-        )
         mu_permanent = scatter_sum(atomic_dipoles, batch.batch, dim_size=n_graphs)
-        mu_charge = scatter_sum(rel * charges.unsqueeze(-1), batch.batch, dim_size=n_graphs)
-        if not self.cfg.periodic_charge_displacement and getattr(batch, "pbc", None) is not None:
-            mu_charge = mu_charge * (~batch.pbc.reshape(n_graphs, 3).any(dim=1))[:, None]
+        mu_charge = None
+        if use_response_terms and (self.qeq is None or not use_domain):
+            rel = _electric_charge_coordinates(batch, n_graphs, self.cfg.periodic_charge_displacement)
+            mu_charge = scatter_sum(rel * charges.unsqueeze(-1), batch.batch, dim_size=n_graphs)
         e_response = zero_graph
         if use_response_terms:
             electric_activity = torch.maximum(
                 domain_activity, polarization_activity
             )
             e_response = _permanent_field_energy(mu_permanent,field,electric_activity,polarization["energy"],torch,
-                                                  mu_charge if self.qeq is None or not use_domain else None)
+                                                  mu_charge)
 
         e_qeq = domain["energy_local"] if use_domain else zero_graph
         e_pme = domain["energy_coulomb"] if use_domain else zero_graph
@@ -44711,21 +45257,9 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
                     else torch.zeros_like(geometry.base_positions)
                 )
             bec = torch.stack(bec_rows, dim=1)
-        piezo_dipole = mu
-        if (use_response_terms and self.cfg.periodic_charge_flow and not self.cfg.periodic_charge_displacement
-                and (compute_bec or compute_piezoelectric)
-                and getattr(batch, "pbc", None) is not None and bool(batch.pbc.any().detach().cpu())):
-            local_born, local_piezo = _periodic_charge_flow_torch(
-                charges, batch, geometry, born=compute_bec, piezo=compute_piezoelectric, training=bool(training),
-                metric_sigma=self.cfg.qeq_smearing if self.cfg.physics_revision >= 3 else None)
-            if local_born is not None:
-                bec = bec + float(self.cfg.field_scale) * local_born
-            if local_piezo is not None:
-                piezo_dipole = mu + float(self.cfg.field_scale) * local_piezo
-
         piezoelectric = (
             _piezoelectric_from_dipole(
-                piezo_dipole, geometry, training=bool(training)
+                mu, geometry, training=bool(training)
             )
             if compute_piezoelectric and use_response_terms
             else torch.zeros(
@@ -44939,7 +45473,8 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
             # One fused evaluation of all requested spectral channels.
             readout=(replace(state.detach(),band_inline=state.band_inline,band_edge_projection=state.band_edge_projection)
                      if shield and state is not None else state)
-            optical = self._optical_terms(readout, batch, optics_grids, electronic=electronic)
+            optical = self._optical_terms(readout, batch, optics_grids, electronic=electronic,
+                capture_sum=compute_polarizability and self.cfg.static_em_closure_mode != "legacy")
             if "shg" in (optics_grids or {}) and "nonlinear_shg" in self.active_sockets:
                 _equilibrium_shg(optical,_equilibrium_shg_space(batch),torch)
             if (compute_polarizability and self.cfg.static_em_closure_mode != "legacy" and self.optical is not None
@@ -44965,6 +45500,9 @@ class MixedGranularityE3GNN(DualLayerFieldModel):
         if band and "epc_socket" in self.active_sockets and _quantum_requested(batch,"epc_socket"):
             def solve_epc():
                 rows = _epc_plan(self,batch,graph.geometry,plan,graph.edge_rev_index,training,"torch")
+                if not compute_bec and any(row.dimension and not row.short_only and row.born_input is None
+                                           for row in rows):
+                    raise RuntimeError("Polar EPC needs a dipole-position Jacobian or explicit Born tensors")
                 return self.socket_modules["epc_socket"](graph,batch,rows,{**band,**optical,"bec":bec},
                                                            paired=blocks[4:] or None)
             perturbation = self.sockets.execute_stage(3,state,batch,context,operations={"epc_socket":solve_epc},
@@ -46306,7 +46844,7 @@ class _MLXDenseLayout:
     reduced_mask: mx.array   # (B, nmax - 1) float
     pair_mask: mx.array      # (B, nmax, nmax) float, real off-diagonal pairs
     graph_any_pbc: np.ndarray
-    pol_floor: mx.array      # (B,) polarization floor max(5e-2, 32 * 3n * eps)
+    pol_floor: mx.array      # (B,) polarization floor in scaled coordinates
 
 
 def _mlx_helmert(n: int) -> np.ndarray:
@@ -46683,7 +47221,7 @@ def _mlx_build_dense_layout(counts: np.ndarray, graph_any_pbc: np.ndarray, dtype
     pair = valid[:, :, None] & valid[:, None, :] & (~np.eye(nmax, dtype=bool))[None]
     np_dtype = np.float64 if dtype == mx.float64 else np.float32
     eps = float(np.finfo(np_dtype).eps)
-    floor = np.asarray([max(5e-2, 32.0 * float(3 * int(c)) * eps) for c in counts], dtype=np.float64)
+    floor = np.full(len(counts), 5.e-2, dtype=np.float64)
     return _MLXDenseLayout(
         nmax=nmax,
         index=mx.array(index, dtype=mx.int32),
@@ -46954,7 +47492,7 @@ def _mlx_spec_from_torch(model: Any) -> _MLXModelSpec:
         d4_functional=str(getattr(cfg, "d4_functional", "pbe")),
         ground_inversion_average=False,
         periodic_charge_displacement=bool(cfg.periodic_charge_displacement),
-        periodic_charge_flow=bool(cfg.periodic_charge_flow and not cfg.periodic_charge_displacement),
+        periodic_charge_flow=bool(cfg.periodic_charge_flow),
         metric_sigma=float(cfg.qeq_smearing) if cfg.physics_revision >= 3 else None,
         elastic_active=bool("elastic_mechanics" in getattr(model, "active_sockets", ())),
         binding_active=bool(getattr(model, "binding_head", None) is not None
@@ -47022,6 +47560,7 @@ def _mlx_spec_from_torch(model: Any) -> _MLXModelSpec:
         spec.deq = dict(damping=float(d.damping), alpha_max=float(d.alpha_max), smearing=float(d.smearing),
                         open_green=bool(getattr(d,"open_green",False)),
                         full_tensor=bool(getattr(d, "full_tensor", False)),
+                        permanent_interactions=bool(getattr(d, "permanent_interactions", False)),
                         field_factor=float(getattr(d, "field_factor", ALPHA_VOLUME_TO_EV_PER_FIELD2)))
     if mixed and getattr(model, "spin_layer", None) is not None:
         s = model.spin_layer
@@ -47564,7 +48103,7 @@ def _mlx_minimal_image_rel(ctx: _MLXCtx, pos: mx.array, cells: mx.array, center:
 
 
 # --------------------------------------------------------------------------
-# MLX engine: QEq / PME.
+# MLX engine: QEq / Ewald.
 # --------------------------------------------------------------------------
 def _mlx_metric_images(X, pos, sigma, *, full_slabs=False):
     """Pack the integer plan once, outside MLX tangents and the FiLM loop."""
@@ -47613,122 +48152,34 @@ def _mlx_dense_pair_vectors(ctx: _MLXCtx, pos_d: mx.array, cells: mx.array) -> m
     return dr - mx.einsum("bijd,bde->bije", shift, cells)
 
 
-def _mlx_ewald_tables(ctx: _MLXCtx, lr_wavelength: float):
-    """Host k-grid metadata matching torchpme.EwaldCalculator for each graph."""
-    key = "ewald:%r" % float(lr_wavelength)
-    cached = ctx.X.extras.get(key)
-    if cached is not None:
-        return cached
-    X = ctx.X
-    tdt = torch.float64 if ctx.dtype == mx.float64 else torch.float32
-    k_cutoff = 2 * torch.pi / float(lr_wavelength)
-    per_graph = []
-    for g in range(X.n_graphs):
-        if not X.graph_any_pbc[g]:
-            per_graph.append(None)
-            continue
-        cell = torch.as_tensor(X.cells_np[g], dtype=tdt)
-        basis_norms = torch.linalg.norm(cell, dim=1)
-        # A zero vacuum row would give fftfreq(0); keep at least the k = 0 mode.
-        ns = torch.ceil(k_cutoff * basis_norms / 2 / torch.pi).long().clamp_min(1)
-        fx = torch.fft.fftfreq(int(ns[0]), dtype=tdt)
-        fy = torch.fft.fftfreq(int(ns[1]), dtype=tdt)
-        fz = torch.fft.fftfreq(int(ns[2]), dtype=tdt)
-        gx, gy, gz = torch.meshgrid(fx, fy, fz, indexing="ij")
-        per_graph.append((ns.to(tdt).numpy(), gx.reshape(-1).numpy(), gy.reshape(-1).numpy(), gz.reshape(-1).numpy()))
-    kmax = max([1] + [len(item[1]) for item in per_graph if item is not None])
-    np_dtype = np.float64 if ctx.dtype == mx.float64 else np.float32
-    ns_all = np.ones((X.n_graphs, 3), dtype=np_dtype)
-    f_all = np.zeros((3, X.n_graphs, kmax), dtype=np_dtype)
-    for g, item in enumerate(per_graph):
-        if item is None:
-            continue
-        ns_all[g] = item[0]
-        for axis in range(3):
-            f_all[axis, g, : len(item[axis + 1])] = item[axis + 1]
-    periodic_count = X.pbc_np.sum(axis=1)
-    slab_axis = np.zeros((X.n_graphs,), dtype=np.int32)
-    for g in range(X.n_graphs):
-        if periodic_count[g] == 2:
-            slab_axis[g] = int(np.argmax((~X.pbc_np[g]).astype(np.int64)))
-    tables = dict(
-        ns=mx.array(ns_all, dtype=ctx.dtype),
-        fx=mx.array(f_all[0], dtype=ctx.dtype),
-        fy=mx.array(f_all[1], dtype=ctx.dtype),
-        fz=mx.array(f_all[2], dtype=ctx.dtype),
-        is_2d=mx.array(periodic_count == 2),
-        slab_axis=mx.array(slab_axis, dtype=mx.int32),
-        any_2d=bool(np.any(periodic_count == 2)),
-    )
-    X.extras[key] = tables
-    return tables
+def _mlx_ewald_plans(X, positions, cfg):
+    """Freeze only discrete image indices for the positions in this batch."""
+    plans, start = [], 0
+    for count, lattice, axes in zip(X.counts_np, X.cells_np, X.pbc_np):
+        plan = None
+        if np.count_nonzero(axes) >= 2:
+            plan = _point_ewald_plan(positions[start:start + count], lattice,
+                                    cfg["pme_smearing"], cfg["pme_lr_wavelength"])
+        plans.append(plan)
+        start += count
+    X.extras["point_ewald"] = plans
 
 
-def _mlx_ewald_kernel(ctx: _MLXCtx, pos_d, cells, dr, mask, pair_mask, smearing: float,
-                      lr_wavelength: float, slab_correction: bool = True, pair_square=None) -> mx.array:
-    """Unit-charge response matrix of torchpme.EwaldCalculator(CoulombPotential)."""
+def _mlx_ewald_kernel(ctx, positions, cells):
     X = ctx.X
-    dtype = ctx.dtype
-    prefactor = COULOMB_EV_ANGSTROM
-    sigma = float(smearing)
-    eye3 = mx.eye(3, dtype=dtype)
-    any_pbc = X.gpbc
-    safe_cells = mx.where(any_pbc[:, None, None], cells, eye3[None])
-    n = int(pos_d.shape[1])
-    # real space, half neighbor list i < j with distances clamped at 1e-10
-    upper = mx.array(np.triu(np.ones((n, n), dtype=bool), k=1))
-    listed = mx.logical_and(upper[None], pair_mask > 0)
-    # Only listed (i < j, real) pairs enter the norm, as in torchpme's half list;
-    # the dummy value 1 keeps sqrt differentiable on the diagonal and padding.
-    radius2 = mx.sum(dr * dr, axis=-1) if pair_square is None else pair_square
-    r2_listed = mx.where(listed, radius2, mx.ones_like(pair_mask))
-    dist = _mlx_clamp(mx.sqrt(r2_listed), lo=1e-10)
-    bare = prefactor * (1.0 / _mlx_clamp(dist, lo=1e-15)) - prefactor * (
-        _mlx_erf(dist / sigma / 2.0 ** 0.5) / _mlx_clamp(dist, lo=1e-12)
-    )
-    half = mx.where(listed, bare, mx.zeros_like(bare))
-    rspace = 0.5 * (half + mx.swapaxes(half, 1, 2))
-    # reciprocal space
-    tables = _mlx_ewald_tables(ctx, lr_wavelength)
-    reciprocal = 2 * math.pi * mx.swapaxes(_mlx_inv3(safe_cells), 1, 2)
-    ns = tables["ns"]
-    bx = reciprocal[:, 0, :] * ns[:, 0:1]
-    by = reciprocal[:, 1, :] * ns[:, 1:2]
-    bz = reciprocal[:, 2, :] * ns[:, 2:3]
-    kvec = (
-        tables["fx"][..., None] * bx[:, None, :]
-        + tables["fy"][..., None] * by[:, None, :]
-        + tables["fz"][..., None] * bz[:, None, :]
-    )
-    k_sq = mx.sum(kvec * kvec, axis=-1)
-    zero_k = k_sq == 0
-    masked = mx.where(zero_k, mx.ones_like(k_sq), k_sq)
-    green = prefactor * mx.where(zero_k, mx.zeros_like(k_sq), 4 * math.pi * _mlx_exp(-0.5 * sigma ** 2 * masked) / masked)
-    trig = kvec @ mx.swapaxes(pos_d, 1, 2)
-    cos_t = _mlx_cos(trig)
-    sin_t = _mlx_sin(trig)
-    energy = mx.swapaxes(cos_t, 1, 2) @ (green[..., None] * cos_t) + mx.swapaxes(sin_t, 1, 2) @ (green[..., None] * sin_t)
-    volume = mx.abs(_mlx_det3(safe_cells))
-    energy = energy / volume[:, None, None]
-    self_term = prefactor * (2 / math.pi) ** 0.5 / sigma
-    energy = energy - self_term * mx.eye(n, dtype=dtype)[None]
-    background = prefactor * math.pi * sigma ** 2
-    energy = energy - (2 * background * (1.0 / volume))[:, None, None]
-    if tables["any_2d"] and slab_correction:
-        axis = tables["slab_axis"]
-        onehot = (mx.arange(3)[None, :] == axis[:, None]).astype(dtype)
-        z = mx.sum(pos_d * onehot[:, None, :], axis=-1)
-        basis_len = mx.sum(mx.sqrt(mx.sum(safe_cells * safe_cells, axis=-1)) * onehot, axis=-1)
-        slab = (4.0 * math.pi / volume)[:, None, None] * (
-            z[:, :, None] * z[:, None, :]
-            - 0.5 * (z[:, None, :] ** 2 + z[:, :, None] ** 2)
-            - (basis_len ** 2 / 12.0)[:, None, None]
-        )
-        energy = energy + prefactor * mx.where(tables["is_2d"][:, None, None], slab, mx.zeros_like(slab))
-    energy = energy / 2
-    both = mask[:, :, None] * mask[:, None, :]
-    kernel = (rspace + energy) * both
-    return 0.5 * (kernel + mx.swapaxes(kernel, 1, 2))
+    cfg = ctx.spec.qeq
+    if "point_ewald" not in X.extras:
+        _mlx_ewald_plans(X, _mlx_numpy_of(X.pos), cfg)
+    matrices = []
+    n = positions.shape[1]
+    for g, plan in enumerate(X.extras["point_ewald"]):
+        if plan is None:
+            matrices.append(mx.zeros((n, n), dtype=ctx.dtype))
+        else:
+            count = int(X.counts_np[g])
+            kernel = _point_ewald_matrix(positions[g, :count], cells[g], cfg["pme_smearing"], plan, mx)
+            matrices.append(mx.pad(kernel, ((0, n - count), (0, n - count))) if count != n else kernel)
+    return mx.stack(matrices)
 
 
 def _mlx_qeq_gaussian_widths(ctx):
@@ -47797,12 +48248,7 @@ def _mlx_gaussian_qeq_kernel(ctx, positions, cells, mask,
 
 
 def _mlx_ew3dc_rank1(ctx: _MLXCtx, pos_d, cells, mask) -> mx.array:
-    """(4 pi k_e / V) z z^T with z measured from the graph centroid.
-
-    The unit normal and the cell volume are computed from the differentiable
-    ``cells`` array rather than the static host geometry, so the MLX stress
-    (dE/dstrain) of a 2D slab matches the Torch rank-one correction.
-    """
+    """Batched slab surface term with strain derivatives of the normal and height."""
     X, dtype = ctx.X, ctx.dtype
     count = X.n_graphs
     corrections = []
@@ -47833,9 +48279,8 @@ def _mlx_ew3dc_rank1(ctx: _MLXCtx, pos_d, cells, mask) -> mx.array:
         height = mx.abs(mx.sum(cell[int(vacuum[0])] * normal))
         volume = area * height
         weight = mask[index]
-        center = mx.sum(pos_d[index] * weight[:, None], axis=0) / mx.maximum(mx.sum(weight), 1.0)
-        z = (pos_d[index] - center) @ normal
-        entry = (4.0 * math.pi * COULOMB_EV_ANGSTROM / volume) * z[:, None] * z[None, :]
+        widths = _mlx_qeq_gaussian_widths(ctx)[index] if ctx.spec.qeq["gaussian_pme"] else None
+        entry = _ew3dc_surface(pos_d[index] @ normal, height, volume, widths)
         corrections.append(entry * weight[:, None] * weight[None, :])
     return mx.stack(corrections)
 
@@ -47863,6 +48308,17 @@ def _mlx_wire_ewald_kernel(ctx: _MLXCtx, pos_d, cells, mask) -> mx.array:
     return mx.stack(results)
 
 
+def _mlx_electric_charge_coordinates(ctx, pos, cells, *, qeq=False):
+    X = ctx.X
+    old = None
+    if ctx.spec.periodic_charge_displacement and not qeq:
+        old = _mlx_minimal_image_rel(ctx, pos, cells, X.graph_seg.mean(pos))
+    return _charge_coordinates(
+        pos, cells, X.pbc_np.tolist(), X.extras.get("polarization_branch"),
+        X.graph_seg.mean, lambda x: mx.take(x, X.batch, axis=0), mx, old,
+    )
+
+
 def _mlx_qeq_forward(ctx: _MLXCtx, chi, hardness, pos, cells, field_g, total_charge):
     X = ctx.X
     cfg = ctx.spec.qeq
@@ -47874,7 +48330,7 @@ def _mlx_qeq_forward(ctx: _MLXCtx, chi, hardness, pos, cells, field_g, total_cha
     chi_d = _mlx_to_dense(chi, L)
     hard_d = _mlx_to_dense(hardness, L)
     molecular = ~X.graph_any_pbc if cfg["gaussian_molecular"] else np.zeros_like(X.graph_any_pbc)
-    periodic = X.graph_all_pbc if cfg["use_pme"] and cfg["gaussian_pme"] else np.zeros_like(molecular)
+    periodic = X.graph_any_pbc if cfg["use_pme"] and cfg["gaussian_pme"] else np.zeros_like(molecular)
     green = cfg.get("open_green",False) and X.any_pbc
     if green:
         periodic = X.graph_any_pbc
@@ -47897,6 +48353,10 @@ def _mlx_qeq_forward(ctx: _MLXCtx, chi, hardness, pos, cells, field_g, total_cha
                 isolated = _gaussian_qeq_molecular(mx, _mlx_erf, r2, _mlx_qeq_gaussian_widths(ctx))
                 isolated = isolated * (mask[:, :, None] * mask[:, None, :])
                 kernel = mx.where(mx.array(molecular)[:, None, None], isolated, kernel)
+        if cfg["use_pme"] and not green and np.any(
+            X.pbc_np & ~(np.linalg.norm(X.cells_np, axis=-1) > 1e-8)
+        ):
+            raise ValueError("Each periodic Ewald axis requires a nonzero lattice vector")
         wire_flags = np.array([
             int(np.sum(X.pbc_np[i]
                        & (np.linalg.norm(X.cells_np[i], axis=-1) > 1e-8))) == 1
@@ -47905,51 +48365,31 @@ def _mlx_qeq_forward(ctx: _MLXCtx, chi, hardness, pos, cells, field_g, total_cha
         if green:
             kernel, = _mlx_open_green(ctx,pos_d,cells,legacy=(kernel,))
         elif cfg["use_pme"] and X.any_pbc:
-            slab_correction = True
-            ew3dc_sheets = np.zeros((X.n_graphs,), dtype=bool)
-            if bool(cfg.get("ew3dc", False)):
-                _normals, _volumes, sheet_flags = _mlx_sheet_geometry(X)
-                slab_correction = not bool(sheet_flags.any())
-                ew3dc_sheets = np.asarray(sheet_flags, dtype=bool)
-            # EW3DC sheets get their own base kernel below, so a 3D Ewald
-            # pass here would be overwritten; leave them out of it.
-            non_wire = X.graph_any_pbc & ~periodic & ~wire_flags & ~ew3dc_sheets
-            if bool(np.any(non_wire)):
-                pme = _mlx_ewald_kernel(ctx, pos_d, cells, dr, mask, pair_mask,
-                                        cfg["pme_smearing"], cfg["pme_lr_wavelength"],
-                                        slab_correction=slab_correction, pair_square=r2)
-                kernel = mx.where(mx.array(non_wire)[:, None, None], pme, kernel)
-            if bool(periodic.any()):
-                pme = _mlx_gaussian_qeq_kernel(ctx, pos_d, cells, mask)
-                kernel = mx.where(mx.array(periodic)[:, None, None], pme, kernel)
-        if not green and bool(cfg.get("ew3dc", False)) and bool(cfg["use_pme"]):
-            normals, volumes, sheet_flags = _mlx_sheet_geometry(X)
-            if bool(sheet_flags.any()):
-                base = (_mlx_gaussian_qeq_kernel(ctx, pos_d, cells, mask,
-                                                 active_flags=sheet_flags)
-                        if cfg["gaussian_pme"]
-                        else _mlx_ewald_kernel(ctx, pos_d, cells, dr, mask, pair_mask,
-                                               cfg["pme_smearing"], cfg["pme_lr_wavelength"],
-                                               slab_correction=False, pair_square=r2))
-                kernel = mx.where(mx.array(sheet_flags)[:, None, None], base, kernel)
-                kernel = kernel + _mlx_ew3dc_rank1(ctx, pos_d, cells, mask)
+            sheets = X.pbc_np.sum(axis=1) == 2
+            selected = X.graph_all_pbc | sheets
+            if bool(selected.any()):
+                if np.any(np.abs(np.linalg.det(X.cells_np[selected])) < 1.e-10):
+                    raise ValueError("3D and vacuum-padded Ewald calculations require a cell with nonzero volume")
+                ewald = (_mlx_gaussian_qeq_kernel(ctx, pos_d, cells, mask, active_flags=selected)
+                         if cfg["gaussian_pme"] else _mlx_ewald_kernel(ctx, pos_d, cells))
+                kernel = mx.where(mx.array(selected)[:, None, None], ewald, kernel)
+                if cfg.get("ew3dc", False) and bool(sheets.any()):
+                    kernel = kernel + _mlx_ew3dc_rank1(ctx, pos_d, cells, mask)
         if not green and bool(wire_flags.any()):
             # A single periodic axis uses the exact 1D Ewald sum; the
             # transverse cell is a vacuum, not a periodic box. This replaces
             # any 3D branch for those graphs, which are skipped above.
             wire = _mlx_wire_ewald_kernel(ctx, pos_d, cells, mask)
             kernel = mx.where(mx.array(wire_flags)[:, None, None], wire, kernel)
-        center = mx.sum(pos_d * mask[..., None], axis=1) / mx.maximum(L.counts_mx, 1.0)[:, None]
-        rel = pos_d - center[:, None, :]
-        if X.any_pbc:
-            # A polarization branch uses integer images. Interactions use moments.
-            rel_pbc = mx.zeros_like(rel)
-            if ctx.spec.periodic_charge_displacement:
-                images = X.extras.get("anchor_image")
-                if images is None:
-                    images = X.pair_image[:,:,0]
-                rel_pbc = _charge_displacements(pos_d,cells,images)
-            rel = mx.where(X.gpbc[:, None, None], rel_pbc, rel)
+        rel = _mlx_to_dense(_mlx_electric_charge_coordinates(ctx, pos, cells, qeq=True), L)
+        if ctx.spec.periodic_charge_displacement and X.any_pbc:
+            images = X.extras.get("anchor_image")
+            if images is None:
+                images = X.pair_image[:, :, 0]
+            legacy = X.gpbc
+            if "polarization_branch" in X.extras:
+                legacy = legacy & ~X.extras["polarization_branch"][1]
+            rel = mx.where(legacy[:, None, None], _charge_displacements(pos_d, cells, images), rel)
         ctx.qeq_geometry = (pos_d, rel, kernel)
     pos_d, rel, kernel = ctx.qeq_geometry
     counts = L.counts_mx
@@ -47961,18 +48401,15 @@ def _mlx_qeq_forward(ctx: _MLXCtx, chi, hardness, pos, cells, field_g, total_cha
     pad_diag = mx.eye(n - 1, dtype=dtype)[None] * (1.0 - red_mask)[:, :, None]
     floor = float(cfg["stability_floor"])
 
-    base = kernel + eye_n[None] * hard_d[:, None, :]
-    projected = basis_t @ base @ basis
-    projected = 0.5 * (projected + mx.swapaxes(projected, 1, 2))
     if bool(gaussian.any()):
-        minimum = mx.min(mx.where(mask > 0, hard_d, mx.full(hard_d.shape, float("inf"), dtype=dtype)), axis=1)
-        bound = mx.maximum(floor - minimum, 0.) * (counts > 1)
-        if bool(gaussian.all()):
-            shift = bound
-        else:
-            shift = mx.where(mx.array(gaussian), bound, _smooth_stability_shift(projected, red_mask, floor, mx))
-    else:
-        shift = _smooth_stability_shift(projected, red_mask, floor, mx)
+        shift = _gaussian_stability_shift(hard_d, mask, floor, mx)
+    if not bool(gaussian.all()):
+        base = kernel + eye_n[None] * hard_d[:, None, :]
+        projected = basis_t @ base @ basis
+        projected = 0.5 * (projected + mx.swapaxes(projected, 1, 2))
+        direct_mask = red_mask * mx.array(~gaussian)[:, None]
+        general = _smooth_stability_shift(projected, direct_mask, floor, mx)
+        shift = mx.where(mx.array(gaussian), shift, general) if bool(gaussian.any()) else general
     eff_h = (hard_d + shift[:, None]) * mask
     hessian = kernel + eye_n[None] * eff_h[:, None, :]
     linear_term = (chi_d + phi_ext) * mask
@@ -48027,6 +48464,7 @@ def _mlx_polarization_forward(ctx: _MLXCtx, atomic_alpha, charges, permanent_dip
         atom_factor, alpha_volume = _scp_atomic_factor(atomic_alpha, alpha_max, cfg["field_factor"], mx)
     else:
         alpha_volume = mx.mean(mx.diagonal(atomic_alpha, axis1=-2, axis2=-1), axis=-1)
+        alpha_volume = alpha_volume * (cfg["field_factor"] / ALPHA_VOLUME_TO_EV_PER_FIELD2)
         alpha = _mlx_clamp(alpha_volume * ALPHA_VOLUME_TO_EV_PER_FIELD2, 1e-8, alpha_max * ALPHA_VOLUME_TO_EV_PER_FIELD2)
         atom_factor = mx.sqrt(alpha)[:, None, None] * mx.eye(3, dtype=dtype)
     av_d = _mlx_to_dense(_mlx_clamp(alpha_volume, 1e-8, alpha_max), L, fill=1.0)
@@ -48075,6 +48513,8 @@ def _mlx_polarization_forward(ctx: _MLXCtx, atomic_alpha, charges, permanent_dip
     hx = mx.squeeze(stable @ x[..., None], -1)
     residual = mx.max(mx.abs(hx - rhs), axis=1)
     energy = 0.5 * mx.sum(x * hx, axis=1) - mx.sum(x * rhs, axis=1)
+    if cfg.get("permanent_interactions", False):
+        energy = energy - mx.sum(p0_d * (charge_field + .5 * permanent_field), axis=(1, 2))
     return dict(
         induced_dipoles=_mlx_from_dense(p_d, L),
         energy=energy,
@@ -48210,8 +48650,12 @@ def _mlx_spin_forward(ctx: _MLXCtx, geo: _MLXGeometry, comps: Dict[str, mx.array
         x = mx.minimum(r / float(cfg["spin_cutoff"]), 1.0)
         envelope = (_c2_cutoff_unit(x) if cfg["cutoff_c2"]
                     else mx.where(x < 1.0, mx.square(_mlx_cos(.5 * math.pi * x)), 0.))
+    bond = None
+    if "spin_layer.bond_dmi" in P:
+        direction = mx.take(geo.edge_vec, cand, axis=0) / r[:, None]
+        bond = _bond_dmi(v_src, v_dst, direction, P["spin_layer.bond_dmi"], mx)
     pair_energy,jij,dmi = _spin_exchange(jij,gate,pair_cross,reverse,a_src,a_dst,
-        mx.take(spins,c_src,axis=0),mx.take(spins,c_dst,axis=0),H,cfg["enable_dmi"],envelope,mx)
+        mx.take(spins,c_src,axis=0),mx.take(spins,c_dst,axis=0),H,cfg["enable_dmi"],envelope,mx,bond)
     pair_energy = pair_energy*valid
     pair_sum = mx.zeros((X.n_graphs,), dtype=ctx.dtype).at[c_graph].add(pair_energy)
     result.update(energy=pair_sum + energy, pair_valid=valid, Jij=jij, DMIij=dmi, pair_graph=c_graph)
@@ -48269,11 +48713,8 @@ def _mlx_dual_layer_terms(ctx: _MLXCtx, pos0, strain, use_response_terms: bool):
         q_sum = X.graph_seg.sum(q)
         q = q - mx.take((q_sum - X.total_charge) / mx.maximum(counts, 1.0), X.batch, axis=0)
         mu_atomic = X.graph_seg.sum(comps["atomic_dipoles"])
-        center = X.graph_seg.mean(pos)
-        rel = _mlx_minimal_image_rel(ctx, pos, cells, center)
+        rel = _mlx_electric_charge_coordinates(ctx, pos, cells)
         mu_charge = X.graph_seg.sum(rel * q[:, None])
-        if not spec.periodic_charge_displacement:
-            mu_charge = mu_charge * (~X.gpbc)[:, None]
         mu_permanent = mu_atomic + mu_charge
         alpha = comps["polarizability"]
         af = spec.alpha_factor
@@ -48594,7 +49035,8 @@ def _mlx_optical_terms(ctx: _MLXCtx, features: Dict[str, mx.array], geo: _MLXGeo
     drude_scale = None
     if spec.optical_sum_budget:
         capacity = _electron_capacity(X.atomic_numbers, X.total_charge, pooled, X.graph_seg.sum, mx)
-        moment = _electronic_moment(centers, widths, dc, gap, ipa_metal, residues2, mx)
+        interband_moment = _electronic_moment(centers, widths, dc, gap, ipa_metal, residues2, mx)
+        moment = interband_moment
         if spec.optics_enable_drude:
             drude_scale = _mlx_exp(6.*mx.tanh(_mlx_mlp(P, "optical.drude_scale", pooled)[:,0]/6.))
             moment = moment+(drude_weight*drude_scale)[:,None,None]*parallel
@@ -48722,18 +49164,20 @@ def _mlx_optical_terms(ctx: _MLXCtx, features: Dict[str, mx.array], geo: _MLXGeo
             split = ~(is_three | is_zero_static)
             residues = _bse_residues(residues, _mlx_mlp(P, "optical.bse_gain", pooled),
                                      _mlx_mlp(P, "optical.bse_gain_perp", pooled), (eye[None] - parallel) * split, mx)
-            if spec.optical_sum_budget:
-                moment = _electronic_moment(centers, widths, dc, edge, metal, residues, mx)
-                residues = residues*_oscillator_factor(moment, capacity, mx)[:,None,None,None]
-        real,imaginary = None,None
+        real, imaginary = None, None
         moments = None
-        if name=="bse" or pack is None or not pack["complete"]:
-            real, imaginary = _causal_interband_kernel(centers, widths, dc, grid, edge,
-                                                        metal if name == "bse" else ipa_metal, mx)
+        if name == "bse" or pack is None or not pack["complete"]:
+            if name == "bse":
+                sensor = eta = None
+                if X.bse_observation is not None:
+                    sensor = _bse_resonant_grid(grid, X.bse_frames, qp, direct, gap, mx)
+                    eta = mx.array(X.bse_observation, dtype=dtype)
+                (real, imaginary), view, residues = _exciton_channel(
+                    centers, widths, dc, grid, edge, binding, metal, residues,
+                    capacity if spec.optical_sum_budget else None, mx, observation=eta, sensor=sensor)
+            else:
+                real, imaginary = _causal_interband_kernel(centers, widths, dc, grid, edge, ipa_metal, mx)
             if name == "bse" and X.bse_observation is not None:
-                sensor = _bse_resonant_grid(grid, X.bse_frames, qp, direct, gap, mx)
-                view = _bse_observed_kernel(centers, widths, dc, sensor, edge, metal,
-                                            (real, imaginary), mx.array(X.bse_observation, dtype=dtype), mx)
                 values = mx.einsum("bfpc,bpij->bfijc", mx.stack(view, axis=-1), residues)
                 output["bse_observable_spectrum"] = project_spectrum(values)
             if name=="rpa" and vertices is not None:
@@ -48757,8 +49201,8 @@ def _mlx_optical_terms(ctx: _MLXCtx, features: Dict[str, mx.array], geo: _MLXGeo
             if drude_scale is None:
                 drude_scale = _mlx_exp(6. * mx.tanh(_mlx_mlp(P, "optical.drude_scale", pooled)[:, 0] / 6.))
             weight = output["drude_weight"] * drude_scale
-            dr, di = _retarded_drude(grid, gamma, weight, max(spec.optics_gamma_floor, .02))
-            optical_drude = gamma,weight,max(spec.optics_gamma_floor,.02),parallel
+            dr, di = _retarded_drude(grid, gamma, weight)
+            optical_drude = gamma,weight,parallel
             real = real + dr[:, :, None, None] * parallel[:, None]
             imaginary = imaginary + di[:, :, None, None] * parallel[:, None]
         output[name + "_spectrum"] = project_spectrum(mx.stack((real, imaginary), axis=-1))
@@ -48807,8 +49251,13 @@ def _mlx_optical_terms(ctx: _MLXCtx, features: Dict[str, mx.array], geo: _MLXGeo
                          grids, spec.optical_sockets, spec, dict(X.extras["ipa_job"], shifts=ipa_shifts,
                          student=pack,vjp=X.extras.get("optical_vjp",False),
                          inline_context=features.get("band_inline")), spec.orbital_shells,
-                         spec.band_soc, width, max(spec.optics_gamma_floor, .02), mx,
+                         spec.band_soc, width, 0., mx,
                          pooled, mx.array(X.counts_np, dtype=dtype), X.batch)
+    if spec.optical_sum_budget and spec.static_em_closure_mode != "legacy":
+        output["_closure_capacity"] = capacity
+        output["_closure_interband"] = interband_moment*factor[:,None,None]
+        output["_closure_carrier"] = (mx.zeros_like(interband_moment) if drude_scale is None else
+                                      (drude_weight*drude_scale)[:,None,None]*parallel)
     return output
 
 
@@ -48884,7 +49333,13 @@ def _mlx_mixed_terms(ctx: _MLXCtx, pos0, strain, spins, external_field, flags: _
     field_static = bool(spec.film_zero_field and flags.use_domain and spec.qeq is not None)
     reference_field = mx.zeros_like(field) if field_static else field
     one_graph = mx.ones((B,), dtype=dtype)
-    act_d = act_p = act_x = one_graph
+    act_d = act_p = one_graph
+    if not flags.use_dispersion or ctx.d4_bridge is None:
+        act_x = mx.zeros_like(one_graph)
+    elif ctx.d4_bridge.module.periodic:
+        act_x = one_graph
+    else:
+        act_x = mx.array(np.logical_not(X.graph_any_pbc), dtype=dtype)
     act_s = one_graph if flags.use_spin else mx.zeros_like(one_graph)
     film_condition = None
     film_activity = None
@@ -48893,7 +49348,7 @@ def _mlx_mixed_terms(ctx: _MLXCtx, pos0, strain, spins, external_field, flags: _
         film_activity = mx.take(mx.maximum(act_d, act_s), X.batch, axis=0)[:, None]
     n_steps = max(1, int(spec.coupling_iterations))
     coupled = spec.enable_film and flags.use_response_terms and (flags.use_domain or flags.use_spin)
-    # Freeze only parameters in the early fixed-point iterations. Derivatives
+    # Freeze only parameters in the early feedback steps. Derivatives
     # of those iterations with respect to field, strain and positions remain exact.
     lagged = (replace(ctx, P={name: mx.stop_gradient(value) for name, value in ctx.P.items()})
               if coupled and flags.phantom_feedback and n_steps > 1 else ctx)
@@ -48987,17 +49442,16 @@ def _mlx_mixed_terms(ctx: _MLXCtx, pos0, strain, spins, external_field, flags: _
 
     pol, d4 = spec.socket_plan.response_energy(solve_pol, solve_d4)
     induced = pol["induced_dipoles"]
-    center = X.graph_seg.mean(pos)
-    rel = _mlx_minimal_image_rel(ctx, pos, cells, center)
     mu_permanent = X.graph_seg.sum(atomic_dipoles)
-    mu_charge = X.graph_seg.sum(rel * charges[:, None])
-    if not spec.periodic_charge_displacement:
-        mu_charge = mu_charge * (~X.gpbc)[:, None]
+    mu_charge = None
+    if flags.use_response_terms and (spec.qeq is None or not flags.use_domain):
+        rel = _mlx_electric_charge_coordinates(ctx, pos, cells)
+        mu_charge = X.graph_seg.sum(rel * charges[:, None])
     e_response = zero_graph
     if flags.use_response_terms:
         electric_activity = mx.maximum(act_d, act_p)
         e_response = _permanent_field_energy(mu_permanent,field,electric_activity,pol["energy"],mx,
-                                              mu_charge if spec.qeq is None or not flags.use_domain else None)
+                                              mu_charge)
 
     e_qeq = domain["energy_local"] if flags.use_domain else zero_graph
     e_pme = domain["energy_coulomb"] if flags.use_domain else zero_graph
@@ -49268,14 +49722,21 @@ class _MLXD4Bridge:
         hartree = self.HARTREE
         mxd = ctx.dtype
 
-        def energy_torch(pos_t: torch.Tensor, q_t: torch.Tensor) -> torch.Tensor:
+        def packed_torch(pos_t: torch.Tensor, q_t: torch.Tensor) -> torch.Tensor:
+            # Packing all three outputs gives MLX the VJP of each supervised
+            # observable, including the derivative with respect to site charge.
             rows = [torch.zeros((), dtype=tdt) for _ in range(n_graphs)]
+            site = torch.zeros_like(q_t)
+            polar = torch.zeros_like(q_t)
             for g, idx in zip(graph_ids, groups):
                 index = torch.as_tensor(idx, dtype=torch.long)
-                q_g = q_t[index]
-                e_atom = tad_dftd4.dftd4(numbers[index], pos_t[index] / bohr, torch.sum(q_g), params, q=q_g)
-                rows[g] = (torch.sum(e_atom) * hartree).to(tdt)
-            return torch.stack(rows)
+                energy, c6, alpha = _molecular_d4_values(
+                    numbers[index], pos_t[index] / bohr, q_t[index], params, g
+                )
+                rows[g] = (energy * hartree).to(tdt)
+                site[index] = (c6 * hartree * bohr ** 6).to(tdt)
+                polar[index] = alpha.to(tdt) * bohr ** 3
+            return torch.cat((torch.stack(rows), site, polar))
 
         def tt(array: mx.array) -> torch.Tensor:
             return torch.from_numpy(np.array(array)).to(tdt)
@@ -49290,14 +49751,14 @@ class _MLXD4Bridge:
             with torch.enable_grad():
                 p = tt(pos_a).requires_grad_(True)
                 q = tt(q_a).requires_grad_(True)
-                energy = energy_torch(p, q)
-                gp, gq = torch.autograd.grad(energy, [p, q], grad_outputs=tt(cot_a), allow_unused=True)
+                packed = packed_torch(p, q)
+                gp, gq = torch.autograd.grad(packed, [p, q], grad_outputs=tt(cot_a), allow_unused=True)
             return tm(gp, pos_a), tm(gq, q_a)
 
         def d4_grad_vjp_torch(pos, q, cot, pos_vector, charge_vector, *, create_graph):
-            energy = energy_torch(pos, q)
+            packed = packed_torch(pos, q)
             gp, gq = torch.autograd.grad(
-                energy, (pos, q), grad_outputs=cot, create_graph=True, allow_unused=True
+                packed, (pos, q), grad_outputs=cot, create_graph=True, allow_unused=True
             )
             total = torch.sum(gp * pos_vector) if gp is not None else pos.new_zeros(())
             if gq is not None:
@@ -49330,37 +49791,22 @@ class _MLXD4Bridge:
             return d4_hvp(*primals, *cotangents)
 
         @mx.custom_function
-        def d4_energy(pos_a, q_a):
+        def d4_outputs(pos_a, q_a):
             with torch.no_grad():
-                return mx.array(energy_torch(tt(pos_a), tt(q_a)).numpy(), dtype=mxd)
+                return mx.array(packed_torch(tt(pos_a), tt(q_a)).numpy(), dtype=mxd)
 
-        @d4_energy.vjp
-        def _d4_energy_vjp(primals, cotangent, output):
+        @d4_outputs.vjp
+        def _d4_outputs_vjp(primals, cotangent, output):
             pos_a, q_a = primals
             cot = cotangent[0] if isinstance(cotangent, (list, tuple)) else cotangent
             return d4_grad(pos_a, q_a, cot)
 
-        energy = d4_energy(pos, charges)
-        c6_const = np.zeros((X.n_atoms,), dtype=np.float64)
-        alpha_const = np.zeros((X.n_atoms,), dtype=np.float64)
-        pos_host = np.array(mx.stop_gradient(pos)).astype(np.float64)
-        q_host = np.array(mx.stop_gradient(charges)).astype(np.float64)
-        for idx in groups:
-            try:
-                index = torch.as_tensor(idx, dtype=torch.long)
-                p_g = torch.as_tensor(pos_host[idx], dtype=tdt) / bohr
-                q_sum = torch.as_tensor(q_host[idx].sum(), dtype=tdt)
-                _cn, _qref, c6, alpha = tad_dftd4.get_properties(numbers[index], p_g, q_sum)
-                diag = torch.diagonal(c6, dim1=-2, dim2=-1) * hartree * bohr ** 6
-                c6_const[idx] = diag.to(tdt).detach().numpy()
-                alpha_const[idx] = (alpha.to(tdt) * bohr ** 3).detach().numpy()
-            except Exception:
-                pass
-        np_dt = _mlx_np_dtype(mxd)
+        values = d4_outputs(pos, charges)
+        split = n_graphs + X.n_atoms
         return dict(
-            energy=energy,
-            atomic_c6=mx.array(c6_const.astype(np_dt), dtype=mxd) * c6_scale,
-            atomic_polarizability=mx.array(alpha_const.astype(np_dt), dtype=mxd),
+            energy=values[:n_graphs],
+            atomic_c6=values[n_graphs:split] * c6_scale,
+            atomic_polarizability=values[split:],
         )
 
 
@@ -49393,7 +49839,6 @@ def _mlx_wire_stress_from_gradient(gradient: mx.array, X: _MLXGraphInputs) -> mx
     return _l1_wire_stress(gradient, X.wire_length, X.wire_eligible, mx)
 
 
-_MLX_CHARGE_BEC_BLOCK = 12  # scalar VJPs, same ceiling as four three-axis seeds
 
 
 class _MLXEvaluation:
@@ -49461,12 +49906,6 @@ class _MLXEvaluation:
                 names.append("born_frame")
             else:
                 names += ["dipole0", "dipole1", "dipole2"]
-        if self.spec.periodic_charge_flow and self.X.any_pbc and flags.use_response_terms:
-            if req.bec:
-                largest = int(np.max(self.X.counts_np[self.X.graph_any_pbc]))
-                names += [f"charge_bec_{start}" for start in range(0, largest, _MLX_CHARGE_BEC_BLOCK)]
-            if req.piezo:
-                names.append("charge_piezo")
         if req.components:
             names += ["stress_l1", "stress_l2"]
             if mixed_full:
@@ -49570,83 +50009,6 @@ class _MLXEvaluation:
             else:
                 raw["_out"] = main(*primals)
             return raw
-        if job.startswith("charge_bec_") or job == "charge_piezo":
-            counts = np.r_[0, np.cumsum(X.counts_np, dtype=int)].tolist()
-            local = X.extras.get("charge_flow_frames")
-            if local is None:
-                local = []
-                for graph, (start, end) in enumerate(zip(counts[:-1], counts[1:])):
-                    if not X.graph_any_pbc[graph]:
-                        local.append(mx.zeros((end - start, end - start, 3), dtype=dtype))
-                        continue
-                    positions = pos0[start:end]
-                    cell = X.cells[graph]
-                    delta = positions[None, :, :] - positions[:, None, :]
-                    fill = mx.array(_orthogonal_cell_fill(X.cells_np[graph], X.pbc_np[graph])[0],
-                                    dtype=dtype)
-                    frac = delta @ _mlx_inv3((cell + fill)[None])[0]
-                    image = mx.round(frac) * X.pbc[graph]
-                    local.append(mx.stop_gradient(delta - image @ cell))
-
-            def charges_at(p, strain):
-                return main(p, strain, spins0, X.field)["charges"]
-
-            if job.startswith("charge_bec_"):
-                begin = int(job.rsplit("_", 1)[-1])
-                largest = int(np.max(X.counts_np[X.graph_any_pbc]))
-                block = min(_MLX_CHARGE_BEC_BLOCK, largest-begin)
-                indices = mx.arange(begin, begin+block)
-                slots = mx.array(np.arange(N)-np.repeat(counts[:-1], X.counts_np))
-                active = indices[:, None] == slots[None, :]
-                cotangents = active.astype(dtype)
-                # Columns of the local displacement frame contract scalar
-                # charge cotangents. Zero padding handles unequal graph sizes.
-                columns = []
-                for vectors in local:
-                    size = int(vectors.shape[0])
-                    piece = vectors[:, mx.minimum(indices, size-1), :]
-                    columns.append(piece*(indices < size)[None, :, None])
-
-                def q_at_positions(p):
-                    return charges_at(p, strain0)
-
-                def response(cotangent):
-                    (charge,), (derivative,) = mx.vjp(q_at_positions, [pos0], [cotangent])
-                    return charge, derivative
-
-                # The advective and charge-transfer terms share a primal.
-                # Keep it on the same outer tape for mixed derivatives.
-                try:
-                    primal, jacobian = mx.vmap(response)(cotangents)
-                    charge = primal[0]
-                except (ValueError, RuntimeError):
-                    rows = [response(cotangent) for cotangent in cotangents]
-                    charge = rows[0][0]
-                    jacobian = mx.stack([pair[1] for pair in rows])
-                coeff = mx.concatenate(columns, axis=0)
-                flow = mx.swapaxes(coeff, 1, 2) @ mx.swapaxes(jacobian, 0, 1)
-                flow = flow - X.graph_seg.expand(X.graph_seg.mean(flow))
-                neutral = charge - X.graph_seg.expand(X.graph_seg.mean(charge))
-                atom_mask = mx.any(active, axis=0) & X.graph_seg.expand(X.gpbc)
-                advective = (neutral * atom_mask)[:, None, None] * mx.eye(3, dtype=dtype)
-                raw[f"~local_charge_bec_{begin}"] = self.spec.field_scale * (flow + advective)
-            else:
-                references = [mx.mean(x, axis=0) for x in local]
-
-                def charge_dipole(strain):
-                    q = charges_at(pos0, strain)
-                    symmetry = .5 * (strain + mx.swapaxes(strain, -1, -2))
-                    values = []
-                    for graph, (start, end) in enumerate(zip(counts[:-1], counts[1:])):
-                        weights = q[start:end] - mx.mean(q[start:end])
-                        ref = references[graph]
-                        values.append(mx.sum(weights[:, None] * (ref + ref @ symmetry[graph]), axis=0))
-                    return mx.sum(mx.stack(values), axis=0)
-
-                rows = [mx.grad(lambda strain, axis=axis: charge_dipole(strain)[axis])(strain0)
-                        for axis in range(3)]
-                raw["~local_charge_piezo"] = self.spec.field_scale * mx.stack(rows, axis=1)
-            return raw
         if job == "born_frame":
             # Differentiate in the three Cartesian field directions together.
             # Only one primal graph and one outer parameter VJP are needed.
@@ -49729,9 +50091,6 @@ class _MLXEvaluation:
                     linear_eta=X.linear_observation)
         if "~bec_row0" in combined:
             results["bec"] = mx.stack([combined["~bec_row%d" % c] for c in range(3)], axis=1)
-        for name, value in combined.items():
-            if name.startswith("~local_charge_bec_"):
-                results["bec"] = results["bec"] + value
         if "ionic_layout" in X.extras:
             out = results["_out"]
             blocks = {g:protected(combined[f"~ionic_{g}"]) for g in X.extras["ionic_layout"]}
@@ -49741,8 +50100,6 @@ class _MLXEvaluation:
                 distill=self.spec.ionic_closure=="distill")
         if "~piezo_row0" in combined:
             tensor = mx.stack([combined["~piezo_row%d" % c] for c in range(3)], axis=1)
-            if "~local_charge_piezo" in combined:
-                tensor = tensor + combined["~local_charge_piezo"]
             tensor = 0.5 * (tensor + mx.swapaxes(tensor, -1, -2))
             tensor = tensor / _mlx_clamp(X.volumes, lo=1e-10)[:, None, None, None]
             tensor = tensor * E_PER_ANGSTROM2_TO_C_PER_M2
@@ -49751,6 +50108,9 @@ class _MLXEvaluation:
             results["magnetoelastic_stress"] = combined["~me_main"] - combined["~me_ref"]
         if epc and "epc_layout" in X.extras and X.extras["epc_layout"][0].band.snapshot is None:
             if "bec" not in results:
+                if any(row.dimension and not row.short_only and row.born_input is None
+                       for row in X.extras["epc_layout"]):
+                    raise RuntimeError("Polar EPC needs a dipole-position Jacobian or explicit Born tensors")
                 # Short-range and externally conditioned training rows
                 # intentionally did not request a dipole-position Jacobian.
                 results["bec"] = mx.zeros((X.n_atoms, 3, 3), dtype=X.dtype)
@@ -49769,9 +50129,9 @@ class _MLXEvaluation:
                 names += [k for k, v in value.items() if isinstance(v, mx.array)]
             elif key.startswith("~alpha"):
                 names.append("polarizability")
-            elif key.startswith(("~bec", "~local_charge_bec_")):
+            elif key.startswith("~bec"):
                 names.append("bec")
-            elif key.startswith("~piezo") or key == "~local_charge_piezo":
+            elif key.startswith("~piezo"):
                 names.append("piezoelectric")
             elif key.startswith("~me"):
                 names.append("magnetoelastic_stress")
@@ -50079,7 +50439,7 @@ class _MLXTrainingCall:
         for job, raw_job in frozen.items():
             names = [n for n in _MLXEvaluation.job_outputs(raw_job) if n in cotangent]
             if (evaluation.spec.ionic_closure=="exact_delta" and "ionic_layout" in X.extras
-                    and any(k.startswith(("~ionic_", "~bec", "~local_charge_bec_")) or k=="_out" for k in raw_job)):
+                    and any(k.startswith(("~ionic_", "~bec")) or k=="_out" for k in raw_job)):
                 names.extend(k for k in ("ionic_physical_reduced","ionic_polarizability_reduced",
                                        "relaxed_polarizability_reduced") if k in cotangent and k not in names)
             if (evaluation.spec.static_em_closure_mode != "legacy" and evaluation.spec.optical_sockets
@@ -50462,6 +50822,25 @@ class MLXEngine:
                        if value.numel() > 1 else 0.01)
                 for name, value in constants.items()}
         kind, flags, req = self._plan(opts, X)
+        # The stress difference differentiates both spin states. A gradient
+        # of that difference also differentiates the early feedback states.
+        if flags.phantom_feedback and (
+            req.forces or req.strain or req.bec or req.dipole or req.polarizability
+            or req.effective_field or getattr(batch, "_curvature_probe", False)
+            or getattr(batch, "epc_anchor", False)
+            or any(getattr(getattr(batch, name, None), "requires_grad", False)
+                   for name in ("positions", "cell", "field"))
+        ):
+            flags = replace(flags, phantom_feedback=False)
+        # Only physical periodic graphs carry a branch. The short-range
+        # unfolded Jacobian graph replicates sites without a field energy.
+        if X.any_pbc and flags.use_response_terms:
+            branch = _polarization_inputs(batch, X.n_graphs)
+            if branch is not None:
+                X.extras["polarization_branch"] = (
+                    _mlx_to_mx(branch[0], dtype=dtype),
+                    mx.array(_mlx_numpy_of(branch[1]).astype(bool)),
+                )
         if X.any_pbc and any(opt and opt.get("open_green") for opt in (spec.qeq,spec.deq)):
             X.extras["open_lattice"] = tuple(_mixed_reciprocal_plan(c,p) if flag else None
                                              for c,p,flag in zip(X.cells_np,X.pbc_np,X.graph_any_pbc))
@@ -50469,11 +50848,6 @@ class MLXEngine:
             X.extras["ionic_layout"] = batch._ionic_layout
         if flags.use_dispersion and X.any_pbc and self.d4 is not None and self.d4.module.periodic:
             X.extras["periodic_d4"] = _d4_periodic_layout(batch, self.d4._numbers(X), mx, X.pos)
-        if (spec.metric_sigma is not None and X.any_pbc and spec.periodic_charge_flow
-                and flags.use_response_terms and (req.bec or req.piezo)):
-            frames = _charge_flow_frames(_mlx_numpy_of(batch.positions), X.cells_np, X.pbc_np,
-                                         X.counts_np, spec.metric_sigma)
-            X.extras["charge_flow_frames"] = [mx.array(frame, dtype=dtype) for frame in frames]
         if kind == "mixed":
             if (flags.use_domain and spec.qeq is not None) or (flags.use_polarization and spec.deq is not None):
                 X.dense = _mlx_build_dense_layout(X.counts_np, X.graph_any_pbc, dtype,
@@ -50496,9 +50870,8 @@ class MLXEngine:
                     _mlx_attach_pair_images(X, torch_dtype)
                 if flags.use_domain and spec.qeq is not None and spec.qeq["use_pme"] and X.any_pbc:
                     qeq = spec.qeq
-                    if not qeq["gaussian_pme"] or np.any(X.graph_any_pbc & ~X.graph_all_pbc):
-                        ctx = _MLXCtx(P=dict(), X=X, spec=spec, dtype=dtype, st_basis=None, st3_basis=None)
-                        _mlx_ewald_tables(ctx, qeq["pme_lr_wavelength"])
+                    if not qeq["gaussian_pme"] and not qeq.get("open_green", False):
+                        _mlx_ewald_plans(X, _mlx_numpy_of(batch.positions), qeq)
             if flags.use_spin and spec.spin is not None:
                 _mlx_build_spin_candidates(batch, X, float(spec.spin["spin_cutoff"]))
             if X.spins is None:
@@ -50635,6 +51008,7 @@ class MLXEngine:
                 mx.eval(list(arrays.values()))
                 values = {k: _mlx_to_torch(v, torch_dtype, out_device) for k, v in arrays.items()}
                 host = arrays
+        _check_closure_slack(values.pop("_closure_slack", None))
         result = self._assemble(kind, flags, req, X, values, host, torch_dtype, out_device)
         # Mirror Torch's eval-path grad flag.  Torch keeps every observable it
         # actually derives from ``positions`` attached to the live energy graph;
@@ -50881,7 +51255,7 @@ def mlx_model_fingerprint(model: torch.nn.Module) -> Tuple[Any, ...]:
                        ("enable_parity_split", "band_cutoff", "orbital_basis_spec", "orbital_basis",
                         *_IPA_MODEL_FIELDS, *_CLOSURE_MODEL_FIELDS,
                         "enable_soc", "orthogonal_wannier", "k_path", "q_grid", "epc_ad_mode",
-                        "frohlich_metal_gate", "epc_ewald", "epc_wire_radius", "epc_lab_frame", "pes_moment_cutoff", "independent_ipa", "condition_charge", "learn_ipa_response")))
+                        "frohlich_metal_gate", "epc_ewald", "epc_wire_radius", "epc_lab_frame", "epc_sheet_dipoles", "deq_permanent_interactions", "pes_moment_cutoff", "independent_ipa", "condition_charge", "learn_ipa_response")))
     parts.append(_ipa_status(model))
     parts.append(tuple(key in getattr(model, "active_sockets", ()) for key in ("band_hamiltonian", "epc_socket")))
     if "band_hamiltonian" in getattr(model, "socket_modules", {}):
@@ -51226,7 +51600,7 @@ class E3MUAsSevenNetTorchScriptModelO3(torch.nn.Module):
         }
 
 
-def export_sevennet_torchscript(ckpt_path: str, log: Callable) -> None:
+def export_sevennet_torchscript(ckpt_path: str, log: Callable, *, output: Optional[str] = None) -> None:
     """Export the ground-state short-range potential of a checkpoint to a SevenNet-compatible TorchScript file."""
     def _remap_rbf_state_dict(sd: Dict[str, Any], rbf_type: str) -> Dict[str, Any]:
         target = (
@@ -51285,6 +51659,8 @@ def export_sevennet_torchscript(ckpt_path: str, log: Callable) -> None:
     cfg_values.setdefault("cutoff_c2", False)
     cfg_values.setdefault("dmi_exchange_odd", False)
     cfg_values.setdefault("scp_tensor", False)
+    cfg_values.setdefault("deq_permanent_interactions", False)
+    cfg_values.setdefault("epc_sheet_dipoles", False)
     cfg = ModelConfig(**cfg_values)
     zs: List[int] = list(ckpt["z_table_zs"])
     ae = np.asarray(ckpt["atomic_energies"], dtype=float).reshape(-1)
@@ -51292,7 +51668,13 @@ def export_sevennet_torchscript(ckpt_path: str, log: Callable) -> None:
 
     use_o3 = bool(getattr(cfg, "e3mu_use_parity", False) or getattr(cfg, "e3mu_use_l3", False))
 
-    out_path = str(Path(ckpt_path).with_name(f"{Path(ckpt_path).stem}_compat_sevennet.pt"))
+    source = Path(ckpt_path).expanduser().resolve()
+    target = (source.with_name(f"{source.stem}_compat_sevennet.pt") if output is None
+              else Path(output).expanduser().resolve())
+    if target == source or (target.exists() and target.samefile(source)):
+        raise ValueError("A SevenNet export requires a path distinct from its source checkpoint.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    out_path = str(target)
     extra = {
         "chemical_symbols_to_index": " ".join(symbols).encode("utf-8"),
         "cutoff": str(max(float(cfg.r_max), float(cfg.pes_moment_cutoff or 0.))).encode("utf-8"),
@@ -52497,7 +52879,11 @@ def _absolute_dipole_weights(batch, weights, model_config):
     """Suppress labels without an absolute molecular dipole convention."""
     pbc = getattr(batch, "pbc", None)
     if model_config.periodic_charge_flow and not model_config.periodic_charge_displacement and pbc is not None:
-        return weights * (~pbc.reshape(-1, 3).any(dim=-1)).to(weights.device)
+        valid = ~pbc.reshape(-1, 3).any(dim=-1)
+        branch = _polarization_inputs(batch, len(valid))
+        if branch is not None:
+            valid = valid | branch[1].to(valid.device)
+        return weights * valid.to(weights.device)
     return weights
 
 
@@ -53275,6 +53661,14 @@ def _additional_physics_loss(
         )
         if float(weight.sum().detach().cpu()) <= 0.0:
             continue
+        if target_name == "c6" and "dispersion_activity" in out:
+            selected = out["dispersion_activity"].reshape(-1)[batch.batch] > 0.
+            if coefficient > 0.0 and bool(((weight > 0.) & ~selected).any()):
+                raise ValueError("C6 supervision requires active D4 on every labeled structure. "
+                                 "For periodic sites select d4_periodic_mode='bj2'.")
+            weight = weight * selected.to(weight)
+            if not bool((weight > 0.).any()):
+                continue
         if coefficient > 0.0:
             if target_name == "bec":
                 # As for the other per-atom observations, both engines share
@@ -53903,7 +54297,7 @@ class AutoSearchEngine:
             "qeq_smearing", "qeq_hardness_min", "qeq_pme_smearing",
             "qeq_pme_lr_wavelength", "qeq_stability_floor",
         ),
-        "deq_polarization": ("deq_damping", "deq_max_iter", "deq_tol", "deq_alpha_max"),
+        "deq_polarization": ("deq_damping", "deq_alpha_max"),
         "d4_dispersion": ("d4_functional",),
         "spin": ("spin_cutoff",),
         "film_coupling": ("coupling_iterations",),
@@ -53984,8 +54378,6 @@ class AutoSearchEngine:
         "qeq_pme_lr_wavelength":  ("uniform", 0.4, 1.5),
         "qeq_stability_floor":    ("log_uniform", 0.01, 1.0),
         "deq_damping":            ("uniform", 0.1, 0.9),
-        "deq_max_iter":           ("choice", [20, 35, 50, 75, 100]),
-        "deq_tol":                ("log_uniform", 1e-7, 1e-4),
         "deq_alpha_max":          ("log_uniform", 10.0, 300.0),
         "d4_functional":          ("choice", ["pbe", "pbe0", "b3lyp"]),
         "spin_cutoff":            ("choice", [3.0, 4.0, 5.0]),
@@ -54038,7 +54430,7 @@ class AutoSearchEngine:
             "enable_film", "enable_dmi", "enable_waloss", "qeq_smearing", "qeq_hardness_min",
             "qeq_pme_smearing", "qeq_pme_lr_wavelength", "qeq_stability_floor",
             "deq_damping", "deq_alpha_max",
-            "d4_functional", "spin_cutoff", "coupling_iterations", "coupling_tol",
+            "d4_functional", "spin_cutoff", "coupling_iterations",
             "chem_aug_prob", "chem_aug_noise_std", "chem_aug_mix_max",
         ],
     }
@@ -56505,8 +56897,20 @@ def _configuration_kind(value):
     return "unknown" if token in ("", "none", "unknown", "default") else token
 
 
-def _internal_displacements(n):
-    """Orthonormal Gamma modes orthogonal to the three uniform translations."""
+def _wire_rotation(pos, periodic):
+    """Unit axial generator at the current geometry, absent for an axial chain."""
+    if periodic is None or len(periodic) != 1:
+        return None
+    axis = periodic[0] / np.linalg.norm(periodic[0])
+    mode = np.cross(axis, pos - pos.mean(0)).reshape(-1)
+    length = np.linalg.norm(mode)
+    return torch.as_tensor(mode / length, dtype=torch.float64) if length > 1.e-12 else None
+
+
+def _internal_displacements(n, pos=None, periodic=None):
+    """Cartesian complement of translations and the free axial rotation."""
+    if periodic is not None and len(periodic) == 1:
+        return _internal_ion_map(pos, periodic, np.ones(n))
     return np.kron(np.linalg.qr(np.ones((n, 1)), mode="complete")[0][:, 1:], np.eye(3))
 
 
@@ -56564,13 +56968,13 @@ def _strain_sample(g, xyz, lattice, cutoff, *, neighbors=None):
     return sample
 
 
-def _relaxed_stiffness(clamped, hessian, force_strain, measure):
+def _relaxed_stiffness(clamped, hessian, force_strain, measure, pos=None, periodic=None):
     """Static internal relaxation at fixed macroscopic strain, excluding translations."""
     n = len(hessian) // 3
     if n == 1:
         return clamped.copy()
     # Orthonormal basis of all Gamma-point internal displacements.
-    internal = _internal_displacements(n)
+    internal = _internal_displacements(n, pos, periodic)
     k = internal.T @ ((hessian + hessian.T) * .5) @ internal
     eigenvalues = np.linalg.eigvalsh(k)
     if eigenvalues[0] <= max(1.e-6, 1.e-5 * eigenvalues[-1]):
@@ -56645,10 +57049,14 @@ def _elastic_schur(k, b):
     return b.T @ torch.linalg.solve(k, b)
 
 
-def _elastic_project(v):
-    """Orthogonal complement of rigid translations, without a 3N x 3N projector."""
+def _elastic_project(v, rotation=None):
+    """Remove rigid motion with linear storage."""
     xyz = v.reshape(-1, 3)
-    return (xyz - xyz.mean(0)).reshape_as(v)
+    u = (xyz - xyz.mean(0)).reshape(-1)
+    if rotation is not None:
+        axis = rotation.to(u)
+        u = u - axis * (axis @ u)
+    return u.reshape_as(v)
 
 
 def _elastic_frame_seed(pos, periodic):
@@ -56677,11 +57085,12 @@ def _elastic_stability_probe(action, pos, periodic, budget, *, witness=None):
     # Build the random direction in a material frame. Rotating the cell
     # rotates the probe, without consuming either training random stream.
     random = _elastic_frame_seed(pos, periodic)
-    r = _elastic_project(torch.from_numpy(random.ravel()))
+    rotation = _wire_rotation(pos, periodic)
+    r = _elastic_project(torch.from_numpy(random.ravel()), rotation)
     vectors, images = [], []
-    for _ in range(min(8, int(budget), pos.size - 3)):
+    for _ in range(min(8, int(budget), pos.size - 3 - int(rotation is not None))):
         q = r / r.norm()
-        hq = _elastic_project(action(q).detach())
+        hq = _elastic_project(action(q).detach(), rotation)
         if not torch.isfinite(hq).all():
             raise FloatingPointError("Nonfinite internal curvature probe")
         vectors.append(q)
@@ -56701,7 +57110,7 @@ def _elastic_stability_probe(action, pos, periodic, budget, *, witness=None):
     return True, len(vectors)
 
 
-def _elastic_cg(action, rhs, *, max_iter, rtol, witness=None):
+def _elastic_cg(action, rhs, *, max_iter, rtol, witness=None, rotation=None):
     """Projected CG on Cartesian internal modes. Only O(N) Krylov storage.
 
     action applies the force-constant matrix by directional differentiation.
@@ -56710,7 +57119,9 @@ def _elastic_cg(action, rhs, *, max_iter, rtol, witness=None):
     """
     if max_iter < 1 or int(max_iter) != max_iter or not 0. < rtol < 1.:
         raise ValueError("Invalid elastic CG iteration budget or tolerance")
-    b = _elastic_project(rhs.detach().to(device="cpu", dtype=torch.float64).reshape(-1))
+    def project(v):
+        return _elastic_project(v, rotation)
+    b = project(rhs.detach().cpu().double().reshape(-1))
     if not torch.isfinite(b).all():
         raise FloatingPointError("Nonfinite elastic right hand side")
     x = torch.zeros_like(b)
@@ -56721,7 +57132,7 @@ def _elastic_cg(action, rhs, *, max_iter, rtol, witness=None):
     rr = r @ r
     high = 0.
     for k in range(1, int(max_iter) + 1):
-        ap = _elastic_project(action(p).detach())
+        ap = project(action(p).detach())
         if not torch.isfinite(ap).all():
             raise FloatingPointError("Nonfinite elastic Hessian-vector product")
         pap = p @ ap
@@ -56732,10 +57143,10 @@ def _elastic_cg(action, rhs, *, max_iter, rtol, witness=None):
                 witness.append((p/p.norm()).detach())
             return None, "unstable_or_soft", k, float(r.norm()) / scale
         alpha = rr / pap
-        x = _elastic_project(x + alpha * p)
-        r = _elastic_project(r - alpha * ap)
+        x = project(x + alpha * p)
+        r = project(r - alpha * ap)
         if float(r.norm()) <= rtol * scale or k == max_iter:
-            r = b - _elastic_project(action(x).detach())
+            r = b - project(action(x).detach())
             relative = float(r.norm()) / scale
             if not math.isfinite(relative):
                 raise FloatingPointError("Nonfinite elastic CG residual")
@@ -56745,7 +57156,7 @@ def _elastic_cg(action, rhs, *, max_iter, rtol, witness=None):
             rr, p = r @ r, r
             continue
         updated = r @ r
-        p = _elastic_project(r + (updated / rr) * p)
+        p = project(r + (updated / rr) * p)
         rr = updated
     if witness is not None and x.norm() > 0:
         witness.append((x/x.norm()).detach())
@@ -56778,7 +57189,8 @@ def _elastic_relaxed_hvp(evaluate, stress_values, pos, cell, periodic, mandel, c
     displacement pair needs a parameter graph. The adjoint accounts for
     du = H^-1 (db - dH u), including derivatives of the force constants.
     """
-    b = _elastic_force_tangent(strained_forces, transforms, h)
+    rotation = _wire_rotation(pos, periodic)
+    b = _elastic_project(_elastic_force_tangent(strained_forces, transforms, h), rotation)
 
     def matvec(v):
         points = _elastic_hvp_points(pos, v, h)
@@ -56786,13 +57198,13 @@ def _elastic_relaxed_hvp(evaluate, stress_values, pos, cell, periodic, mandel, c
             return torch.zeros_like(v)
         plus, minus, dh = points
         result = evaluate([(plus, cell), (minus, cell)], forces=True, track=False)
-        forces = result["forces"].detach().to(device="cpu", dtype=torch.float64)
+        forces = result["forces"].detach().cpu().double()
         fp, fm = forces.reshape(2, -1)
         return (fm - fp) / (2.*dh)
 
     def solve(rhs, phase):
         x, status, iters, residual = _elastic_cg(
-            matvec, rhs, max_iter=cfg.elastic_cg_max_iter, rtol=cfg.elastic_cg_rtol, witness=witness)
+            matvec, rhs, max_iter=cfg.elastic_cg_max_iter, rtol=cfg.elastic_cg_rtol, witness=witness, rotation=rotation)
         stats["cg_" + phase + "_iterations"] = iters
         stats["cg_" + phase + "_residual"] = residual
         return x, status
@@ -56810,8 +57222,8 @@ def _elastic_relaxed_hvp(evaluate, stress_values, pos, cell, periodic, mandel, c
     else:
         plus, minus, dh = points
         moved = evaluate([(plus, cell), (minus, cell)], forces=True, stress=True)
-        fp, fm = moved["forces"].to(device="cpu", dtype=torch.float64).reshape(2, -1)
-        hu = _elastic_project((fm - fp) / (2.*dh))
+        fp, fm = moved["forces"].cpu().double().reshape(2, -1)
+        hu = _elastic_project((fm - fp) / (2.*dh), rotation)
         sp, sm = stress_values(moved)
         increment = torch.einsum("aij,ij->a", mandel, (sp - sm) / (2.*dh))
 
@@ -56835,7 +57247,7 @@ def _elastic_relaxed_hvp(evaluate, stress_values, pos, cell, periodic, mandel, c
             direction = torch.einsum("a,aij->ij", g / size, mandel).numpy()
             matrices = [_green_deformation(direction, sign*h) for sign in (1, -1)]
             pair = evaluate([(pos @ F.T, cell @ F.T) for F in matrices], forces=True, track=False)
-            force = pair["forces"].detach().to(device="cpu", dtype=torch.float64)
+            force = pair["forces"].detach().cpu().double()
             rhs = -_elastic_force_tangent(force, matrices, h) * (size / measure)
             y, reason = solve(rhs, "adjoint")
             if y is None:
@@ -56911,7 +57323,6 @@ def _elastic_internal_minima(values, pos, cell, periodic, transforms, initial_fo
     n = len(pos)
     radius = float(cfg.elastic_relax_radius)
     dense = n <= cfg.elastic_relax_max_atoms
-    U = torch.from_numpy(_internal_displacements(n)) if dense else None
     step = min(1.e-4, h*.2)
     points = [(pos@F.T, cell@F.T) for F in transforms]
     origins = [p.copy() for p, _ in points]
@@ -56921,12 +57332,14 @@ def _elastic_internal_minima(values, pos, cell, periodic, transforms, initial_fo
     force_tol = min(1.e-7, h*1.e-5)
     def solver(j):
         xyz, lattice = points[j]
+        axes = periodic @ transforms[j].T
         def keep(v):
             if witness is not None:
                 inv = torch.from_numpy(np.linalg.inv(transforms[j]))
                 witness.append((v.reshape(-1, 3)@inv.T).reshape(-1).detach())
         broken = [] if witness is not None else None
         if dense:
+            U = torch.from_numpy(_internal_displacements(n, xyz, axes))
             samples = [(xyz+sign*step*v.reshape(xyz.shape), lattice)
                        for v in U.numpy().T for sign in (1, -1)]
             forces = torch.cat([values(samples[a:a+8]) for a in range(0, len(samples), 8)])
@@ -56953,7 +57366,8 @@ def _elastic_internal_minima(values, pos, cell, periodic, transforms, initial_fo
                     keep(broken[-1])
                 return None
         def solve(v):
-            y, _, steps, residual = _elastic_cg(action, v, max_iter=cfg.elastic_cg_max_iter, rtol=cfg.elastic_cg_rtol, witness=broken)
+            y, _, steps, residual = _elastic_cg(action, v, max_iter=cfg.elastic_cg_max_iter, rtol=cfg.elastic_cg_rtol, witness=broken,
+                                                rotation=_wire_rotation(xyz, axes))
             if y is None and broken:
                 keep(broken[-1])
             stats["recenter_cg_iterations"] = stats.get("recenter_cg_iterations", 0)+steps
@@ -56972,7 +57386,7 @@ def _elastic_internal_minima(values, pos, cell, periodic, transforms, initial_fo
             if solves[j] is not None:
                 continue
             error = float(free[j].norm(dim=1).max())
-            reuse = dense and cached[j] is not None and force_tol < error < .4*previous[j] and it % 4
+            reuse = dense and len(periodic) != 1 and cached[j] is not None and force_tol < error < .4*previous[j] and it % 4
             solve = cached[j] if reuse else solver(j)
             cached[j], previous[j] = solve, error
             if solve is None:
@@ -57016,7 +57430,7 @@ def _elastic_stationary_tangent(evaluate, stress_values, pos, cell, periodic, ma
     radius = float(cfg.elastic_relax_radius)
     def values(group):
         out = evaluate(group, forces=True, track=False)
-        f = out["forces"].detach().to(device="cpu", dtype=torch.float64).reshape(len(group), n, 3)
+        f = out["forces"].detach().cpu().double().reshape(len(group), n, 3)
         if not bool(torch.isfinite(f).all()):
             raise FloatingPointError("Nonfinite internal relaxation forces")
         return f
@@ -57031,7 +57445,7 @@ def _elastic_stationary_tangent(evaluate, stress_values, pos, cell, periodic, ma
     if np.linalg.norm(delta[0]-delta[1], axis=1).max() > 2.*math.sqrt(h)*radius:
         return None, None, "recenter_branch"
     out = evaluate(points, stress=True, forces=True)
-    forces = out["forces"].to(device="cpu", dtype=torch.float64).reshape(2, -1)
+    forces = out["forces"].cpu().double().reshape(2, -1)
     tractions = []
     for F, stress in zip(transforms, stress_values(out)):
         inv = torch.from_numpy(np.linalg.inv(F))
@@ -57202,7 +57616,7 @@ def _stiffness_label_is_stable(target: torch.Tensor, observed: torch.Tensor) -> 
     """Verify an observed 2D Mandel stiffness matrix is physically stable (PSD & symmetric)."""
     if not bool(observed.any()):
         return False
-    t = target.detach().to(dtype=torch.float64, device="cpu").reshape(3, 3)
+    t = target.detach().cpu().double().reshape(3, 3)
     obs = observed.detach().to(device="cpu").bool().reshape(3, 3)
     if not bool(torch.isfinite(t[obs]).all()):
         return False
@@ -57274,7 +57688,7 @@ def _elastic_directional_loss(model, graph, cfg, rng, *, stats=None, probe_cache
                      compute_dipole=False, compute_polarizability=False, compute_effective_field=False)
 
     def host(tensor):
-        return tensor.to(device="cpu", dtype=torch.float64)
+        return tensor.cpu().double()
 
     soft_observed = _elastic_gamma_evidence(g) if not d or ion == "relaxed" else None
     if soft_observed is not None and n > 1:
@@ -57337,7 +57751,7 @@ def _elastic_directional_loss(model, graph, cfg, rng, *, stats=None, probe_cache
         observed = getattr(g, "stiffness_sheet_mask", None)
         if (d == 2 and cfg.w_stiffness_sheet > 0. and observed is not None and
                 bool(observed.all()) and rng.random() < .5):
-            ref = g.stiffness_sheet.reshape(len(basis), len(basis)).double().cpu().numpy()
+            ref = g.stiffness_sheet.reshape(len(basis), len(basis)).cpu().double().numpy()
             coeff = _elastic_principal_direction(ref, coeff)
             stats["principal_direction"] = 1.
         direction = np.einsum("a,aij->ij", coeff, basis)
@@ -57393,7 +57807,7 @@ def _elastic_directional_loss(model, graph, cfg, rng, *, stats=None, probe_cache
                 # For an off-equilibrium start the measured strain-force
                 # response gives a one-dimensional Rayleigh-Ritz subspace.
                 b = _elastic_force_tangent(host(out["forces"])[n:], transforms, h)
-                trial = _elastic_project(witness[-1] if witness else b.detach())
+                trial = _elastic_project(witness[-1] if witness else b.detach(), _wire_rotation(pos, periodic))
                 norm = float(trial.norm())
                 if norm > 1.e-12:
                     v = trial/norm
@@ -57440,7 +57854,7 @@ def _elastic_directional_loss(model, graph, cfg, rng, *, stats=None, probe_cache
             # Maxwell reciprocity gives all strain columns of Lambda from
             # the stresses on the SAME displacement probes used for K.
             # No additional strain directions or third-order AD needed.
-            modes = _internal_displacements(n)
+            modes = _internal_displacements(n, pos, periodic)
             U = torch.from_numpy(modes)
             points = [(pos + sign*h*v.reshape(pos.shape), cell)
                       for v in modes.T for sign in (1, -1)]
@@ -57826,7 +58240,8 @@ def _strain_probe(model, graph, *, use_response_terms, step=None, solver_cfg=Non
             report["cg_iterations"], report["cg_residual"] = [], []
             for column in rhs.T:
                 solution, status, iters, residual = _elastic_cg(
-                    action, column, max_iter=limits.elastic_cg_max_iter, rtol=limits.elastic_cg_rtol)
+                    action, column, max_iter=limits.elastic_cg_max_iter, rtol=limits.elastic_cg_rtol,
+                    rotation=_wire_rotation(pos, periodic))
                 report["cg_iterations"].append(iters)
                 report["cg_residual"].append(residual)
                 if solution is None:
@@ -57849,7 +58264,7 @@ def _strain_probe(model, graph, *, use_response_terms, step=None, solver_cfg=Non
                 moved = evaluate(displacements, stress=False)
                 hessian = np.stack([((b[1]-a[1]) / (2.*h)).ravel()
                                     for a, b in zip(moved[::2], moved[1::2])], axis=1)
-            relaxed = _relaxed_stiffness(clamped, hessian, coupling, measure)
+            relaxed = _relaxed_stiffness(clamped, hessian, coupling, measure, pos, periodic)
         report["relaxation"] = "unstable_or_soft" if relaxed is None else "harmonic"
         if relaxed is not None:
             report["head_vs_relaxed_max_abs"] = error(head, relaxed)
@@ -58125,13 +58540,17 @@ def _gap_validation_report(records, threshold=0.5, *, calibrate=False):
     near_zero = positive & (target < 0.25)
     both_classes = zero.any() and positive.any()
     if calibrate and both_classes:
-        def rank(candidate):
-            predicted_zero = probability >= candidate
-            balanced_accuracy = .5 * (predicted_zero[zero].mean() +
-                                       (~predicted_zero[positive]).mean())
-            near_fpr = predicted_zero[near_zero].mean() if near_zero.any() else 0.
-            return balanced_accuracy, -near_fpr, -abs(candidate - 0.5), candidate
-        threshold = float(max(np.linspace(.15, .85, 71), key=rank))
+        # Compare integer numerators of balanced accuracy and the near-gap
+        # false-positive rate. Exact ties prefer the grid point nearest .50,
+        # then the higher threshold, independently of floating-point roundoff.
+        nz, np_ = int(zero.sum()), int(positive.sum())
+        def rank(index):
+            predicted = probability >= index / 100.
+            tp = int(np.count_nonzero(predicted & zero))
+            tn = int(np.count_nonzero(~predicted & positive))
+            fp_near = int(np.count_nonzero(predicted & near_zero))
+            return tp * np_ + tn * nz, -fp_near, -abs(index - 50), index
+        threshold = max(range(15, 86), key=rank) / 100.
     predicted_zero = probability >= threshold
     point = np.where(predicted_zero, 0., fundamental)
     result = {"gap_threshold": threshold, "gap_brier": float(np.mean((probability - zero) ** 2))}
@@ -60607,21 +61026,27 @@ def _polar_screening_floor(waves, susceptibility):
 
 
 @torch.no_grad()
-def _phonon_polar_ceiling(row, xyz, born, waves, gamma, *, susceptibility=None, operators=None):
+def _phonon_polar_ceiling(row, xyz, born, waves, gamma, *, susceptibility=None, operators=None, offsets=None):
     """Upper mean eigenvalue shift in meV² for a passive dielectric.
 
     D_L = A† diag(v) A, with A the charge sources divided by sqrt(mass).
-    For physical screening v lies between zero and the bare kernel. Retain
+    The fixed negative sheet contribution belongs to the reference origin
+    of the interval. Only the longitudinal operator has the positive
+    ordering between zero and the bare kernel. Retain
     every reciprocal image, the real cell phases, and quadrupole interference.
     The default contracts the trace in O(N G) storage. Only a small
     exact PES probe requests the upper operator itself.
     """
     if not row.dimension or not len(waves):
+        if offsets is not None:
+            offsets.append((0., None))
         if operators is not None:
             width = 3*len(row.masses)
             operators.append(torch.zeros(width, width, 2, dtype=torch.float64))
         return 0.
     if born is None:
+        if offsets is not None:
+            offsets.append((None, None))
         if operators is not None:
             operators.append(None)
         return math.inf
@@ -60633,6 +61058,17 @@ def _phonon_polar_ceiling(row, xyz, born, waves, gamma, *, susceptibility=None, 
     fields = _epc_polar_fields(waves, torch.as_tensor(xyz, dtype=z.dtype), z, bare, z.new_zeros(()),
                                row, torch, gamma=gamma, carriers=0.)
     _, source, v = fields
+    inv = torch.as_tensor(1./np.repeat(row.masses, 3), dtype=z.dtype)
+    count = len(waves)
+    if offsets is not None:
+        if len(v) == count:
+            offsets.append((0., None))
+        else:
+            offset = torch.dot(v[count:], source[count:].square().sum(-1) @ inv)
+            odd = (_epc_nonanalytic((None, source[count:], v[count:]), row.masses, torch)
+                   if operators is not None else None)
+            offsets.append((float(offset)*((1000.*_PHONON_EV)**2/len(inv)), odd))
+    source, v = source[:count], v[:count]
     if susceptibility is not None and row.screening is None:
         # v_scr/v_bare = 1/(1 + v_Coulomb * Q.T chi Q). Use the same
         # reciprocal images and units as the electrostatic kernel.
@@ -60642,7 +61078,6 @@ def _phonon_polar_ceiling(row, xyz, born, waves, gamma, *, susceptibility=None, 
                   2.*math.pi/safe if row.dimension == 2 else 2.*_epc_k0(safe*row.radius))
         attenuation = 1. + kernel*_polar_screening_floor(waves, susceptibility)
         v = v/torch.as_tensor(attenuation, dtype=v.dtype)
-    inv = torch.as_tensor(1./np.repeat(row.masses, 3), dtype=z.dtype)
     if operators is not None:
         operators.append(_epc_nonanalytic((None, source, v), row.masses, torch))
     trace = torch.dot(v, source.square().sum(-1) @ inv)
@@ -60666,29 +61101,30 @@ def _phonon_bound_keys(points, *constants):
     return [prefix+np.ascontiguousarray(q, dtype=np.float64).tobytes() for q in points]
 
 
-def _phonon_source_rank(n, d, count, quadrupole=False):
+def _phonon_source_rank(n, d, count, quadrupole=False, carriers=1, gamma=False):
     """Upper rank of the long-range Gram operator, including microscopic G.
 
     At one atom the dipole rows are in the image of the d-dimensional
     reciprocal subspace under Z*. A common right translation projection
-    cannot increase rank. The exceptional macroscopic row already has
-    zero translation by charge neutrality. With quadrupoles, allow one
-    extra row for that exception and the symmetric Q_a Q_b dyads.
+    cannot increase rank. In the window, at most one additional row
+    per carrier receives a different projection. For a single carrier,
+    charge neutrality removes this exception for dipoles.
     """
     k = d + (d*(d+1)//2 if quadrupole else 0)
-    return min(3*n, count, n*k+int(quadrupole)) if d else 0
+    return min(3*n, count, n*k+(carriers if quadrupole or carriers > 1 or gamma else 0)) if d else 0
 
 
 def _phonon_trace_ceilings(model, batch, cfg, g, nodes, q, cell, axes, host, *,
-                             masses=None, operators=None, source_ranks=None):
+                             masses=None, operators=None, source_ranks=None, offsets=None):
     """Only supervision reads BEC labels. Absent Z* means an open upper bound."""
     rank = int(axes.sum())
     dim = nodes.stop-nodes.start
     if source_ranks is not None:
         source_ranks.extend([0]*len(q))
     quad = _epc_arrays(batch, "dynamical_quadrupole", g, 4)
-    p = _epc_arrays(batch, "epc_metal_input", g, 0)
-    if not rank or (dim == 1 and quad is None) or (p is not None and float(p.item()) == 1.):
+    if not rank or (dim == 1 and quad is None):
+        if offsets is not None:
+            offsets.extend([(0., None)]*len(q))
         if operators is not None:
             operators.extend([torch.zeros(3*dim, 3*dim, 2, dtype=torch.float64)]*len(q))
         return np.zeros(len(q))
@@ -60714,7 +61150,8 @@ def _phonon_trace_ceilings(model, batch, cfg, g, nodes, q, cell, axes, host, *,
     screen = _epc_arrays(batch, "epc_screening_input", g, 2)
     xyz = host["xyz"][nodes] if z is not None else None
     chi = None if screen is not None or z is None else _phonon_reference_screening(batch, g, rank, host)
-    keys = _phonon_bound_keys(q, cell, axes, xyz, masses, z, quad, ewald, metric, radius, screen, chi)
+    normal = _epc_sheet_axis(cell, axes, cfg.model)
+    keys = _phonon_bound_keys(q, cell, axes, xyz, masses, z, quad, ewald, metric, radius, screen, chi, normal)
     # Cache only hashes and scalar bounds. Never hold graphs, charge arrays,
     # reference eigenvalues or any optimizer state across minibatches.
     memo = getattr(_PHONON_BOUND_CACHE, "values", None)
@@ -60722,18 +61159,20 @@ def _phonon_trace_ceilings(model, batch, cfg, g, nodes, q, cell, axes, host, *,
         _PHONON_BOUND_CACHE.values = memo = collections.OrderedDict()
     row, result = None, []
     for j, (key, point) in enumerate(zip(keys, q)):
-        if key not in memo or operators is not None or source_ranks is not None:
+        if key not in memo or operators is not None or source_ranks is not None or offsets is not None:
             if row is None:
                 grid = _epc_wave_grid(cell, axes, ewald)
                 measure = float(np.prod(np.linalg.svd(cell[axes], compute_uv=False)))
                 row = SimpleNamespace(dimension=rank, masses=masses, measure=measure, radius=radius,
                     ewald=ewald, range_tensor=metric, quadrupole=quad, metal_gate=False,
-                    asr_radius=grid[-1], screening=screen)
+                    asr_radius=grid[-1], screening=screen, sheet_normal=normal)
             waves = _epc_waves(cell, axes, point, ewald, grid=grid)
             if source_ranks is not None:
-                source_ranks[j] = _phonon_source_rank(dim, rank, len(waves), quad is not None)
+                carriers = int(np.count_nonzero(np.linalg.norm(waves, axis=1) < grid[-1]))
+                source_ranks[j] = _phonon_source_rank(dim, rank, len(waves), quad is not None, carriers,
+                                                       gamma=bool(np.all(point == np.rint(point))))
             bound = _phonon_polar_ceiling(row, xyz, z, waves, bool(np.all(point == np.rint(point))),
-                                           susceptibility=chi, operators=operators)
+                                           susceptibility=chi, operators=operators, offsets=offsets)
             if math.isnan(bound) or bound < 0. or (z is not None and not math.isfinite(bound)):
                 raise ValueError("Invalid long-range phonon trace bound")
             if len(memo) >= 8192 and key not in memo:
@@ -60924,10 +61363,20 @@ def _phonon_frequency_term(out, batch, cfg, model, g, pred, ref, mask, bits, sca
     uncertainty = None
     if full.any() and "phonon_short_mean_mev2" in out:
         short = out["phonon_short_mean_mev2"][g, :nq]
-        ceiling = _phonon_trace_ceilings(model, batch, cfg, g, nodes, q[full], cell, axes, host)
+        offsets = [] if _epc_sheet_axis(cell, axes, cfg.model) is not None else None
+        ceiling = _phonon_trace_ceilings(model, batch, cfg, g, nodes, q[full], cell, axes, host,
+                                         offsets=offsets)
+        if offsets and any(x is None for x, _ in offsets):
+            # Without a reference charge the negative sheet offset is
+            # unknown. Fit the measured spectrum with its original weights.
+            return _phonon_spectral_residual(lam, ref, mask, q, full, scale, stats=stats), ref
         limit = _barray(ceiling, pred, torch)
-        defect = _phonon_trace_defect(short[rows], ref[rows], limit)
+        base = short[rows]
         spread = out.get("phonon_short_spread_mev2")
+        if offsets and any(x != 0. for x, _ in offsets):
+            base = base + _barray([x for x, _ in offsets], base, torch)
+            spread = None
+        defect = _phonon_trace_defect(base, ref[rows], limit)
         stats.setdefault("phonon_trace_floor_mev", []).append(defect.detach().abs().mean())
         if spread is not None:
             moment = _phonon_moment_floor(short[rows], spread[g, :nq][rows], ref[rows], limit)
@@ -61099,8 +61548,11 @@ def _phonon_trace_training_term(model, batch, cfg, out, *, training=False, epoch
                           and _phonon_dense_probe(width, len(values), 0)))
         operators = [] if dense else None
         ranks = [] if dense else None
+        offsets = [] if _epc_sheet_axis(cell, axes, cfg.model) is not None else None
         ceiling = _phonon_trace_ceilings(model, batch, cfg, i, nodes, points, cell, axes, host,
-                                         masses=masses, operators=operators, source_ranks=ranks)
+                                         masses=masses, operators=operators, source_ranks=ranks, offsets=offsets)
+        if offsets and any(x is None for x, _ in offsets):
+            continue
         if reuse:
             # Joint has already paid for these HVPs, including their adjoint.
             short = out["phonon_short_mean_mev2"][i]
@@ -61123,6 +61575,15 @@ def _phonon_trace_training_term(model, batch, cfg, out, *, training=False, epoch
                 moments = [_pes_trace_mean(engine, q, masses, params, cfg.dynamical_probes, moments=True)
                            for q in points]
                 short, spread = (torch.stack(parts) for parts in zip(*moments))
+        if offsets and any(x != 0. for x, _ in offsets):
+            if dense:
+                correction = torch.stack([torch.zeros_like(mat[0]) if m is None else m.to(mat)
+                                          for _, m in offsets])
+                mat = mat + correction
+                short, spread = _phonon_short_moments(mat, points, masses, torch)
+            else:
+                short = short + _barray([x for x, _ in offsets], short, torch)
+                spread = None
         ref, limit = _barray(values[slots], short, torch), _barray(ceiling, short, torch)
         err = _phonon_trace_defect(short, ref, limit)
         loss = _huber_elements(err/scale, 1., torch)
@@ -61141,6 +61602,8 @@ def _phonon_trace_training_term(model, batch, cfg, out, *, training=False, epoch
             bounds.append(physical.mean().to(batch.positions))
         losses.append(loss.mean().to(batch.positions))
         floors.append(err.detach().abs().mean().to(batch.positions))
+    if not losses:
+        return None, {}
     terms = weight*torch.stack(losses)
     stats = {"pes_trace_floor_mev": (float(torch.stack(floors).sum()), len(floors)),
              "objective_phonon_trace": (float(terms.detach().sum()), len(terms))}
@@ -67356,10 +67819,11 @@ def _train_dual_layer_impl(cfg: TrainConfig, log: Callable, progress: Optional[C
                 f"time_budget={cfg.elastic_time_budget:g} (0=fixed schedule)")
         # A scheduled probe can request the head independently. Ordinary
         # Base batches without auxiliary labels keep their original fast path.
-        model._ground_auxiliary_heads = bool(
-            str(getattr(cfg, "mode", "")).strip().lower() == "base"
-            and (float(getattr(cfg, "w_stiffness_sheet", 0.0)) > 0.0
-                 or float(getattr(cfg, "w_binding_energy_areal", 0.0)) > 0.0))
+        model._ground_auxiliary_outputs = frozenset(
+            name for name in _SHEET_AUX_SOCKETS
+            if str(cfg.mode).strip().lower() == "base" and float(getattr(cfg, "w_" + name, 0.0)) > 0.0
+        )
+        model._ground_auxiliary_heads = bool(model._ground_auxiliary_outputs)
     if (not has_gap_targets
             or "linear_optics_rpa" not in getattr(model, "active_sockets", ())):
         cfg = replace(cfg, w_optical_prior=None, **dict.fromkeys(_GAP_LOSS_FIELDS, 0.))
@@ -68362,9 +68826,9 @@ def _train_dual_layer_impl(cfg: TrainConfig, log: Callable, progress: Optional[C
     # Per-epoch artifact setup: checkpoints, regression plots, MAE chart.
     # Skipped when save_epoch_artifacts=False (e.g. AutoSearch trials).
     # ------------------------------------------------------------------
-    _out_p_base = Path(str(cfg.out_ckpt)).expanduser()
-    if not _out_p_base.is_absolute():
-        _out_p_base = Path(__file__).resolve().parent / _out_p_base
+    if not str(cfg.out_ckpt or "").strip():
+        raise ValueError("out_ckpt is required (path to save checkpoints/models).")
+    _out_p_base = Path(str(cfg.out_ckpt)).expanduser().absolute()
     # Use the checkpoint stem as the subdirectory name so base/response/joint
     # stages each get their own folder (e.g. train/model_base/, train/model_resp/).
     _train_dir = _out_p_base.parent / "train" / _out_p_base.stem
@@ -70022,12 +70486,7 @@ def _train_dual_layer_impl(cfg: TrainConfig, log: Callable, progress: Optional[C
         _release_mps_cache()
         return _cancelled_result("the first training/validation epoch")
 
-    out_p = Path(str(cfg.out_ckpt)).expanduser()
-    if not out_p.is_absolute():
-        out_p = Path(__file__).resolve().parent / out_p
-    out_path = str(out_p)
-    if not out_path.strip():
-        raise ValueError("out_ckpt is required (path to save checkpoints/models).")
+    out_path = str(_out_p_base)
     Path(os.path.dirname(out_path) or ".").mkdir(parents=True, exist_ok=True)
     if _best_state is None or _best_epoch <= 0 or not math.isfinite(
         _best_validation_score
@@ -70353,6 +70812,27 @@ def _quantum_auto_flags(name, info):
     return bool(info.get("auto_enabled", legacy)), bool(info.get("auto_weight", legacy)), legacy
 
 
+_MODEL_RESPONSE_FLAGS = ("epc_sheet_dipoles", "deq_permanent_interactions")
+
+
+def _model_response_flags(values: Dict[str, Any]) -> Dict[str, Any]:
+    """Collect flat and nested field conventions before applying GUI overrides."""
+    result = copy.deepcopy(values)
+    for key in _MODEL_RESPONSE_FLAGS:
+        candidates = [result.pop(key, None)]
+        for name in ("model", "model_config"):
+            group = result.get(name)
+            if isinstance(group, dict) and key in group:
+                candidates.append(group.pop(key))
+        flags = {_coerce_config_bool(v) for v in candidates if v is not None}
+        if len(flags) > 1:
+            raise ValueError(f"Conflicting {key} values in the training configuration")
+        if flags:
+            target = "model_config" if "model_config" in result and "model" not in result else "model"
+            result.setdefault(target, {})[key] = flags.pop()
+    return result
+
+
 def _extract_train_config_payload(values: Dict[str, Any]) -> Dict[str, Any]:
     """Accept canonical, modern GUI, and legacy Tk JSON configuration shapes."""
     if not isinstance(values, dict):
@@ -70360,7 +70840,7 @@ def _extract_train_config_payload(values: Dict[str, Any]) -> Dict[str, Any]:
     if (isinstance(values.get("workflow"), dict) and values["workflow"].get("train_config_basis") == "resolved"
             and isinstance(values.get("train_config"), dict)):
         # v6 desktop snapshot contains the loss router's effective weights.
-        return copy.deepcopy(values["train_config"])
+        return _model_response_flags(values["train_config"])
     if isinstance(values.get("sockets"), dict):
         values = copy.deepcopy(values)
         visible = values.setdefault("values", {})
@@ -70371,7 +70851,8 @@ def _extract_train_config_payload(values: Dict[str, Any]) -> Dict[str, Any]:
             for key, value in info.get("controls", {}).items():
                 if key == "strain_tangent_weight":
                     key = "w_elastic_consistency"
-                if key in (*_QUANTUM_MODEL_FIELDS, *_QUANTUM_TRAIN_FIELDS, "shg_energy_reference", "w_elastic_consistency",
+                if key in (*_QUANTUM_MODEL_FIELDS, *_QUANTUM_TRAIN_FIELDS, "shg_energy_reference",
+                            "deq_permanent_interactions", "w_elastic_consistency",
                             "optical_delta_mode", "optical_position_fit", "validation_task_scope", "w_optical_ipa_pretrain", "shg_resolution",
                             "stratify_force_weights", "learn_ipa_response"):
                     visible.setdefault(key, value)
@@ -70389,7 +70870,9 @@ def _extract_train_config_payload(values: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(values.get("gui"), dict) and values["gui"].get("active_sockets"):
             visible.setdefault("active_sockets", values["gui"]["active_sockets"])
     if isinstance(values.get("train_config"), dict):
-        canonical = copy.deepcopy(dict(values["train_config"]))
+        canonical = _model_response_flags(values["train_config"])
+        if "model_config" in canonical and "model" not in canonical:
+            canonical["model"] = canonical.pop("model_config")
         if isinstance(values.get("values"), dict):
             # GUI values are the most recently visible/edited state. Overlay
             # them onto hidden TrainConfig fields while retaining the latter.
@@ -70409,7 +70892,7 @@ def _extract_train_config_payload(values: Dict[str, Any]) -> Dict[str, Any]:
             _legacy_vars_to_gui_values(raw_vars),
             str(values.get("training_mode", "joint")),
         )
-    return copy.deepcopy(values)
+    return _model_response_flags(values)
 
 
 def _extract_gui_values_from_config(values: Dict[str, Any]) -> Dict[str, Any]:
@@ -70455,6 +70938,9 @@ def _extract_gui_values_from_config(values: Dict[str, Any]) -> Dict[str, Any]:
     for final, initial in (("w_dipole_final", "w_dipole"), ("w_alpha_final", "w_polarizability")):
         if final in flattened and flattened[final] is None:
             flattened[final] = payload.get(initial, 0.)
+    for key in _MODEL_RESPONSE_FLAGS:
+        if key in flattened and flattened[key] is not None:
+            flattened[key] = _coerce_config_bool(flattened[key])
     if "gap_threshold_mode" in flattened:
         flattened["gap_threshold_mode"] = _gap_threshold_mode(flattened["gap_threshold_mode"])
     for tri_key in ("condition_charge", "stratify_force_weights"):
@@ -70536,6 +71022,69 @@ def _checkpoint_device(model, device_name, inference_dtype="checkpoint"):
     return resolve_device(device_name, dtype=str(dtype))
 
 
+def checkpoint_model_mode(model: torch.nn.Module) -> Tuple[str, str]:
+    """Infer the physically trained inference surface recorded by a checkpoint."""
+    from collections.abc import Mapping
+
+    metadata = getattr(model, "checkpoint_metadata", {})
+    if not isinstance(metadata, Mapping):
+        metadata = {}
+
+    explicit = str(metadata.get("recommended_inference_mode", "")).strip().lower()
+    if explicit in ("full_coupled", "ground_only"):
+        return explicit, "checkpoint recommended_inference_mode"
+
+    training_mode = str(metadata.get("training_mode", "")).strip().lower()
+    if training_mode == "base":
+        return "ground_only", "checkpoint training_mode=base"
+    if training_mode in ("response", "joint"):
+        return "full_coupled", f"checkpoint training_mode={training_mode}"
+
+    loss_weights = metadata.get("loss_weights")
+    if isinstance(loss_weights, Mapping):
+        found_response_weight = False
+        active_response_weight = False
+        for name in (
+            "w_piezoelectric",
+            "w_magnetoelastic",
+            "w_dipole",
+            "w_polarizability",
+            "w_charges",
+            "w_atomic_dipoles",
+            "w_atomic_polarizability",
+            "w_c6",
+            "w_bec",
+            "w_magnetic_moments",
+            "w_effective_field",
+            "w_j",
+            "w_di",
+            "w_dmi",
+            "w_ipa", "w_rpa", "w_bse", "w_shg", "w_alpha_static",
+            "w_ionic_dielectric", "w_relaxed_dielectric", "w_exciton_binding",
+            "w_band_hamiltonian", "w_epc", "w_epc_gamma",
+        ):
+            if name not in loss_weights:
+                continue
+            try:
+                value = float(loss_weights[name])
+                if math.isfinite(value):
+                    found_response_weight = True
+                    active_response_weight |= value > 0.
+            except (TypeError, ValueError):
+                continue
+        if active_response_weight:
+            return "full_coupled", "checkpoint has response supervision"
+        if found_response_weight:
+            return "ground_only", "legacy checkpoint has no response supervision"
+
+    checkpoint_path = str(getattr(model, "checkpoint_path", "") or "")
+    stem = Path(checkpoint_path).stem.lower() if checkpoint_path else ""
+    if re.search(r"(?:^|[\s_.-])base(?:$|[\s_.-])", stem):
+        return "ground_only", "legacy base-checkpoint filename"
+
+    return "full_coupled", "no stage metadata; preserving complete-model behavior"
+
+
 def _inference_model(path, device_name, precision, threads, *, single=False):
     # Build new nonpersistent bases at the reference precision before the
     # state copy. Casting the final spectrum alone cannot resolve nearly
@@ -70606,6 +71155,8 @@ def evaluate_checkpoint(
             match_training_validation=match_training_validation, selection_override=selection,
             base_mechanics_only=reference, mode=mode, joint_mass_rows=joint_mass_rows,
             companion=companion)
+        runtime["model_mode"] = ("ground_only" if reference or _ground_evaluation(model, mode)
+                                 else "full_coupled")
         evaluated["inference_runtime"] = runtime
         if not reference and epc_ad_mode is not None:
             evaluated.setdefault("validation_diagnostics", {})["epc_ad_mode"] = model.cfg.epc_ad_mode
@@ -70691,6 +71242,12 @@ def _with_evaluation_dtype(fn):
     return evaluate
 
 
+def _ground_evaluation(model, mode):
+    if mode is None or mode == "auto":
+        return checkpoint_model_mode(model)[0] == "ground_only"
+    return mode in ("base", "ground", "pretrain", "ground_only")
+
+
 @_with_evaluation_dtype
 def _evaluate_loaded_checkpoint(
     model: torch.nn.Module,
@@ -70708,6 +71265,7 @@ def _evaluate_loaded_checkpoint(
     mixed2d_archive: Optional[Mixed2DArchive] = None
     split = "test" if split is None else str(split).strip().lower()
     metadata = getattr(model, "checkpoint_metadata", {})
+    ground_evaluation = _ground_evaluation(model, mode)
     selection = metadata.get("split", {}) if selection_override is None else selection_override
     if match_training_validation:
         if split != "val":
@@ -70858,6 +71416,8 @@ def _evaluate_loaded_checkpoint(
         ("atomic_polarizability", "atomic_polarizability", True),
         ("c6", "c6", True),
         ("bec", "bec", True),
+        ("piezoelectric", "piezoelectric", False),
+        ("magnetoelastic_stress", "magnetoelastic_stress", False),
         ("magnetic_moments", "magnetic_moments", True),
         ("effective_field", "effective_field", True),
         ("J_effective", "J_effective", False),
@@ -70916,82 +71476,105 @@ def _evaluate_loaded_checkpoint(
                                 compute_stress=batch_has_stress, use_response_terms=False, retain_graph=False))
                 mechanics.observe(batch, out, forces=batch_has_forces, stress=batch_has_stress)
             continue
-        stationary = _phonon_stationary_masks(batch, solver_cfg)
-        with torch.enable_grad():
-            forward_options: Dict[str, Any] = {
-                "training": False,
-                "compute_forces": batch_has_forces or stationary[0] is not None,
-                "compute_stress": batch_has_stress or stationary[1] is not None,
-                "compute_bec": batch_has_bec,
-                "use_response_terms": True,
-                "retain_graph": False,
-            }
-            if isinstance(model, MixedGranularityE3GNN):
-                forward_options.update(
-                    compute_dipole=_batch_has_label(batch, "dipole"),
-                    compute_polarizability=_batch_has_label(batch, "polarizability"),
-                    compute_effective_field=_batch_has_label(batch, "effective_field"),
-                )
-            with _label_driven_sockets(model, batch):
+        if ground_evaluation:
+            # Keep energy residuals in the same elemental gauge as force fitting.
+            # A base pass returns placeholders for response outputs. They carry
+            # no observations and are excluded from the metric accumulators.
+            with torch.enable_grad():
+                options = dict(training=False, compute_forces=batch_has_forces,
+                               compute_stress=batch_has_stress, use_response_terms=False, retain_graph=False)
+                raw = _validation_values(_fit_forward(model, batch, options, _batch_has_label(batch, "energy")))
+            mechanics.observe(batch, raw, forces=batch_has_forces, stress=batch_has_stress)
+            mechanics.probe(model, batch, use_response_terms=False)
+            out = {k: raw[k] for k in ("energy", "forces", "stress", "stress_sheet", "stress_wire",
+                                      "_fit_energy", "_fit_origin") if k in raw}
+        else:
+            stationary = _phonon_stationary_masks(batch, solver_cfg)
+            with torch.enable_grad():
+                forward_options: Dict[str, Any] = {
+                    "training": False,
+                    "compute_forces": batch_has_forces or stationary[0] is not None,
+                    "compute_stress": batch_has_stress or stationary[1] is not None,
+                    "compute_bec": batch_has_bec,
+                    "use_response_terms": True,
+                    "retain_graph": False,
+                }
+                forward_options["compute_piezoelectric"] = _batch_has_label(batch, "piezoelectric")
                 if isinstance(model, MixedGranularityE3GNN):
-                    grids = {}
+                    spin_enabled = (getattr(model, "spin_layer", None) is not None
+                                    and "spin_hamiltonian" in model.active_sockets)
+                    forward_options.update(
+                        compute_magnetoelastic=spin_enabled and _batch_has_label(batch, "magnetoelastic_stress"),
+                        compute_dipole=_batch_has_label(batch, "dipole"),
+                        compute_polarizability=_batch_has_label(batch, "polarizability"),
+                        compute_effective_field=_batch_has_label(batch, "effective_field"),
+                    )
+                with _label_driven_sockets(model, batch):
+                    if isinstance(model, MixedGranularityE3GNN):
+                        grids = {}
+                        for channel, socket in spectrum_sockets.items():
+                            if socket not in model.active_sockets:
+                                continue
+                            grid = getattr(batch, channel + "_energy", None)
+                            mask = getattr(batch, channel + "_spectrum_mask", None)
+                            if grid is not None and (mask is None or bool(mask.any())):
+                                grids[channel] = _observed_photon_grid(batch,channel,grid)
+                        if grids:
+                            forward_options["optics_grids"] = grids
+                    previous_stats = getattr(batch, "_validation_band_stats", None)
+                    batch._validation_band_stats = {}
+                    try:
+                        out = _validation_values(_fit_forward(model, batch, forward_options, _batch_has_label(batch, "energy")))
+                    finally:
+                        batch._validation_band_stats = previous_stats
+                    metadata = getattr(model, "checkpoint_metadata", {})
+                    optical_cfg = TrainConfig(mode="joint", **{key: metadata[key] for key in
+                        ("optical_sample_loss_cap", "spectral_peak_loss_weight", "polarizability_asinh_scales", "shg_resolution")
+                        if key in metadata})
+                    active = set(getattr(model, "active_sockets", ()))
                     for channel, socket in spectrum_sockets.items():
-                        if socket not in model.active_sockets:
-                            continue
-                        grid = getattr(batch, channel + "_energy", None)
-                        mask = getattr(batch, channel + "_spectrum_mask", None)
-                        if grid is not None and (mask is None or bool(mask.any())):
-                            grids[channel] = _observed_photon_grid(batch,channel,grid)
-                    if grids:
-                        forward_options["optics_grids"] = grids
-                previous_stats = getattr(batch, "_validation_band_stats", None)
-                batch._validation_band_stats = {}
-                try:
-                    out = _validation_values(_fit_forward(model, batch, forward_options, _batch_has_label(batch, "energy")))
-                finally:
-                    batch._validation_band_stats = previous_stats
-                metadata = getattr(model, "checkpoint_metadata", {})
-                optical_cfg = TrainConfig(mode="joint", **{key: metadata[key] for key in
-                    ("optical_sample_loss_cap", "spectral_peak_loss_weight", "polarizability_asinh_scales", "shg_resolution")
-                    if key in metadata})
-                active = set(getattr(model, "active_sockets", ()))
-                for channel, socket in spectrum_sockets.items():
-                    if socket in active:
-                        setattr(optical_cfg, "w_" + channel, 1.0)
-                if "static_em" in active:
-                    optical_cfg.w_alpha_static = 1.0
-                _collect_gap_validation(gap_records, out, batch, model, gap_by_method)
-                # The supplement objectives need a label and a mask, not a
-                # photon grid, so they are evaluated for every batch that
-                # carries one of the five targets.
-                for name in ("w_ionic_dielectric", "w_relaxed_dielectric",
-                             "w_stiffness_sheet", "w_exciton_binding",
-                             "w_binding_energy_areal"):
-                    setattr(optical_cfg, name, 1.0)
-                mechanics.observe(batch, out, forces=batch_has_forces, stress=batch_has_stress)
-                mechanics.probe(model, batch, use_response_terms=True)
-                _, optical_metrics = _stage_b_optical_loss(out, batch, optical_cfg, model, diagnostics=optics)
-                band_path.observe(_quantum_records(batch))
-                _, quantum_metrics = _quantum_loss(out, batch, replace(optical_cfg, model=model.cfg), model=model)
-                optical_metrics.update(quantum_metrics)
-                optical_metrics.update(_equilibrium_metrics(out, batch, solver_cfg, stationary))
-                if solver_cfg.w_phonon_trace > 0.:
-                    _, stats = _phonon_trace_training_term(model, batch, solver_cfg, out)
-                    optical_metrics.update(stats)
-                if batch._pes_dynamical:
-                    _, stats = _dynamical_training_term(model, batch, solver_cfg, out)
-                    optical_metrics.update(stats)
-                for name, (value_sum, value_count) in optical_metrics.items():
-                    accumulator = optical_accumulators.setdefault(name, {"sum": 0.0, "components": 0.0, "batches": 0.0})
-                    accumulator["sum"] += value_sum
-                    accumulator["components"] += value_count
-                    if value_count > 0.0:  # Only count batches that actually contribute components
-                        accumulator["batches"] += 1.0
+                        if socket in active:
+                            setattr(optical_cfg, "w_" + channel, 1.0)
+                    if "static_em" in active:
+                        optical_cfg.w_alpha_static = 1.0
+                    _collect_gap_validation(gap_records, out, batch, model, gap_by_method)
+                    # The supplement objectives need a label and a mask, not a
+                    # photon grid, so they are evaluated for every batch that
+                    # carries one of the five targets.
+                    for name in ("w_ionic_dielectric", "w_relaxed_dielectric",
+                                 "w_stiffness_sheet", "w_exciton_binding",
+                                 "w_binding_energy_areal"):
+                        setattr(optical_cfg, name, 1.0)
+                    mechanics.observe(batch, out, forces=batch_has_forces, stress=batch_has_stress)
+                    mechanics.probe(model, batch, use_response_terms=True)
+                    _, optical_metrics = _stage_b_optical_loss(out, batch, optical_cfg, model, diagnostics=optics)
+                    band_path.observe(_quantum_records(batch))
+                    _, quantum_metrics = _quantum_loss(out, batch, replace(optical_cfg, model=model.cfg), model=model)
+                    optical_metrics.update(quantum_metrics)
+                    optical_metrics.update(_equilibrium_metrics(out, batch, solver_cfg, stationary))
+                    if solver_cfg.w_phonon_trace > 0.:
+                        _, stats = _phonon_trace_training_term(model, batch, solver_cfg, out)
+                        optical_metrics.update(stats)
+                    if batch._pes_dynamical:
+                        _, stats = _dynamical_training_term(model, batch, solver_cfg, out)
+                        optical_metrics.update(stats)
+                    for name, (value_sum, value_count) in optical_metrics.items():
+                        accumulator = optical_accumulators.setdefault(name, {"sum": 0.0, "components": 0.0, "batches": 0.0})
+                        accumulator["sum"] += value_sum
+                        accumulator["components"] += value_count
+                        if value_count > 0.0:  # Only count batches that actually contribute components
+                            accumulator["batches"] += 1.0
         if out.get("charges") is not None:
             out["total_charge"] = scatter_sum(
                 out["charges"].detach().reshape(-1), batch.batch, dim_size=batch.num_graphs
             )
         for metric_name, output_name, atomwise in label_specs:
+            if metric_name in {"magnetic_moments", "effective_field", "magnetoelastic_stress",
+                               "J_effective", "Di_effective", "DMI_effective"}:
+                if not (isinstance(model, MixedGranularityE3GNN) and not ground_evaluation and spin_enabled):
+                    continue
+                if metric_name == "DMI_effective" and not model.cfg.enable_dmi:
+                    continue
             target_name = "energy" if metric_name == "energy_per_atom" else metric_name
             if output_name not in out or not hasattr(batch, target_name):
                 continue
@@ -71014,6 +71597,13 @@ def _evaluate_loaded_checkpoint(
                 weight = _expanded_property_weight(
                     batch, target_name, prediction, atomwise=atomwise
                 ).detach()
+            if target_name == "dipole":
+                weight = _absolute_dipole_weights(batch, weight, model.cfg)
+            if target_name == "c6":
+                activity = out.get("dispersion_activity")
+                if activity is None:
+                    continue
+                weight = weight * activity.reshape(-1)[batch.batch].to(weight)
             if target_name == "stress":
                 weight = weight * _volume_stress_mask(batch, prediction)
                 prediction = _symmetric_tensor_components(prediction)
@@ -71104,7 +71694,7 @@ def _evaluate_loaded_checkpoint(
             "mean": float(np.mean(values)) if values else 0.0,
             "max": float(np.max(values)) if values else 0.0,
         }
-        for name, values in residual_values.items()
+        for name, values in residual_values.items() if values
     }
     if streamed_dataset is not None:
         streamed_dataset.close()
@@ -71228,10 +71818,10 @@ def run_physics_self_tests(*, seed: int = 7, output_json: Optional[str] = None, 
     torch.set_default_dtype(torch.float64)
     try:
         z_table = AtomicNumberTable([26])
-        positions = np.asarray([[-1.0, 0.0, 0.0], [1.0, 0.2, 0.1]], dtype=float)
-        spins = np.asarray([[0.0, 0.0, 1.0], [0.3, 0.0, -math.sqrt(0.91)]], dtype=float)
+        positions = np.asarray([[-1.0, 0.0, 0.0], [1.0, 0.2, 0.1], [.15, 1.9, -.43]], dtype=float)
+        spins = np.asarray([[0.0, 0.0, 1.0], [0.3, 0.0, -math.sqrt(0.91)], [0., 1., 0.]], dtype=float)
         config = Configuration(
-            atomic_numbers=np.asarray([26, 26]),
+            atomic_numbers=np.asarray([26, 26, 26]),
             positions=positions,
             properties={"field": np.asarray([0.01, -0.02, 0.005]), "total_charge": 0.0, "spins": spins},
             property_weights={"spins": 1.0},
@@ -71277,6 +71867,7 @@ def run_physics_self_tests(*, seed: int = 7, output_json: Optional[str] = None, 
             return model(batch, training=False, compute_forces=True, compute_bec=True, retain_graph=False)
 
         with torch.no_grad():
+            model.spin_layer.bond_dmi.copy_(torch.linspace(.025, .13, model_config.num_channels))
             for head in (model.spin_layer.j_head, model.spin_layer.di_gate, model.spin_layer.dmi_gate):
                 weight = head[-1].weight
                 weight.copy_(torch.linspace(.01, .08, weight.numel()).reshape_as(weight))
@@ -71317,7 +71908,7 @@ def run_physics_self_tests(*, seed: int = 7, output_json: Optional[str] = None, 
 
         periodic_cell = np.diag([6.0, 6.2, 6.4])
         periodic_config = Configuration(
-            atomic_numbers=config.atomic_numbers,
+            atomic_numbers=config.atomic_numbers[:2],
             positions=np.asarray([[0.7, 0.8, 0.9], [2.0, 1.6, 1.3]]),
             properties={"field": np.zeros(3), "total_charge": 0.0},
             property_weights={},
@@ -71377,6 +71968,9 @@ def run_physics_self_tests(*, seed: int = 7, output_json: Optional[str] = None, 
             "rotation_force": _max_error(rotated["forces"], rotation_force_target),
             "rotation_dipole": _max_error(rotated["dipole"], rotation_dipole_target),
             "rotation_polarizability": _max_error(rotated["polarizability"], rotation_alpha_target),
+            "dmi_rotation": _max_error(rotated["DMIij"], base["DMIij"] @ torch.as_tensor(rotation.T)),
+            "dmi_reflection": _max_error(reflected["DMIij"], -base["DMIij"] @ torch.as_tensor(reflection.T)),
+            "dmi_spin_reversal": _max_error(reversed_spin["DMIij"], base["DMIij"]),
             "reflection_energy": _max_error(reflected["energy"], base["energy"]),
             "reflection_force": _max_error(reflected["forces"], reflection_force_target),
             "reflection_dipole": _max_error(reflected["dipole"], reflection_dipole_target),
@@ -71408,7 +72002,7 @@ def run_physics_self_tests(*, seed: int = 7, output_json: Optional[str] = None, 
             with compute_engine_scope("mlx"):
                 native = _predict(positions, spins)
                 reversed_native = _predict(positions, -spins)
-            for key in ("energy_spin", "effective_field", "magnetic_moments"):
+            for key in ("energy_spin", "effective_field", "magnetic_moments", "DMIij"):
                 name = "trained_spin_backend_" + key
                 checks[name] = _max_error(native[key], base[key])
                 thresholds[name] = 1e-8
@@ -71419,6 +72013,9 @@ def run_physics_self_tests(*, seed: int = 7, output_json: Optional[str] = None, 
             suite = _load_regression_suite()
             if suite is not None and hasattr(suite, 'run_extended_self_checks'):
                 lower = suite.run_extended_self_checks(checks, thresholds)
+        checks["dmi_amplitude"] = float(base["DMIij"].detach().abs().max())
+        thresholds["dmi_amplitude"] = 1.e-9
+        lower["dmi_amplitude"] = thresholds["dmi_amplitude"]
         passed = {name: bool(math.isfinite(value) and
                              (value >= thresholds[name] if name in lower else value <= thresholds[name]))
                   for name, value in checks.items()}
@@ -71756,8 +72353,6 @@ def _desktop_model(values, capability, saved=None):
         model.rbf_type = "gaussian"
     if model.enable_waloss and not model.waloss_dim:
         model.waloss_dim = int(capability.get("wavefunction_dim", 0) or 0)
-    if model.enable_pme and not HAS_TORCHPME:
-        raise RuntimeError("PME requires torch-pme.")
     largest = max(map(int, capability.get("elements", ())), default=1)
     if model.enable_continuous_chem and model.chem_max_z < largest:
         raise ValueError(f"chem_max_z must cover dataset max Z={largest}.")
@@ -73285,10 +73880,15 @@ def _desktop_modes(manifest, fields):
 
 def _desktop_coverage(manifest):
     ranks = " / ".join(f"{d}D" for d in manifest.domains)
-    text = (f"{manifest.structure_count:,} structures   ·   {ranks}   ·   {len(manifest.elements)} elements"
-            f"   ·   {len(manifest.supervised_labels)} training targets")
+    def quantity(n, word):
+        return f"{n:,} {word}" + ("s" if n != 1 else "")
+    text = "   ·   ".join((quantity(manifest.structure_count, "structure"), ranks,
+                           quantity(len(manifest.elements), "element"),
+                           quantity(len(manifest.supervised_labels), "training target")))
     if manifest.zero_vacuum_sheet_count:
-        text += f"\n{manifest.zero_vacuum_sheet_count:,} sheets need vacuum padding to enable PME."
+        count = manifest.zero_vacuum_sheet_count
+        verb = "needs" if count == 1 else "need"
+        text += f"\n{quantity(count, 'sheet')} {verb} vacuum padding for Ewald summation."
     if manifest.wavefunction_dim:
         text += f"   ·   Orbital dimension {manifest.wavefunction_dim}."
     return text
@@ -74160,7 +74760,7 @@ class App(tk.Tk):
     def _artifact_dir_for_checkpoint(checkpoint_value: str) -> Path:
         checkpoint = Path(checkpoint_value or "model.pt").expanduser()
         if not checkpoint.is_absolute():
-            checkpoint = Path(__file__).resolve().parent / checkpoint
+            checkpoint = checkpoint.absolute()
         return checkpoint.parent / "train" / checkpoint.stem
 
     def _make_scrollable(self, parent: Any) -> ttk.Frame:
@@ -74528,7 +75128,7 @@ class App(tk.Tk):
         self._model_size_text_var.set(
             f"Exact parameters: {total:,} ({self._human_parameter_count(total)}) total / "
             f"{trainable:,} trainable  |  L1 {ground:,}  |  L2 {response:,}  |  "
-            f"L3/physics {physics:,}  |  {elements} element types"
+            f"L3/physics {physics:,}  |  {elements} element type{'s' if elements != 1 else ''}"
         )
 
     def _schedule_dataset_capability_scan(self) -> None:
@@ -74627,7 +75227,7 @@ class App(tk.Tk):
             "e3mu_use_l3": "L=3",
             "enable_continuous_chem": "Chem",
             "enable_qeq": "QEq",
-            "enable_pme": "PME",
+            "enable_pme": "Ewald",
             "enable_deq": "DEQ",
             "enable_d4": "D4",
             "enable_spin": "Spin",
@@ -75230,7 +75830,7 @@ class App(tk.Tk):
                     self.var_enable_continuous_chem,
                 ),
                 ("enable_qeq", "QEq", self.var_enable_qeq),
-                ("enable_pme", "PME / Ewald", self.var_enable_pme),
+                ("enable_pme", "Ewald", self.var_enable_pme),
                 ("enable_deq", "DEQ polarization", self.var_enable_deq),
                 ("enable_d4", "D4 dispersion", self.var_enable_d4),
                 ("enable_spin", "Spin J / Di / DMI", self.var_enable_spin),
@@ -75272,18 +75872,15 @@ class App(tk.Tk):
             [
                 ("QEq smearing", self.var_qeq_smearing, "entry", None),
                 ("Hardness minimum", self.var_qeq_hardness_min, "entry", None),
-                ("PME smearing", self.var_qeq_pme_smearing, "entry", None),
-                ("PME wavelength", self.var_qeq_pme_lr_wavelength, "entry", None),
+                ("Ewald smearing", self.var_qeq_pme_smearing, "entry", None),
+                ("Ewald wavelength", self.var_qeq_pme_lr_wavelength, "entry", None),
                 ("QEq stability floor", self.var_qeq_stability_floor, "entry", None),
-                ("DEQ max iterations", self.var_deq_max_iter, "entry", None),
-                ("DEQ tolerance", self.var_deq_tol, "entry", None),
                 ("DEQ damping", self.var_deq_damping, "entry", None),
                 ("DEQ alpha max", self.var_deq_alpha_max, "entry", None),
                 ("D4 functional", self.var_d4_functional, "entry", None),
                 ("Spin cutoff", self.var_spin_cutoff, "entry", None),
                 ("Aligned orbital dimension", self.var_waloss_dim, "entry", None),
                 ("Coupling iterations", self.var_coupling_iterations, "entry", None),
-                ("Coupling tolerance", self.var_coupling_tol, "entry", None),
             ],
         )
         search_root = self._make_page_scroll(self._settings_pages["Search"], palette["bg"])
@@ -76772,10 +77369,10 @@ PARAMETER_INFO: Dict[str, ParameterInfo] = {
         "Separates local angular contrast from the trainable strength of each positive linear oscillator.",
         "Use for new models to limit amplification of quadrupoles in the linear and excitonic channels.",
         "Off preserves the original checkpoint convention."),
-    "optical_sum_budget": _p("Bound electronic oscillator strength",
-        "Limits the first absorptive moment of continuum poles using the all-electron count and net charge.",
+    "optical_sum_budget": _p("Bound the learned pole strengths",
+        "Bounds the first absorptive moment of the learned poles before field matching and external spectral mixing.",
         "The intrinsic linewidth is independent of the output grid. Includes free carriers for RPA.",
-        "Off preserves the original model. External transition baselines retain their own sum rules."),
+        "Static matching changes this moment. Check the final spectrum against the electron count."),
     "ipa_modal_screening": _p("Transition-dependent screening",
         "Allows different electronic transitions to couple differently to one positive local-field interaction.",
         "Use when paired bare IPA and screened RPA spectra constrain the same solid or molecule.",
@@ -76916,8 +77513,8 @@ PARAMETER_INFO: Dict[str, ParameterInfo] = {
         "Charge loss weight",
         "Weights local partial charges under an exact total-charge constraint.",
         "QEq minimizes electronegativity, hardness, and Coulomb energy in the neutral subspace.",
-        "1e-3-10; meaningful when QEq/PME is enabled.",
-        "Requires QEq or PME and charge labels.",
+        "1e-3-10; meaningful when QEq/Ewald is enabled.",
+        "Requires QEq or Ewald and charge labels.",
     ),
     "w_atomic_dipoles": _p(
         "Atomic-dipole loss weight",
@@ -77048,14 +77645,14 @@ PARAMETER_INFO: Dict[str, ParameterInfo] = {
         "Solves charge equilibration with an exact graph-wise total-charge constraint.",
         "The neutral-space Hessian minimizes chi.q + 1/2 q^T H q while preserving conservative forces.",
         "Enable for charge-aware molecular or domain electrostatics.",
-        "Requires electric-response labels.",
+        "Charge and field derivatives enter the selected energy surface.",
     ),
     "enable_pme": _p(
-        "PME / Ewald electrostatics",
+        "Ewald electrostatics",
         "Adds periodic long-range Coulomb interactions to QEq.",
-        "Ewald splitting combines real-space and reciprocal-space electrostatic sums.",
+        "Gaussian charges use a reciprocal sum. Point charges also include the real-space images.",
         "Enable only for periodic electric-response datasets.",
-        "Requires QEq, periodic cells, and torch-pme.",
+        "Requires charge equilibration and periodic cells.",
     ),
     "enable_deq": _p(
         "Self-consistent polarization",
@@ -77142,49 +77739,49 @@ PARAMETER_INFO: Dict[str, ParameterInfo] = {
         "Regularizes the short-range 1/r charge kernel.",
         "The softened kernel 1/sqrt(r^2+a^2) avoids singular charge curvature at small separation.",
         "0.15-0.8 Angstrom, adjusted with cutoff and bond lengths.",
-        "Used by QEq/PME and DEQ field damping.",
+        "Used by QEq/Ewald and DEQ field damping.",
     ),
     "qeq_hardness_min": _p(
         "Minimum atomic hardness",
         "Adds a positive lower bound to learned QEq diagonal hardness.",
         "Positive hardness penalizes excessive charge transfer and improves Hessian conditioning.",
         "0.05-2.0 eV; default 0.25.",
-        "Used only by QEq/PME.",
+        "Used only by QEq/Ewald.",
     ),
     "qeq_pme_smearing": _p(
-        "PME Ewald smearing",
+        "Ewald smearing",
         "Controls the Ewald real/reciprocal decomposition width.",
         "The total electrostatic energy is invariant in the converged limit, while computational balance changes.",
         "0.5-2.0 Angstrom; start at 1.0.",
-        "Used only by PME.",
+        "Applies to the Ewald sum.",
     ),
     "qeq_pme_lr_wavelength": _p(
-        "PME reciprocal wavelength",
-        "Controls long-range mesh or reciprocal-space resolution.",
+        "Ewald reciprocal wavelength",
+        "Sets the shortest wavelength in the explicit reciprocal sum.",
         "Shorter wavelength increases reciprocal resolution and cost.",
         "0.4-1.5 Angstrom, adjusted with r_max and cell size.",
-        "Used only by PME.",
+        "Applies to the Ewald sum.",
     ),
     "qeq_stability_floor": _p(
         "QEq stability floor",
         "Enforces minimum neutral-space curvature before the constrained solve.",
         "A spectral shift makes the reduced charge Hessian positive definite without breaking charge conservation.",
         "0.01-1.0 eV and normally below the hardness scale.",
-        "Used only by QEq/PME.",
+        "Used only by QEq/Ewald.",
     ),
     "deq_max_iter": _p(
-        "DEQ legacy iteration cap",
-        "Retains compatibility with checkpoints from the former fixed-point solver.",
-        "The stable direct equilibrium solver no longer truncates an iterative path.",
-        "Not used by the current direct solver.",
-        "Used only by DEQ polarization.",
+        "Checkpoint compatibility",
+        "Preserves the parameter stored with earlier calculations.",
+        "The current model uses the direct polarization solve.",
+        "Retain the stored value.",
+        "Excluded from optimization.",
     ),
     "deq_tol": _p(
-        "DEQ residual reference",
-        "Defines the expected linear-equilibrium residual for diagnostics.",
-        "The exact solve reports the residual without truncating the response path.",
-        "1e-7-1e-4; use about 1e-5 for float32.",
-        "Used only by DEQ polarization.",
+        "Checkpoint compatibility",
+        "Preserves the parameter stored with earlier calculations.",
+        "The current model uses the direct polarization solve.",
+        "Retain the stored value.",
+        "Excluded from optimization.",
     ),
     "deq_damping": _p(
         "DEQ Thole damping",
@@ -77218,15 +77815,15 @@ PARAMETER_INFO: Dict[str, ParameterInfo] = {
         "FiLM coupling iterations",
         "Sets the number of alternating local/domain feedback updates.",
         "Each outer step recomputes local features conditioned on charge, potential, and spin state.",
-        "1-4; default 2.",
+        "Use two updates by default.",
         "Used only by FiLM.",
     ),
     "coupling_tol": _p(
-        "FiLM coupling tolerance",
-        "Reference tolerance for the reported feedback residual.",
-        "The mixed Hamiltonian uses the configured number of feedback steps at every state.",
-        "1e-7-1e-3; default 1e-5.",
-        "Used only by FiLM.",
+        "Checkpoint compatibility",
+        "Preserves the parameter stored with earlier calculations.",
+        "The current model uses FiLM steps.",
+        "Retain the stored value.",
+        "Excluded from optimization.",
     ),
     "auto_level": _p(
         "AutoSearch level",
@@ -77327,7 +77924,7 @@ PARAMETER_INFO: Dict[str, ParameterInfo] = {
     "w_gap_pos": _p("Positive fundamental gap", "Fits positive gaps with linear and log1p regression in eV.", "Additional direct and quasiparticle transition labels have independent masks.", "Default weight 0.60."),
     "w_zero_gap": _p("Zero-gap classification", "Fits the metallic probability per observed gap.", "The decision threshold can still be calibrated for balanced accuracy. Both class losses are reported.", "Default weight 0.80."),
     "w_optical_onset_consistency": _p("Optical onset consistency", "Penalizes gap order violations and excess interband absorption below the vertical transition.", "Only observed intervals contribute. Measured linewidth tails and the free-carrier response are excluded from the excess.", "Default weight 0.20."),
-    "gap_threshold_mode": _p("Zero-gap threshold mode", "Choose a validation-calibrated threshold or a fixed probability.", "Calibration maximizes balanced accuracy on validation data.", "Use fixed mode to specify a threshold explicitly."),
+    "gap_threshold_mode": _p("Zero-gap threshold mode", "Choose a threshold from the training scores or supply a fixed probability.", "Calibration maximizes balanced accuracy on the training set.", "Use fixed mode to specify a threshold explicitly."),
     "gap_fixed_threshold": _p("Fixed zero-gap threshold", "Probability at which the reported fundamental gap is exactly zero in fixed mode.", "Changing the threshold affects point estimates.", "Default 0.50."),
     "w_optical_prior": _p(
         "Optical prior weight",
@@ -77380,7 +77977,7 @@ PARAMETER_INFO: Dict[str, ParameterInfo] = {
     "auto_pad_2d_vacuum": _p(
         "Auto‑pad zero‑vacuum 2D sheets",
         "When enabled, zero‑volume 2D cells receive explicit vacuum padding.",
-        "Required for PME/EW3DC electrostatic solvers on 2D materials.",
+        "Required for Ewald summation with EW3DC electrostatic solvers on 2D materials.",
         "Defaults to False; enable only for 2D sheets with zero vacuum.",
     ),
     "vacuum_padding_angstrom": _p(
@@ -77528,6 +78125,7 @@ GUI_DEFAULTS = {
     "qeq_smearing": "0.35",
     "qeq_hardness_min": "0.25",
     "qeq_molecular_hardness_min": str(ModelConfig.qeq_molecular_hardness_min),
+    "deq_permanent_interactions": ModelConfig.deq_permanent_interactions,
     "qeq_gaussian_molecular": ModelConfig.qeq_gaussian_molecular,
     "film_zero_field": ModelConfig.film_zero_field,
     "qeq_pme_smearing": "1.0",
@@ -77706,7 +78304,7 @@ GUI_NUMERIC_RULES: Dict[str, GUINumericRule] = {
     "chem_aug_mix_max": _float_rule(0.0, 1.0),
     "qeq_smearing": _float_rule(0.0, minimum_inclusive=False),
     "qeq_hardness_min": _float_rule(0.0, minimum_inclusive=False),
-    "qeq_molecular_hardness_min": _float_rule(0.0, minimum_inclusive=False),
+    "qeq_molecular_hardness_min": _float_rule(0.0, minimum_inclusive=True),
     "qeq_pme_smearing": _float_rule(0.0, minimum_inclusive=False),
     "qeq_pme_lr_wavelength": _float_rule(0.0, minimum_inclusive=False),
     "qeq_stability_floor": _float_rule(0.0),
@@ -79626,7 +80224,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
             ("e3mu_use_l3", "L=3 tensor"),
             ("enable_continuous_chem", "Continuous chemistry"),
             ("enable_qeq", "QEq"),
-            ("enable_pme", "PME / Ewald"),
+            ("enable_pme", "Ewald"),
             ("enable_deq", "DEQ polarization"),
             ("enable_d4", "D4 dispersion"),
             ("enable_spin", "Spin J / Di / DMI"),
@@ -79692,24 +80290,23 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
                 ("qeq_smearing", "QEq smearing", None),
                 ("qeq_hardness_min", "Hardness minimum", None),
                 ("qeq_molecular_hardness_min", "Molecular hardness minimum (eV)", None),
-                ("qeq_pme_smearing", "PME smearing", None),
-                ("qeq_pme_lr_wavelength", "PME wavelength", None),
+                ("qeq_pme_smearing", "Ewald smearing", None),
+                ("qeq_pme_lr_wavelength", "Ewald wavelength", None),
                 ("qeq_stability_floor", "QEq stability floor", None),
-                ("deq_max_iter", "DEQ max iterations", None),
-                ("deq_tol", "DEQ tolerance", None),
                 ("deq_damping", "DEQ damping", None),
                 ("deq_alpha_max", "DEQ alpha max", None),
                 ("d4_functional", "D4 functional", ("pbe", "pbe0", "b3lyp")),
                 ("spin_cutoff", "Spin cutoff", None),
                 ("waloss_dim", "Aligned orbital dimension (0=auto)", None),
                 ("coupling_iterations", "Coupling iterations", None),
-                ("coupling_tol", "Coupling tolerance", None),
             ),
         )
         electric_options = QtWidgets.QHBoxLayout()
         electric_options.addWidget(self._make_toggle_tile("qeq_gaussian_molecular", "Gaussian molecular QEq"))
         electric_options.addWidget(self._make_toggle_tile("film_zero_field", "Zero-field reference"))
         solver.body_layout.addLayout(electric_options)
+        solver.body_layout.addWidget(self._make_toggle_tile(
+            "deq_permanent_interactions", "Permanent charge–dipole and dipole–dipole interactions"))
         layout.addWidget(solver)
 
     def _populate_search_page(self, layout: QtWidgets.QVBoxLayout) -> None:
@@ -80440,7 +81037,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
             self._refresh_search_table()
 
         try:
-            if key in {"qeq_gaussian_molecular", "film_zero_field", "qeq_molecular_hardness_min",
+            if key in {"qeq_gaussian_molecular", "film_zero_field", "qeq_molecular_hardness_min", "deq_permanent_interactions",
                        "weight_decay", "ema_decay"}:
                 self._invalidate_auto_result("Training or physics settings changed")
                 self._refresh_architecture_state()
@@ -80460,7 +81057,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
                 "qeq_hardness_min", "qeq_pme_smearing",
                 "qeq_pme_lr_wavelength", "qeq_stability_floor",
                 "deq_alpha_max", "d4_functional", "spin_cutoff",
-                "coupling_iterations", "coupling_tol", "chem_aug_prob",
+                "coupling_iterations", "chem_aug_prob",
                 "chem_aug_noise_std", "chem_aug_mix_max", "auto_level",
                 "auto_trials", "auto_trial_epochs", "auto_subset",
             }
@@ -80766,7 +81363,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
         if pme_notice:
             availability["enable_pme"] = (False, pme_notice)
         if manifest is not None and not current["enable_qeq"]:
-            availability["enable_pme"] = (False, "PME requires the charge equilibration socket.")
+            availability["enable_pme"] = (False, "Ewald requires the charge equilibration socket.")
         values = {key: bool(current.get(key, False)) and availability.get(key, (True, ""))[0]
                   for key in self.backend.ARCHITECTURE_SWITCH_PARAMETERS}
         self._architecture_disabled_reasons.clear()
@@ -80788,7 +81385,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
         forced: Dict[str, str] = {}
         if bool(values.get("enable_pme")):
             self.set_value("enable_qeq", True, remember=False)
-            forced["enable_qeq"] = "PME solves long-range electrostatics inside QEq."
+            forced["enable_qeq"] = "Ewald solves long-range electrostatics inside QEq."
         if bool(values.get("e3mu_use_l3")) or bool(values.get("enable_film")):
             self.set_value("e3mu_use_parity", True, remember=False)
             forced["e3mu_use_parity"] = "L=3 and FiLM require the parity-aware backbone."
@@ -81029,7 +81626,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
             f"L1 {int(values.get('ground', 0)):,}  |  "
             f"L2 {int(values.get('response', 0)):,}  |  "
             f"L3/physics {int(values.get('physics', 0)):,}  |  "
-            f"{int(values.get('elements', 0))} element types"
+            f"{int(values.get('elements', 0))} element type{'s' if int(values.get('elements', 0)) != 1 else ''}"
         )
 
     def _active_socket_ids(self) -> Tuple[str, ...]:
@@ -83508,7 +84105,7 @@ class ModernE3MUGui(QtWidgets.QMainWindow):
         self._config_passthrough = copy.deepcopy(migrated)
         self._imported_train_payload = self.backend._extract_train_config_payload(migrated)
         for field_name in ("weight_decay", "ema_decay", "qeq_molecular_hardness_min",
-                           "qeq_gaussian_molecular", "film_zero_field"):
+                           "qeq_gaussian_molecular", "film_zero_field", "deq_permanent_interactions"):
             values.setdefault(field_name, GUI_DEFAULTS[field_name])
         raw_search_space = migrated.get("auto_research_space")
         if raw_search_space is None:
@@ -85066,6 +85663,7 @@ def _m2d_input_structure(args, model):
             atoms = Atoms(numbers=h["structures/atomic_numbers"][a:b],
                           positions=h["structures/positions"][a:b], cell=h["structures/cell"][row],
                           pbc=h["structures/pbc"][row])
+            _read_polarization_origins(h["structures"], row, a, b, declarations)
             level = h["metadata/energy_reference"].asstr()[row] if "metadata/energy_reference" in h else ""
             charge = (float(h["labels/total_charge"][row])
                       if "masks/total_charge" in h and h["masks/total_charge"][row] else None)
@@ -85094,8 +85692,9 @@ def _m2d_input_structure(args, model):
         from ase.io import read as ase_read
 
         atoms = ase_read(str(Path(args.structure).expanduser()), index=args.frame)
-        if "band_edge_projection" in atoms.arrays:
-            declarations["band_edge_projection"] = atoms.arrays["band_edge_projection"]
+        for name in ("band_edge_projection", "polarization_origins"):
+            if name in atoms.arrays:
+                declarations[name] = atoms.arrays[name]
         sample_id = Path(args.structure).name
         charge, level = None, ""
     if args.as_xy_slab:
@@ -85287,18 +85886,22 @@ def _predict_optical_grids(args,config,model,device):
     selected=set(getattr(args,"observable",None) or ()) & set(_SUPERVISED_SPECTRA)
     active=getattr(model,"active_sockets",())
     sockets=_spectrum_sockets(model)
-    disabled=sorted(ch for ch in selected if sockets.get(ch) not in active)
+    available = {ch for ch, socket in sockets.items()
+                 if socket in active and getattr(model, "optical", None) is not None}
+    disabled = sorted(selected - available)
     if disabled:
-        raise ValueError(f"Optical channels absent from this checkpoint: {disabled}")
+        requirements = [_FIT_SPECTRUM_SOCKETS[ch] + (" with learn_ipa_response" if ch == "ipa" else "")
+                        for ch in disabled]
+        raise ValueError(f"Optical channels {disabled} require a checkpoint with {requirements} enabled")
     if getattr(args,"archive_photon_grids",False):
         if not getattr(args,"sample_id",None) or any(getattr(args,k,None) is not None
                           for k in ("min_ev","max_ev","points")):
             raise ValueError("Use --archive-photon-grids with a bundle sample and no custom energy grid")
         stored=config.properties.get("_photon_inputs",{})
-        if not stored or selected-set(stored):
-            raise ValueError("Requested photon grids not present in the input archive")
-        grids={ch:torch.as_tensor(w,dtype=dtype,device=device) for ch,w in stored.items()
-               if not selected or ch in selected}
+        use = selected or available.intersection(stored)
+        if not use or selected-set(stored):
+            raise ValueError("Use a sample with archived photon grids for the selected active channels")
+        grids={ch:torch.as_tensor(w,dtype=dtype,device=device) for ch,w in stored.items() if ch in use}
         for name,axis in grids.items():
             if not len(axis) or not bool(torch.isfinite(axis).all() & (axis>=0.).all() & (axis[1:]>axis[:-1]).all()):
                 raise ValueError(f"Invalid {name} photon grid in eV")
@@ -85312,7 +85915,7 @@ def _predict_optical_grids(args,config,model,device):
     w=torch.linspace(low,high,points,dtype=dtype,device=device)
     if not bool(torch.isfinite(w).all() & (w[1:]>w[:-1]).all()):
         raise ValueError("Requested photon grid is unresolved at the checkpoint precision")
-    return {ch:w for ch in sockets if not selected or ch in selected}
+    return {ch:w for ch in sockets if ch in (selected or available)}
 
 
 def _predict_optical_export(model,batch,grids,output,payload,rank):
@@ -85379,6 +85982,49 @@ def _predict_optical_export(model,batch,grids,output,payload,rank):
                 complex_axis=["real","imaginary"],channels=fields)
 
 
+_STATIC_EXPORTS = {
+    "electronic": "static_polarizability_reduced",
+    "ionic": "ionic_polarizability_reduced",
+    "relaxed": "relaxed_polarizability_reduced",
+    "exciton_binding": "optical_binding",
+}
+
+
+def _prediction_sheet_targets(model, requested, rank, surface):
+    selected = requested.intersection({"stress_sheet", *_SHEET_AUX_SOCKETS})
+    if selected and rank != 2:
+        raise ValueError(f"{sorted(selected)} require two periodic axes. Supply a sheet structure.")
+    for name in sorted(selected - {"stress_sheet"}):
+        socket = _SHEET_AUX_SOCKETS[name]
+        if socket not in getattr(model, "active_sockets", ()):
+            raise ValueError(f"{name} requires a checkpoint with {socket} enabled")
+        if surface == "ground_only" and name not in model.ground_auxiliary_outputs():
+            raise ValueError(f"{name} requires a Base checkpoint with w_{name} > 0")
+    return selected
+
+
+def _prediction_export_names(model, requested, grids, sheet):
+    """Expose only active calculations, even when the native batch reserves dense output slots."""
+    names = {"energy", "forces", *sheet}
+    active = set(getattr(model, "active_sockets", ()))
+    if active.intersection(getattr(model, "_OPTICAL_SOCKETS", ())):
+        names.add("alpha_static")
+        if getattr(model, "optical", None) is not None:
+            names.update(("static_polarizability_reduced", "optical_prior_egap",
+                          "optical_prior_metal", *_GAP_OUTPUT_FIELDS))
+            for target in requested.intersection(_STATIC_EXPORTS):
+                if target != "exciton_binding" or "exciton_bse" in active:
+                    names.add(_STATIC_EXPORTS[target])
+    for target in sorted(requested.intersection(_STATIC_EXPORTS)):
+        if _STATIC_EXPORTS[target] not in names:
+            socket = "exciton_bse" if target == "exciton_binding" else "static_em"
+            raise ValueError(f"{target} requires a checkpoint with {socket} and the optical kernel enabled")
+    names.update(ch + "_spectrum" for ch in grids)
+    if "rpa" in grids:
+        names.add("rpa_interband_spectrum")
+    return sorted(names)
+
+
 def predict_structures(args):
     """Run the active physical sockets on one structure or archive entry."""
     with _isolated_torch_runtime():
@@ -85399,26 +86045,51 @@ def predict_structures(args):
             cutoff=float(model.cfg.r_max),
         )
         batch = _TGBatch.from_data_list([graph]).to(device)
+        surface = getattr(args, "model_mode", "auto")
+        if surface == "auto":
+            surface, reason = checkpoint_model_mode(model)
+        else:
+            reason = "explicit user selection"
+        runtime.update(model_mode=surface, mode_reason=reason)
+        requested = set(getattr(args, "observable", None) or ())
+        rank = int(PeriodicGeometry.from_batch(batch).n_periodic[0])
+        sheet = _prediction_sheet_targets(model, requested, rank, surface)
+        if surface == "ground_only":
+            controls = ("k_point", "q_point", "k_path", "q_grid", "epc_ad_mode", "n_occupied",
+                        "fermi_ev", "epc_lab_frame", "frohlich_metal_gate")
+            if (requested - {"energy", "forces"} - sheet or getattr(args, "archive_photon_grids", False)
+                    or any(getattr(args, name, None) is not None for name in controls)):
+                missing = sorted(requested - {"energy", "forces"} - sheet)
+                raise ValueError(f"Response observables {missing} require --model-mode full_coupled "
+                                 "and a checkpoint with the corresponding sockets enabled")
+            with torch.enable_grad():
+                out = model(batch, training=False, compute_forces=True, use_response_terms=False,
+                            compute_stress="stress_sheet" in sheet)
+            payload = {k: out[k].detach().cpu().numpy() for k in ("energy", "forces", *sorted(sheet))}
+            payload["energy"] = payload["energy"].reshape(-1)
+            metadata = dict(schema=_M2D_FORMAT, inference_runtime=runtime, sample_id=sample,
+                            checkpoint=str(Path(args.checkpoint).expanduser().resolve()),
+                            observables=sorted(payload), dimension=rank)
+            return {"output": _m2d_export(args.out, payload, metadata),
+                    "sample_id": sample, "observables": sorted(payload)}
         frame = _prediction_quantum_inputs(model, batch, args)
         grids=_predict_optical_grids(args,config,model,device)
+        names = _prediction_export_names(model, requested, grids, sheet)
         with torch.enable_grad():
-            out = model(batch, training=False, compute_forces=True,
+            out = model(batch, training=False, compute_forces=True, compute_stress="stress_sheet" in sheet,
                         use_response_terms=True, optics_grids=grids)
-        payload = {"energy": out["energy"].detach().cpu().numpy().reshape(-1),
-                   "forces": out["forces"].detach().cpu().numpy()}
-        for name in ("alpha_static", "static_polarizability_reduced", "ipa_spectrum","rpa_spectrum",
-                     "rpa_interband_spectrum", "bse_spectrum", "shg_spectrum",
-                     "optical_prior_egap", "optical_prior_metal", *_GAP_OUTPUT_FIELDS):
-            value = out.get(name)
-            if value is not None and (not name.endswith("_spectrum") or value.shape[1]):
-                payload[name] = value.detach().cpu().numpy()
+        payload = {name: out[name].detach().cpu().numpy() for name in names if name in out}
+        payload["energy"] = payload["energy"].reshape(-1)
         _prediction_quantum_export(out, frame, args, payload)
-        rank=int(PeriodicGeometry.from_batch(batch).n_periodic[0])
+        aliases = {**_STATIC_EXPORTS, **{ch: ch + "_spectrum" for ch in grids}}
+        missing = sorted(name for name in requested if aliases.get(name, name) not in payload)
+        if missing:
+            raise ValueError(f"Requested observables {missing} were not computed by this checkpoint")
         optics=_predict_optical_export(model,batch,grids,out,payload,rank)
         if getattr(args,"archive_photon_grids",False):
             axis={ch:w.detach().cpu().tolist() for ch,w in grids.items()}
         else:
-            axis=next(iter(grids.values())).detach().cpu().tolist()
+            axis=next(iter(grids.values())).detach().cpu().tolist() if grids else []
         metadata = {
             "schema": _M2D_FORMAT,
             "inference_runtime": runtime,
@@ -85455,6 +86126,8 @@ def _add_quantum_arguments(parser):
                         help="Head training, hybrid with exact inference, or exact inference only")
     parser.add_argument("--epc-ewald", type=float, help="Ewald parameter in 1/angstrom^2")
     parser.add_argument("--epc-wire-radius", type=float, help="Effective transverse radius in angstroms")
+    parser.add_argument("--epc-sheet-dipoles", action=argparse.BooleanOptionalAction, default=None,
+                        help="Include the mirror-odd dipole term of the open-boundary sheet interaction.")
     parser.add_argument("--epc-lab-frame", action=argparse.BooleanOptionalAction, default=None,
                         help="Include the translation connection for fixed electronic coordinates. "
                              "The input epc_lab_frame flag overrides this default.")
@@ -85498,7 +86171,7 @@ _CLI_DESKTOP_MODEL = (
     "field_scale", "chem_aug_mix_max", "chem_aug_noise_std", "chem_aug_prob", "d4_functional",
     "qeq_smearing", "qeq_ew3dc", "qeq_stability_floor", "qeq_molecular_hardness_min", "qeq_gaussian_molecular",
     "qeq_hardness_min", "qeq_pme_smearing", "qeq_pme_lr_wavelength", "film_zero_field",
-    "spin_cutoff", "coupling_iterations", "coupling_tol", "deq_alpha_max", "deq_damping", "deq_max_iter",
+    "spin_cutoff", "coupling_iterations", "coupling_tol", "deq_alpha_max", "deq_damping", "deq_permanent_interactions", "deq_max_iter",
     "deq_tol", "polarizability_unit", "enable_waloss", "waloss_dim", *_CLI_BACKBONE_SWITCHES,
 )
 _CLI_DESKTOP_TRAIN = ("w_waloss", "waloss_diagonal_weight", "waloss_off_diagonal_weight",
@@ -85527,6 +86200,8 @@ def _add_desktop_options(parser, *, legacy):
         default = (kinds[name].default if name in kinds else _train_config_default(name))
         options = ({"action": argparse.BooleanOptionalAction} if isinstance(default, bool)
                    else {"type": type(default) if default is not None else float})
+        if name in {"deq_max_iter", "deq_tol", "coupling_tol"}:
+            options["help"] = argparse.SUPPRESS
         if name == "polarizability_unit":
             options["choices"] = ("angstrom3", "atomic")
         group.add_argument("--" + name.replace("_","-"), default=None, **options)
@@ -85626,6 +86301,8 @@ def _m2d_add_cli(subparsers):
     predict = subparsers.add_parser("predict", aliases=["predict-2d"],
                                    help="Export 0D–3D tensors and spectra to JSON or NPZ")
     predict.add_argument("checkpoint")
+    predict.add_argument("--model-mode", choices=("auto", "ground_only", "full_coupled"), default="auto",
+                         help="Use the trained surface, the base potential, or all active sockets.")
     _add_gap_threshold_arguments(predict)
     source = predict.add_mutually_exclusive_group(required=True)
     source.add_argument("--structure", help="An ASE-readable geometry such as extXYZ, CIF or POSCAR")
@@ -85637,7 +86314,9 @@ def _m2d_add_cli(subparsers):
     predict.add_argument("--energy-reference")
     predict.add_argument("--allow-unseen-elements", action="store_true")
     predict.add_argument("--observable", action="append",
-                         choices=tuple(k for k in _M2D_WEIGHTS if k != "stress_3d")+("ipa",)+_BAND_EXPORTS+_EPC_EXPORTS)
+                         choices=tuple(k for k in _M2D_WEIGHTS if k != "stress_3d")+("ipa",)+_BAND_EXPORTS+_EPC_EXPORTS,
+                         help="Repeat for each tensor. electronic, ionic and relaxed select the corresponding "
+                              "reduced polarizabilities, and exciton_binding selects optical_binding in eV.")
     path_group = predict.add_mutually_exclusive_group()
     path_group.add_argument("--k-path", type=int, help="Number of k points from Gamma to the first zone face")
     path_group.add_argument("--k-point", type=float, nargs=3, action="append", help="Fractional k point, repeatable")
@@ -85791,7 +86470,7 @@ def _m2d_archive_report(path, companion=None):
 # DatasetManifest.inspect() is the single dataset probe for unified HDF5,
 # Mixed-2D archives and extXYZ. SocketRouter intersects one manifest with
 # the SocketUISpec of every registered socket and derives the three UI
-# states, the effective loss weights and the PME/vacuum policy. The GUI reads
+# states, the effective loss weights and the Ewald/vacuum policy. The GUI reads
 # only these two objects; it holds no per-dataset-family branch.
 # =========================================================================
 
@@ -86758,7 +87437,7 @@ class SocketRouter:
 
     @staticmethod
     def pme_notice(manifest: Optional[DatasetManifest], auto_pad: bool) -> str:
-        """The downgrade message when PME must default to off, else ''."""
+        """The downgrade message when Ewald must default to off, else ''."""
         count = int(getattr(manifest, "zero_vacuum_sheet_count", 0) or 0)
         if count and not auto_pad:
             return ZERO_VACUUM_PME_NOTICE.format(count=count)
@@ -86776,8 +87455,6 @@ class SocketRouter:
         pme = bool(getattr(cfg.model, "enable_pme", False))
         if pme and count and not bool(cfg.auto_pad_2d_vacuum):
             errors.append(ZERO_VACUUM_PME_BLOCK.format(count=count))
-        if pme and not HAS_TORCHPME:
-            errors.append("enable_pme=True requires torch-pme, which is not installed.")
         if bool(cfg.auto_pad_2d_vacuum):
             thickness = float(cfg.vacuum_padding_angstrom)
             if not (math.isfinite(thickness) and thickness > 0.0):
@@ -87243,7 +87920,7 @@ class GuiSessionController:
         """Update the manifest and recompute every socket state."""
         self.manifest = manifest
         self.recompute()
-        # A zero-vacuum import forbids PME until the user opts into padding.
+        # A zero-vacuum import forbids Ewald until the user opts into padding.
         if manifest is not None and getattr(manifest, "zero_vacuum_sheet_count", 0) > 0:
             if not bool(self.values.get("auto_pad_2d_vacuum", False)):
                 self.values["enable_pme"] = False
@@ -87373,7 +88050,7 @@ class GuiSessionController:
         old_value = self.values.get(key)
         self.values[key] = value
 
-        # PME safety check. Roll back before rejecting the update so a failed
+        # Ewald safety check. Roll back before rejecting the update so a failed
         # edit cannot leave the controller with an unsafe value.
         if key == "enable_pme" and value is True:
             if self.manifest and self.manifest.zero_vacuum_sheet_count > 0:
@@ -87381,7 +88058,7 @@ class GuiSessionController:
                 if not auto_pad:
                     self.values[key] = old_value
                     raise ValueError(
-                        "Cannot enable PME with zero‑vacuum sheets unless "
+                        "Cannot enable Ewald with zero‑vacuum sheets unless "
                         "auto‑pad‑2D‑vacuum is also enabled."
                     )
 
@@ -87399,8 +88076,8 @@ class GuiSessionController:
             if not auto_pad:
                 notices.append(
                     f"Detected {self.manifest.zero_vacuum_sheet_count} zero‑vacuum "
-                    f"2D sheet(s). PME is disabled by default; enable "
-                    f"'Auto‑pad 2D vacuum' to use PME."
+                    f"2D sheet(s). Ewald is disabled by default; enable "
+                    f"'Auto‑pad 2D vacuum' to use Ewald."
                 )
         return notices
 
