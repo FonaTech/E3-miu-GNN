@@ -6,6 +6,10 @@
 
 E3-miu-GNN is an E(3)-equivariant graph neural network for molecules, wires, sheets, and bulk crystals. It couples local bonding to charge redistribution, induced polarization, dispersion, and magnetic order through a common energy. The same atomic representation supplies the electronic transitions that absorb light and the lattice vibrations that scatter electrons.
 
+[![Molecules, chains, sheets, and crystals share atomic features used to calculate forces, optical spectra, and electron–phonon scattering.](docs/assets/proposal/socket-v6-unified-backbone.png)](docs/assets/publication/pdf/Figures/socket-v6-unified-backbone.pdf)
+
+*The four planes represent different features of the same atoms. [Charge and spin alignment](docs/ARCHITECTURE.md#mixed-granularity-feedback) modify the messages exchanged between neighbors.*
+
 Changing the orientation of a spin in a magnetic crystal can alter the force on a neighboring atom. The reciprocal experiment displaces that atom and measures the change in the effective field on the spin. Both observations probe the [same mixed derivative](docs/PHYSICS.md#mixed-magnetic-mechanical-and-electric-response) of the energy, including the contribution from charge redistribution.
 
 ## Installation and first calculation
